@@ -42,6 +42,30 @@ fun main() {
         check(choose("retro_rewind", retro = false) == null)
         check(choose("retro_rewind", explicit = "base") == null)
         check(choose("base", explicit = "retro_rewind") == null)
+        // External profile requests override the saved preference.
+        fun external(requested: String?, preferred: String = "ask",
+                     game: Boolean = true, retro: Boolean = true,
+                     explicit: String? = null, consumed: Boolean = false) =
+            KartPadPreferredLaunch(consumed).choose(
+                preferred, game, retro, explicit, requested,
+            )
+
+        check(external("base") == "base")
+        check(external("retro_rewind") == "retro_rewind")
+        check(external("base", preferred = "retro_rewind") == "base")
+        check(external("retro_rewind", preferred = "base") == "retro_rewind")
+        check(external("invalid") == null)
+        check(external("invalid", preferred = "base") == "base")
+        check(external(null, preferred = "base") == "base")
+        check(external("base", game = false) == null)
+        check(external("retro_rewind", retro = false) == null)
+        check(external("retro_rewind", explicit = "base") == null)
+        check(external("base", consumed = true) == null)
+
+        val externalLifecycle = KartPadPreferredLaunch()
+        check(externalLifecycle.choose("ask", true, true, null, "base") == "base")
+        check(externalLifecycle.choose("ask", true, true, null, "base") == null)
+
         val lifecycle = KartPadPreferredLaunch()
         check(lifecycle.choose("base", true, true, null) == "base")
         check(lifecycle.choose("base", true, true, null) == null)

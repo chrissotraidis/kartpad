@@ -211,6 +211,7 @@ open class KartPadChooserActivity : Activity() {
                 Log.i(LOG_TAG, "A3 mode chooser retro-installed=$valid")
                 val automaticProfile = preferredLaunch.choose(
                     KartPadPreferredGame.read(filesDir), gameDataReady, retroInstalled, pendingProfile,
+                    externalProfile = intent.getStringExtra(KartPadActivity.EXTRA_RUNTIME_PROFILE),
                 )
                 pendingProfile?.takeIf { gameDataReady }?.let { profile ->
                     pendingProfile = null
