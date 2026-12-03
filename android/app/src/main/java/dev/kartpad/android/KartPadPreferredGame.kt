@@ -40,13 +40,17 @@ internal object KartPadPreferredGame {
 /** One automatic choice per fresh chooser, never when deliberately returning to it. */
 internal class KartPadPreferredLaunch(var consumed: Boolean = false) {
     fun choose(preferred: String, gameReady: Boolean, retroReady: Boolean,
-               explicitChoice: String?): String? {
+               explicitChoice: String?, externalProfile: String? = null): String? {
         if (consumed) return null
         consumed = true
         if (explicitChoice != null || !gameReady) return null
-        return when (preferred) {
-            "base" -> preferred
-            "retro_rewind" -> preferred.takeIf { retroReady }
+        // External frontends may request a profile for this launch only.
+        val requested = externalProfile
+            ?.takeIf { it == "base" || it == "retro_rewind" }
+            ?: preferred
+        return when (requested) {
+            "base" -> requested
+            "retro_rewind" -> requested.takeIf { retroReady }
             else -> null
         }
     }
