@@ -23,6 +23,9 @@ import android.widget.TextView
 import android.widget.Spinner
 import android.widget.ArrayAdapter
 import android.content.pm.PackageManager
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.UUID
 
 /** Keeps the report open while Android's document picker or share sheet is in front. */
@@ -125,20 +128,12 @@ class KartPadProblemReportActivity : Activity() {
             val sessions = runCatching { KartPadDiagnosticExport.sessions(this) }.getOrDefault(emptyList())
             if (sessions.isEmpty()) {
                 exportSession = null
-                launchDocument(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    type = "text/plain"
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    putExtra(Intent.EXTRA_TITLE, "KartPad-diagnostic-log.txt")
-                }, EXPORT_LOGS)
+                chooseLogDestination()
             }
             else AlertDialog.Builder(this).setTitle("Which game session had the problem?")
                 .setItems(sessions.map { "${it.profileLabel}\nLast written: ${java.util.Date(it.modified)}" }.toTypedArray()) { _, index ->
                     exportSession = sessions[index].id
-                    launchDocument(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                        type = "text/plain"
-                        addCategory(Intent.CATEGORY_OPENABLE)
-                        putExtra(Intent.EXTRA_TITLE, "KartPad-diagnostic-log.txt")
-                    }, EXPORT_LOGS)
+                    chooseLogDestination()
                 }.setNegativeButton("Back", null).show()
         }
         choices = RadioGroup(this).apply {
@@ -345,6 +340,23 @@ class KartPadProblemReportActivity : Activity() {
         }
     }
 
+    /** Each save gets its own dated name, so a second log never lands beside the first under a
+     *  name the file manager has quietly changed, and the player can find the one just saved. */
+    private fun chooseLogDestination() {
+        val stamp = SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date())
+        launchDocument(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            type = "text/plain"
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_TITLE, "KartPad-diagnostic-log-$stamp.txt")
+        }, EXPORT_LOGS)
+    }
+
+    private fun displayName(uri: Uri): String? = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        }
+    }.getOrNull()?.substringAfterLast('/')?.filterNot { it.isISOControl() }?.take(120)?.takeIf { it.isNotBlank() }
+
     private fun logMetadata(uri: Uri): Pair<String, Long>? = runCatching {
         if (uri.scheme != "content") return@runCatching null
         contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
@@ -393,8 +405,9 @@ class KartPadProblemReportActivity : Activity() {
         status.text = job.status
         if (job.succeeded && attachment != job.destination) {
             attachment = job.destination
-            attachmentName = "KartPad-diagnostic-log.txt"
+            attachmentName = displayName(job.destination) ?: "the saved log"
             selectedFile.text = "Selected: $attachmentName"
+            status.text = "Saved as $attachmentName and selected. Review it before sharing; attach the saved file on GitHub. Nothing was uploaded."
             reviewed.isChecked = false
             choices.check(WITH_LOGS)
         }
@@ -428,10 +441,12 @@ class KartPadProblemReportActivity : Activity() {
         var onUpdate: ((String) -> Unit)? = null
         fun start() {
             Thread {
-                val success = runCatching { KartPadDiagnosticExport.writeText(context, destination, session) }.isSuccess
-                succeeded = success
-                status = if (success) "Log saved and selected. Review it before sharing; attach the saved file on GitHub. Nothing was uploaded."
-                    else "Export failed. The destination may contain an incomplete log file. Your report draft is still here."
+                val result = runCatching { KartPadDiagnosticExport.writeText(context, destination, session) }
+                succeeded = result.isSuccess
+                status = if (result.isSuccess) "Log saved and selected. Review it before sharing; attach the saved file on GitHub. Nothing was uploaded."
+                    else "Export failed (${result.exceptionOrNull()?.message ?: result.exceptionOrNull()?.javaClass?.simpleName}). " +
+                        "The destination may contain an incomplete log file. Try another folder; your report draft is still here."
+                if (result.isFailure) android.util.Log.w("KartPadReport", "Diagnostic log export failed", result.exceptionOrNull())
                 running = false
                 Handler(Looper.getMainLooper()).post { onUpdate?.invoke(status) }
             }.start()
