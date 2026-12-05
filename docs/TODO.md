@@ -3,6 +3,15 @@
 Things we've decided to do later. Each item says why, what "done" looks like,
 and where the work lives.
 
+## To do: week of 7 December 2026
+
+Already in main for the next build: [#610](https://github.com/chrissotraidis/kartpad/pull/610) (external runtime profiles), [#612](https://github.com/chrissotraidis/kartpad/pull/612) (dated diagnostic log names) and [#613](https://github.com/chrissotraidis/kartpad/pull/613) (the performance hint line in `console.log`).
+
+1. **Mac menus (below).** Chris gives the go-ahead, then the work is built and Chris plays a race on each Speed preset before the build goes out.
+2. **TV orientations.** The branch `codex/tv-extended-display-rebased` goes into the next release once Chris's TV retest passes.
+3. **Chris decides:** close [#510](https://github.com/chrissotraidis/kartpad/issues/510) (confirmed smooth on 0.8.13), fold the Snapdragon duplicates into [#104](https://github.com/chrissotraidis/kartpad/issues/104), and post the Retro Rewind upstream report from [reply drafts](artifacts/2026-11-28/reply-drafts.md).
+4. **Old draft.** Keep or close [#375](https://github.com/chrissotraidis/kartpad/pull/375) (ghost transfer).
+
 ## Next week: Mac menus match Android, iPhone and iPad
 
 0.8.13 gave Android, iPhone and iPad one menu structure (Speed & Graphics with Speed, same page and row names, see [SETTINGS.md](SETTINGS.md)). The Mac wasn't changed and still has its own menu bar (KartPad, Game, Data, Controls, Help) and Settings tabs (Graphics, Audio, Controllers, Game & Data, Advanced). To match:
