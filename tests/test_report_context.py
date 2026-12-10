@@ -97,6 +97,7 @@ object KartPadTouchSettings {
  fun simplerComputerKarts(context: android.content.Context) = false
  fun frameInterpolationFps(context: android.content.Context) = 0
  fun activeFrameInterpolationFps(context: android.content.Context) = 0
+ fun precompileShadersAtLaunch(context: android.content.Context) = false
 }
 object KartPadRendererDiagnostics { fun enabled(context: android.content.Context) = true }
 object KartPadNativeRuntime { fun engine(filesDir: java.io.File) = "classic" }

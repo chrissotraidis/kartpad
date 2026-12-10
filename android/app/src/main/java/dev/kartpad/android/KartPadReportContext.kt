@@ -106,5 +106,6 @@ internal object KartPadReportContext {
             .put("texture_replacements_count", runCatching { KartPadTextureReplacements.summary(context.filesDir).textures }.getOrDefault(0))
             .put("retro_rewind_mods_enabled", KartPadRetroRewindMods.loadState(context.filesDir).enabled)
             .put("retro_rewind_mods_count", KartPadRetroRewindMods.loadState(context.filesDir).enabledCount)
+            .put("precompile_shaders_at_launch", KartPadTouchSettings.precompileShadersAtLaunch(context))
     }
 }

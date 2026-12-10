@@ -27,6 +27,7 @@ internal object KartPadTouchSettings {
     private const val THIRTY_FPS_RACES = "thirty_fps_races"
     private const val SIMPLER_COMPUTER_KARTS = "simpler_computer_karts"
     private const val FRAME_INTERPOLATION_FPS = "frame_interpolation_fps"
+    private const val PRECOMPILE_SHADERS_AT_LAUNCH = "precompile_shaders_at_launch"
     private const val FPS_SIZE = "fps_size"
     private const val ASPECT_MODE = "aspect_mode"
     private const val RESOLUTION_SCALE = "resolution_scale"
@@ -159,6 +160,14 @@ internal object KartPadTouchSettings {
      */
     fun activeFrameInterpolationFps(context: Context): Int =
         if (KartPadNativeRuntime.runningBeta()) frameInterpolationFps(context) else 0
+
+    /** Opt-in shader precompilation screen at launch (#614). Off by default. */
+    fun precompileShadersAtLaunch(context: Context): Boolean = preferences(context)
+        .getBoolean(PRECOMPILE_SHADERS_AT_LAUNCH, false)
+
+    fun setPrecompileShadersAtLaunch(context: Context, value: Boolean) {
+        preferences(context).edit().putBoolean(PRECOMPILE_SHADERS_AT_LAUNCH, value).apply()
+    }
 
     fun fpsSize(context: Context): Int = preferences(context)
         .getInt(FPS_SIZE, 0).coerceIn(0, 2)
