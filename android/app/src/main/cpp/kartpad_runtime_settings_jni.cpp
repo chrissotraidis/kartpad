@@ -28,6 +28,16 @@ extern "C" void RuntimeSetLowDetailComputerKarts(bool enabled) noexcept;
 extern "C" float RuntimeRaceFramesPerSecond() noexcept;
 // Frame interpolation in Aurora (both graphics engines link it into this library).
 extern "C" void aurora_set_frame_interpolation_fps(uint32_t targetFps);
+// Shader pipeline prewarm inspection & scene replay (exported by both aurora-main and aurora-wiicompiled).
+struct AuroraStatsHeader {
+  uint32_t queuedPipelines;
+  uint32_t createdPipelines;
+  uint32_t drawCallCount;
+};
+extern "C" const AuroraStatsHeader* aurora_get_stats();
+extern "C" uint32_t aurora_get_queued_pipeline_count();
+extern "C" bool aurora_get_pipeline_prewarm_progress(uint32_t* remaining, uint32_t* total);
+extern "C" void aurora_set_pipeline_scene(uint64_t scene);
 
 extern "C" JNIEXPORT void JNICALL
 Java_dev_kartpad_android_KartPadActivity_nativeEnableActivityRecreation(
@@ -104,6 +114,37 @@ Java_dev_kartpad_android_KartPadActivity_nativeApplyFrameInterpolation(
   aurora_set_frame_interpolation_fps(target);
   std::printf("[KartPadFrameRate] frame_interpolation_fps=%u\n", target);
   std::fflush(stdout);
+}
+
+// Launch shader precompilation progress (#614):
+// [0]=prewarmActive (0/1), [1]=prewarmRemaining, [2]=prewarmTotal, [3]=queuedPipelines, [4]=createdPipelines.
+extern "C" JNIEXPORT jintArray JNICALL
+Java_dev_kartpad_android_KartPadActivity_nativeGetShaderPrecompileProgress(
+    JNIEnv* env, jobject) {
+  uint32_t remaining = 0;
+  uint32_t total = 0;
+  const bool active = aurora_get_pipeline_prewarm_progress(&remaining, &total);
+  const uint32_t queued = aurora_get_queued_pipeline_count();
+  const AuroraStatsHeader* stats = aurora_get_stats();
+  const uint32_t created = stats != nullptr ? stats->createdPipelines : 0u;
+  jint values[5] = {
+      active ? 1 : 0,
+      static_cast<jint>(remaining),
+      static_cast<jint>(total),
+      static_cast<jint>(queued),
+      static_cast<jint>(created),
+  };
+  jintArray result = env->NewIntArray(5);
+  if (result != nullptr) {
+    env->SetIntArrayRegion(result, 0, 5, values);
+  }
+  return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_kartpad_android_KartPadActivity_nativeTriggerShaderPrecompileScene(
+    JNIEnv*, jobject, jlong scene) {
+  aurora_set_pipeline_scene(static_cast<uint64_t>(scene));
 }
 
 extern "C" JNIEXPORT void JNICALL

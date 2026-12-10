@@ -58,6 +58,34 @@ class KartPadActivity : SDLActivity() {
     private var touchSettingsDialog: AlertDialog? = null
     private var resetTouchLayoutDialog: AlertDialog? = null
     private var kartPadMenu: PopupWindow? = null
+    private var shaderPrecompilePlan: KartPadShaderPrecompile.LaunchPlan? = null
+    private var shaderPrecompileController: KartPadShaderPrecompileController? = null
+    private var shaderPrecompileOverlay: View? = null
+    private var shaderPrecompileProgress: android.widget.ProgressBar? = null
+    private var shaderPrecompileStatus: TextView? = null
+    private val shaderPrecompilePoll = object : Runnable {
+        override fun run() {
+            val controller = shaderPrecompileController ?: return
+            if (isFinishing || isDestroyed) return
+            val raw = runCatching { nativeGetShaderPrecompileProgress() }.getOrNull()
+            val snapshot = if (raw != null && raw.size >= 5) {
+                KartPadShaderPrecompileController.ProgressSnapshot(
+                    prewarmActive = raw[0] != 0,
+                    prewarmRemaining = raw[1].coerceAtLeast(0),
+                    prewarmTotal = raw[2].coerceAtLeast(0),
+                    queuedPipelines = raw[3].coerceAtLeast(0),
+                    createdPipelines = raw[4].coerceAtLeast(0),
+                )
+            } else {
+                KartPadShaderPrecompileController.ProgressSnapshot(false, 0, 0, 0, 0)
+            }
+            val result = controller.step(android.os.SystemClock.elapsedRealtime(), snapshot)
+            applyShaderPrecompileStep(result)
+            if (result.phase != KartPadShaderPrecompileController.Phase.DONE) {
+                window.decorView.postDelayed(this, KartPadShaderPrecompile.POLL_INTERVAL_MS)
+            }
+        }
+    }
     private val slowRaceOffer = KartPadSlowRaceOffer()
     private val slowRaceCheck = object : Runnable {
         override fun run() {
@@ -143,6 +171,7 @@ class KartPadActivity : SDLActivity() {
             KartPadTextureReplacements.recoverInterruptedImport(filesDir)
             configureRuntimeProfile()
             KartPadRetroRewindMods.syncForLaunch(filesDir, runtimeProfile)
+            shaderPrecompilePlan = KartPadShaderPrecompile.prepareForLaunch(this, runtimeProfile)
             if (!identityStartupChecked) {
                 KartPadPrivateServerSettings.configureLaunch(this)
                 KartPadCountrySetting.configureLaunch(this)
@@ -411,6 +440,9 @@ class KartPadActivity : SDLActivity() {
         mLayout.bringChildToFront(kartPadOverlay)
         if (::menuButton.isInitialized) mLayout.bringChildToFront(menuButton)
         if (::editorBar.isInitialized) mLayout.bringChildToFront(editorBar)
+        if (BuildConfig.GAME_RUNTIME) {
+            shaderPrecompilePlan?.takeIf { it.enabled }?.let(::startShaderPrecompileOverlay)
+        }
         Log.i(TAG, "A0 SDLActivity shell created")
     }
 
@@ -457,6 +489,11 @@ class KartPadActivity : SDLActivity() {
         if (::motionSteering.isInitialized) motionSteering.start()
         if (BuildConfig.GAME_RUNTIME) KartPadRuntimeHealth.start(this, runtimeProfile)
         if (BuildConfig.GAME_RUNTIME) window.decorView.postDelayed(slowRaceCheck, KartPadSlowRaceOffer.POLL_MS)
+        if (BuildConfig.GAME_RUNTIME && shaderPrecompileController?.phase != KartPadShaderPrecompileController.Phase.DONE &&
+            shaderPrecompileOverlay?.visibility == View.VISIBLE) {
+            window.decorView.removeCallbacks(shaderPrecompilePoll)
+            window.decorView.postDelayed(shaderPrecompilePoll, KartPadShaderPrecompile.POLL_INTERVAL_MS)
+        }
         hideGameSystemBars()
     }
 
@@ -465,6 +502,7 @@ class KartPadActivity : SDLActivity() {
         KartPadDeviceRumble.setPaused(true)
         KartPadRuntimeHealth.stop()
         window.decorView.removeCallbacks(slowRaceCheck)
+        window.decorView.removeCallbacks(shaderPrecompilePoll)
         kartPadMenu?.dismiss()
         if (::editorBar.isInitialized && editorBar.visibility == View.VISIBLE) {
             finishLayoutEditing(returnToSettings = false)
@@ -866,6 +904,13 @@ class KartPadActivity : SDLActivity() {
             MenuRow("HD Textures…", R.drawable.ic_kartpad_display,
                 detail = KartPadTextureReplacements.menuDetail(filesDir)) {
                 closeKartPadMenu(::showTextureReplacements)
+            },
+            MenuRow("Precompile Shaders at Launch", R.drawable.ic_kartpad_speedometer,
+                switchOn = KartPadTouchSettings.precompileShadersAtLaunch(this),
+                detail = KartPadShaderPrecompile.menuDetail(this)) {
+                val on = !KartPadTouchSettings.precompileShadersAtLaunch(this)
+                KartPadTouchSettings.setPrecompileShadersAtLaunch(this, on)
+                showGraphicsMenu()
             },
             MenuRow("Graphics Diagnostics…", R.drawable.ic_kartpad_display,
                 // Where the GPU Driver row is shown, it is the fix to try before these tests (#104).
@@ -3502,6 +3547,108 @@ class KartPadActivity : SDLActivity() {
         }
     }
 
+    private fun startShaderPrecompileOverlay(plan: KartPadShaderPrecompile.LaunchPlan) {
+        val controller = KartPadShaderPrecompileController(plan, android.os.SystemClock.elapsedRealtime())
+        shaderPrecompileController = controller
+        val scrim = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.argb(228, 12, 12, 16))
+            setPadding(dp(28), dp(24), dp(28), dp(24))
+            isClickable = true
+            isFocusable = true
+        }
+        val title = TextView(this).apply {
+            text = if (plan.runtimeProfile == "retro_rewind") {
+                "Precompiling Shaders (Retro Rewind)"
+            } else {
+                "Precompiling Shaders"
+            }
+            textSize = 20f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+        val subtitle = TextView(this).apply {
+            text = if (plan.budget.lowMemoryCapped) {
+                "Building cached shaders before gameplay. Capped at ${plan.budget.maxShaders} on phones under 6 GB RAM."
+            } else {
+                "Building cached shaders before gameplay to reduce character-select and course stutters."
+            }
+            textSize = 13f
+            setTextColor(Color.rgb(200, 200, 210))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, dp(16))
+        }
+        val bar = android.widget.ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = maxOf(plan.expectedTotal, 1)
+            progress = 0
+            isIndeterminate = false
+        }
+        val status = TextView(this).apply {
+            text = "Preparing shader cache…"
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(10), 0, dp(16))
+        }
+        val skip = Button(this).apply {
+            text = "Skip"
+            setOnClickListener {
+                val result = controller.skip()
+                applyShaderPrecompileStep(result)
+            }
+        }
+        scrim.addView(title)
+        scrim.addView(subtitle)
+        scrim.addView(bar, LinearLayout.LayoutParams(dp(280), ViewGroup.LayoutParams.WRAP_CONTENT))
+        scrim.addView(status)
+        scrim.addView(skip)
+        mLayout.addView(
+            scrim,
+            RelativeLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+            ),
+        )
+        mLayout.bringChildToFront(scrim)
+        shaderPrecompileOverlay = scrim
+        shaderPrecompileProgress = bar
+        shaderPrecompileStatus = status
+        window.decorView.postDelayed(shaderPrecompilePoll, KartPadShaderPrecompile.POLL_INTERVAL_MS)
+    }
+
+    private fun applyShaderPrecompileStep(step: KartPadShaderPrecompileController.StepResult) {
+        when (val action = step.action) {
+            is KartPadShaderPrecompileController.Action.TriggerScene ->
+                runCatching { nativeTriggerShaderPrecompileScene(action.sceneId) }
+            KartPadShaderPrecompileController.Action.ClearScene ->
+                runCatching { nativeTriggerShaderPrecompileScene(0L) }
+            KartPadShaderPrecompileController.Action.None -> Unit
+        }
+        shaderPrecompileProgress?.let { bar ->
+            bar.max = maxOf(step.total, 1)
+            bar.progress = step.completed.coerceIn(0, bar.max)
+        }
+        shaderPrecompileStatus?.text = when (step.phase) {
+            KartPadShaderPrecompileController.Phase.WAITING_FOR_RUNTIME -> "Starting graphics engine…"
+            KartPadShaderPrecompileController.Phase.BOOT_PREWARM ->
+                "${step.completed} of ${step.total} shaders compiled"
+            KartPadShaderPrecompileController.Phase.BATCH_REPLAY ->
+                "${step.completed} of ${step.total} shaders compiled (pass ${step.activeBatchIndex + 1}/${step.totalBatches})"
+            KartPadShaderPrecompileController.Phase.DONE -> "Shaders ready"
+        }
+        if (step.phase == KartPadShaderPrecompileController.Phase.DONE) {
+            window.decorView.removeCallbacks(shaderPrecompilePoll)
+            shaderPrecompileOverlay?.let { overlay ->
+                overlay.visibility = View.GONE
+                mLayout.removeView(overlay)
+            }
+            shaderPrecompileOverlay = null
+            shaderPrecompileProgress = null
+            shaderPrecompileStatus = null
+        }
+    }
+
     private external fun nativeApplyDisplaySettings(
         showFps: Boolean, fpsSize: Int, aspectMode: Int, resolutionScale: Float,
     )
@@ -3513,6 +3660,8 @@ class KartPadActivity : SDLActivity() {
     private external fun nativeApplyThirtyFpsRaces(enabled: Boolean)
     private external fun nativeApplySimplerComputerKarts(enabled: Boolean)
     private external fun nativeRaceFramesPerSecond(): Float
+    private external fun nativeGetShaderPrecompileProgress(): IntArray?
+    private external fun nativeTriggerShaderPrecompileScene(scene: Long)
 
     private external fun nativeTestDiagnosticCrash()
     private external fun nativeEnableActivityRecreation()

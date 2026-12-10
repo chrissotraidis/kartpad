@@ -61,3 +61,18 @@ Java_dev_kartpad_android_KartPadActivity_nativeSetBloomDisabled(
   g_bloom_disabled.store(disabled == JNI_TRUE);
   return JNI_TRUE;
 }
+
+extern "C" JNIEXPORT jintArray JNICALL
+Java_dev_kartpad_android_KartPadActivity_nativeGetShaderPrecompileProgress(
+    JNIEnv* env, jobject) {
+  jint values[5] = {0, 0, 0, 0, 0};
+  jintArray result = env->NewIntArray(5);
+  if (result != nullptr) {
+    env->SetIntArrayRegion(result, 0, 5, values);
+  }
+  return result;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_kartpad_android_KartPadActivity_nativeTriggerShaderPrecompileScene(
+    JNIEnv*, jobject, jlong) {}
