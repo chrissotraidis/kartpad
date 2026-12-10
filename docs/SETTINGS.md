@@ -9,7 +9,7 @@ Android and iPhone/iPad use the same hierarchy for shared controls. The table de
 | Controls | Controller Button Mapping; Touch Control Settings; Auto-hide Touch Controls with Controller (iPhone/iPad); Controller Player Setup; Shake to Trick; Motion Steering; Experimental Wii Remote + Nunchuk |
 | Speed & Graphics | Speed; Recommended for This Phone (Android); 30 FPS Races; Simpler Computer Karts; Graphics Engine (Android); 120 FPS Races (Experimental, Android, Beta engine only); GPU Driver (Android, Snapdragon); HD Textures (Android); Graphics Diagnostics (Android) |
 | Display | Show FPS Counter; FPS Counter Size; Aspect Ratio; Render Resolution; Disable Bloom; App Icon |
-| Game Data & Saves | Player Identity; Time Trial Ghosts; Manage Saves; Manage Retro Rewind; Retro Rewind Music; Import from Extracted Folder; Import or Reimport Wii Disc Image; Remove Stored Game Data |
+| Game Data & Saves | Player Identity; Time Trial Ghosts; Manage Saves; Manage Retro Rewind; Retro Rewind Music; Retro Rewind Mods (Android); Import from Extracted Folder; Import or Reimport Wii Disc Image; Remove Stored Game Data |
 
 ## Speed
 
@@ -55,6 +55,12 @@ Retro Rewind soundtrack packs work from 0.8.4. Each track is a `.brstm` file nam
 
 - **Android and iPhone/iPad:** **Game Data & Saves → Retro Rewind Music… → Add Music…**, then choose `.brstm` files or a pack's `.zip`. **Remove All** goes back to Retro Rewind's music.
 - **Mac:** put the files in the `MyStuff` folder inside the `RetroRewind6` folder you chose for KartPad, as you would for Dolphin.
+
+## Retro Rewind mods (Android)
+
+**Game Data & Saves → Retro Rewind Mods…** (Android-only) imports Retro Rewind asset-override mods (characters, karts, HUD/menus, tracks, textures, sounds, and music from folders or `.zip` packs such as `My Stuff` or `CT-MKWii/Mods` overrides) into KartPad's app-private `KartPad/RetroRewindMods/` folder. You can enable or disable all mods or individual packs, and remove individual mods or all mods without affecting existing Retro Rewind music (`RetroRewind6/MyStuff`), game data, or saves. Changes apply on the next Retro Rewind launch; Original Mario Kart Wii never loads these overlays.
+
+Because KartPad runs ahead-of-time translated code, executable code patches (`.pul`, `.dol`, `.rel`, `.gct`, or Riivolution XML `<memory>` patches) cannot be loaded at runtime and are refused during import with an explanation. iPhone/iPad and Mac do not have this in-app mod manager yet. [#617](https://github.com/chrissotraidis/kartpad/issues/617)
 
 ## Controls and display
 

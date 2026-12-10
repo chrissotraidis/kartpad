@@ -142,6 +142,7 @@ class KartPadActivity : SDLActivity() {
             KartPadRuntimeResources.install(this)
             KartPadTextureReplacements.recoverInterruptedImport(filesDir)
             configureRuntimeProfile()
+            KartPadRetroRewindMods.syncForLaunch(filesDir, runtimeProfile)
             if (!identityStartupChecked) {
                 KartPadPrivateServerSettings.configureLaunch(this)
                 KartPadCountrySetting.configureLaunch(this)
@@ -887,6 +888,8 @@ class KartPadActivity : SDLActivity() {
             MenuRow("Manage Saves…", R.drawable.ic_kartpad_folder) { closeKartPadMenu(::showSaveManager) },
             MenuRow("Manage Retro Rewind…", R.drawable.ic_kartpad_gobackward) { closeKartPadMenu { startActivity(Intent(this, RetroRewindInstallActivity::class.java)) } },
             MenuRow("Retro Rewind Music…", R.drawable.ic_kartpad_speaker) { closeKartPadMenu(::showRetroMusic) },
+            MenuRow("Retro Rewind Mods…", R.drawable.ic_kartpad_folder,
+                detail = KartPadRetroRewindMods.menuDetail(filesDir)) { closeKartPadMenu(::showRetroMods) },
             MenuRow("Import from Extracted Folder…", R.drawable.ic_kartpad_folder) { closeKartPadMenu { openGameDataManager(KartPadGameDataActivity.ACTION_IMPORT_FOLDER) } },
             MenuRow("Import or Reimport Wii Disc Image…", R.drawable.ic_kartpad_refresh) { closeKartPadMenu { openGameDataManager(KartPadGameDataActivity.ACTION_IMPORT) } },
             MenuRow("Remove Stored Game Data…", R.drawable.ic_kartpad_trash) { closeKartPadMenu { openGameDataManager(KartPadGameDataActivity.ACTION_REMOVE) } },
@@ -2236,6 +2239,238 @@ class KartPadActivity : SDLActivity() {
         }.start()
     }
 
+    private fun showRetroMods() {
+        val state = KartPadRetroRewindMods.loadState(filesDir)
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+        }
+        content.addView(settingsLabel(
+            if (state.mods.isEmpty()) "No Retro Rewind asset mods installed yet."
+            else "${state.enabledCount} of ${state.mods.size} installed ${if (state.mods.size == 1) "mod" else "mods"} active.",
+        ))
+        content.addView(settingsLabel(
+            "Supports Retro Rewind asset overrides (characters, karts, HUD/menus, tracks, textures, sounds, and music). " +
+                "Code mods (.pul, .dol, .rel, .gct, or Riivolution <memory> patches) cannot run on Android and are refused. " +
+                "Changes apply after restarting Retro Rewind. Existing music and saves are unchanged.",
+        ))
+        var changed = false
+        val masterSwitch = Switch(this).apply {
+            text = "Enable Retro Rewind mods"
+            isChecked = state.enabled
+            setOnCheckedChangeListener { button, checked ->
+                runCatching { KartPadRetroRewindMods.setMasterEnabled(filesDir, checked) }
+                    .onSuccess { changed = true }
+                    .onFailure {
+                        button.isChecked = !checked
+                        showParityBoundary("Could Not Save Setting", it.message ?: "The mod setting could not be saved.")
+                    }
+            }
+        }
+        content.addView(masterSwitch)
+        lateinit var dialog: AlertDialog
+        for (mod in state.mods) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            val toggle = Switch(this).apply {
+                text = "${mod.name} (${mod.files} ${if (mod.files == 1) "file" else "files"}, ${KartPadRetroRewindMods.formatBytes(mod.bytes)})"
+                isChecked = mod.enabled
+                setOnCheckedChangeListener { button, checked ->
+                    runCatching { KartPadRetroRewindMods.setModEnabled(filesDir, mod.id, checked) }
+                        .onSuccess { changed = true }
+                        .onFailure {
+                            button.isChecked = !checked
+                            showParityBoundary("Could Not Update Mod", it.message ?: "The mod could not be updated.")
+                        }
+                }
+            }
+            row.addView(toggle, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(Button(this).apply {
+                text = "Remove"
+                setOnClickListener {
+                    dialog.dismiss()
+                    AlertDialog.Builder(this@KartPadActivity)
+                        .setTitle("Remove ${mod.name}?")
+                        .setMessage("This mod will be removed. Retro Rewind music and saves are not affected.")
+                        .setPositiveButton("Remove") { _, _ ->
+                            runCatching { KartPadRetroRewindMods.removeMod(filesDir, mod.id) }
+                                .onSuccess { showRetroMods() }
+                                .onFailure { showParityBoundary("Mod Not Removed", it.message ?: "The mod could not be removed.") }
+                        }
+                        .setNegativeButton("Cancel") { _, _ -> showRetroMods() }
+                        .show()
+                }
+            })
+            content.addView(row)
+        }
+        content.addView(Button(this).apply {
+            text = "Add Mod Folder…"
+            setOnClickListener {
+                dialog.dismiss()
+                startActivityForResult(
+                    Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    },
+                    REQUEST_IMPORT_RETRO_MOD_TREE,
+                )
+            }
+        })
+        content.addView(Button(this).apply {
+            text = "Add Mod ZIP or Asset Files…"
+            setOnClickListener {
+                dialog.dismiss()
+                startActivityForResult(
+                    Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    },
+                    REQUEST_IMPORT_RETRO_MOD_FILES,
+                )
+            }
+        })
+        if (state.mods.isNotEmpty()) {
+            content.addView(Button(this).apply {
+                text = "Remove All Mods…"
+                setOnClickListener {
+                    dialog.dismiss()
+                    AlertDialog.Builder(this@KartPadActivity)
+                        .setTitle("Remove All Retro Rewind Mods?")
+                        .setMessage("All imported mod files will be removed. Retro Rewind music, game data, and saves are not affected.")
+                        .setPositiveButton("Remove") { _, _ ->
+                            runCatching { KartPadRetroRewindMods.removeAll(filesDir) }
+                                .onSuccess {
+                                    AlertDialog.Builder(this@KartPadActivity)
+                                        .setTitle("Retro Rewind Mods Removed")
+                                        .setMessage("Restart KartPad to return to standard Retro Rewind assets.")
+                                        .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                                        .setNegativeButton("Later", null)
+                                        .show()
+                                }
+                                .onFailure { showParityBoundary("Mods Not Removed", it.message ?: "The mods could not be removed.") }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            })
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("Retro Rewind Mods")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setPositiveButton("Done") { _, _ ->
+                if (changed) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Restart to Apply Mods")
+                        .setMessage("Retro Rewind mod changes take effect the next time Retro Rewind starts.")
+                        .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }
+            }
+            .show()
+    }
+
+    private fun importRetroModFolder(tree: Uri) {
+        val status = TextView(this).apply {
+            text = "Scanning selected mod folder…"
+            setPadding(dp(24), dp(16), dp(24), dp(16))
+        }
+        val progress = AlertDialog.Builder(this)
+            .setTitle("Adding Retro Rewind Mod…")
+            .setView(status)
+            .setCancelable(false)
+            .show()
+        Thread {
+            val result = runCatching {
+                KartPadRetroRewindMods.importTree(contentResolver, tree, filesDir) { message ->
+                    runOnUiThread { status.text = message }
+                }
+            }
+            runOnUiThread {
+                progress.dismiss()
+                result.onSuccess { imported ->
+                    val skippedNote = if (imported.skipped > 0) {
+                        " Skipped ${imported.skipped} non-asset ${if (imported.skipped == 1) "file" else "files"}."
+                    } else ""
+                    AlertDialog.Builder(this)
+                        .setTitle("Mod Added")
+                        .setMessage("Added ${imported.mod.name} (${imported.mod.files} asset ${if (imported.mod.files == 1) "file" else "files"}).$skippedNote Restart Retro Rewind to load it.")
+                        .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }.onFailure { error ->
+                    showParityBoundary("Mod Not Added", safeRetroModError(error))
+                }
+            }
+        }.start()
+    }
+
+    private fun importRetroModFiles(uris: List<Uri>) {
+        val status = TextView(this).apply {
+            text = "Checking ${uris.size} ${if (uris.size == 1) "file" else "files"}…"
+            setPadding(dp(24), dp(16), dp(24), dp(16))
+        }
+        val progress = AlertDialog.Builder(this)
+            .setTitle("Adding Retro Rewind Mod…")
+            .setView(status)
+            .setCancelable(false)
+            .show()
+        Thread {
+            var addedMods = 0
+            var addedFiles = 0
+            var skipped = 0
+            var failure: Throwable? = null
+            for (uri in uris) {
+                val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: uri.lastPathSegment.orEmpty()
+                runCatching {
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        KartPadRetroRewindMods.importFileStream(filesDir, name, stream) { message ->
+                            runOnUiThread { status.text = message }
+                        }
+                    } ?: error("$name could not be opened.")
+                }.onSuccess { imported ->
+                    addedMods += 1
+                    addedFiles += imported.mod.files
+                    skipped += imported.skipped
+                }.onFailure {
+                    if (failure == null) failure = it
+                }
+            }
+            runOnUiThread {
+                progress.dismiss()
+                if (addedMods == 0) {
+                    showParityBoundary("Mod Not Added", safeRetroModError(failure ?: IllegalArgumentException("No supported Retro Rewind asset overrides were found.")))
+                } else {
+                    val skippedNote = if (skipped > 0) " Skipped $skipped non-asset ${if (skipped == 1) "file" else "files"}." else ""
+                    val partialNote = failure?.let { " Not added: ${safeRetroModError(it)}" } ?: ""
+                    AlertDialog.Builder(this)
+                        .setTitle("Mod Added")
+                        .setMessage("Added $addedMods ${if (addedMods == 1) "mod" else "mods"} ($addedFiles asset ${if (addedFiles == 1) "file" else "files"}).$skippedNote$partialNote Restart Retro Rewind to load changes.")
+                        .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }
+            }
+        }.start()
+    }
+
+    private fun safeRetroModError(error: Throwable): String {
+        var cause: Throwable = error
+        while (cause.cause != null && cause.cause !== cause) cause = cause.cause!!
+        return when {
+            cause is android.system.ErrnoException && cause.errno == android.system.OsConstants.ENOSPC ->
+                "Not enough free storage to finish importing the mod. Free some space and try again. Existing mods, music, and saves are unchanged."
+            cause is IllegalArgumentException && !cause.message.isNullOrBlank() -> cause.message!!
+            !error.message.isNullOrBlank() -> error.message!!
+            else -> "The selected mod could not be imported."
+        }
+    }
+
     private fun showSaveManager() {
         kartPadOverlay.clearTouchInput()
         AlertDialog.Builder(this)
@@ -2416,6 +2651,19 @@ class KartPadActivity : SDLActivity() {
             val clip = data.clipData
             val uris = if (clip != null) (0 until clip.itemCount).map { clip.getItemAt(it).uri } else listOfNotNull(data.data)
             if (uris.isNotEmpty()) importTextureFiles(uris)
+            return
+        }
+        if (requestCode == REQUEST_IMPORT_RETRO_MOD_TREE) {
+            if (resultCode != RESULT_OK) return
+            val tree = data?.data ?: return
+            importRetroModFolder(tree)
+            return
+        }
+        if (requestCode == REQUEST_IMPORT_RETRO_MOD_FILES) {
+            if (resultCode != RESULT_OK || data == null) return
+            val clip = data.clipData
+            val uris = if (clip != null) (0 until clip.itemCount).map { clip.getItemAt(it).uri } else listOfNotNull(data.data)
+            if (uris.isNotEmpty()) importRetroModFiles(uris)
             return
         }
         if (requestCode == REQUEST_MANAGE_GAME_DATA && resultCode == RESULT_OK) {
@@ -3294,6 +3542,8 @@ class KartPadActivity : SDLActivity() {
         private const val REQUEST_IMPORT_MUSIC = 4_322
         private const val REQUEST_IMPORT_TEXTURES_TREE = 4_323
         private const val REQUEST_IMPORT_TEXTURES_FILES = 4_324
+        private const val REQUEST_IMPORT_RETRO_MOD_TREE = 4_325
+        private const val REQUEST_IMPORT_RETRO_MOD_FILES = 4_326
         private val FPS_SIZE_LABELS = arrayOf("Small", "Medium", "Large")
         private val ASPECT_LABELS = arrayOf("Original 4:3", "16:9 (Experimental)", "Fill Screen (Experimental)")
         private val RESOLUTION_LABELS =

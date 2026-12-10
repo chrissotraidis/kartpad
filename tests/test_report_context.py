@@ -106,6 +106,10 @@ object KartPadTextureReplacements {
  fun isEnabled(filesDir: java.io.File) = false
  fun summary(filesDir: java.io.File) = Summary(0)
 }
+object KartPadRetroRewindMods {
+ data class State(val enabled: Boolean, val enabledCount: Int)
+ fun loadState(filesDir: java.io.File) = State(false, 0)
+}
 ''',
             "Test.kt": r'''package dev.kartpad.android
 import java.nio.file.Files

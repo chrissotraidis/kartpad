@@ -104,5 +104,7 @@ internal object KartPadReportContext {
             .put("renderer_validation_configured", KartPadRendererDiagnostics.enabled(context))
             .put("texture_replacements_enabled", KartPadTextureReplacements.isEnabled(context.filesDir))
             .put("texture_replacements_count", runCatching { KartPadTextureReplacements.summary(context.filesDir).textures }.getOrDefault(0))
+            .put("retro_rewind_mods_enabled", KartPadRetroRewindMods.loadState(context.filesDir).enabled)
+            .put("retro_rewind_mods_count", KartPadRetroRewindMods.loadState(context.filesDir).enabledCount)
     }
 }
