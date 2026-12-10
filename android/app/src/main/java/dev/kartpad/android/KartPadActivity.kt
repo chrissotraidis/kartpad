@@ -140,6 +140,7 @@ class KartPadActivity : SDLActivity() {
                 saveRestoreStartupError = saveRestoreStartupError ?: KartPadMiiStorage.applyPending(filesDir)
             }
             KartPadRuntimeResources.install(this)
+            KartPadTextureReplacements.recoverInterruptedImport(filesDir)
             configureRuntimeProfile()
             if (!identityStartupChecked) {
                 KartPadPrivateServerSettings.configureLaunch(this)
@@ -861,6 +862,10 @@ class KartPadActivity : SDLActivity() {
                     closeKartPadMenu(::showGpuDriverSettings)
                 }
             } else null,
+            MenuRow("HD Textures…", R.drawable.ic_kartpad_display,
+                detail = KartPadTextureReplacements.menuDetail(filesDir)) {
+                closeKartPadMenu(::showTextureReplacements)
+            },
             MenuRow("Graphics Diagnostics…", R.drawable.ic_kartpad_display,
                 // Where the GPU Driver row is shown, it is the fix to try before these tests (#104).
                 detail = if (KartPadNativeRuntime.isLikelyAdreno() || KartPadGpuDriverSettings.selectedName(this) != null)
@@ -1981,6 +1986,223 @@ class KartPadActivity : SDLActivity() {
         dialog.show()
     }
 
+    private fun showTextureReplacements() {
+        val enabled = KartPadTextureReplacements.isEnabled(filesDir)
+        val info = runCatching { KartPadTextureReplacements.summary(filesDir) }
+            .getOrElse { KartPadTextureReplacements.Summary(0, 0, 0L) }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(8))
+        }
+        val statusView = settingsLabel(
+            if (info.textures == 0) "No HD texture replacements installed yet."
+            else "${info.textures} replacement ${if (info.textures == 1) "texture" else "textures"}" +
+                (if (info.sidecarMips > 0) " (+${info.sidecarMips} mipmaps)" else "") +
+                " (${KartPadTextureReplacements.formatBytes(info.bytes)}).",
+        )
+        content.addView(statusView)
+        content.addView(settingsLabel(
+            "Import Dolphin/WiiCompiled .png or .dds texture packs (files named tex1_...). " +
+                "Changes take effect after restarting KartPad. Game data and saves are not changed.",
+        ))
+        var toggled = false
+        val toggle = Switch(this).apply {
+            text = "Use HD texture replacements"
+            isChecked = enabled
+            setOnCheckedChangeListener { button, checked ->
+                runCatching { KartPadTextureReplacements.setEnabled(filesDir, checked) }
+                    .onSuccess { toggled = true }
+                    .onFailure {
+                        button.isChecked = !checked
+                        showParityBoundary("Could Not Save Setting", it.message ?: "The HD texture setting could not be saved.")
+                    }
+            }
+        }
+        content.addView(toggle)
+        lateinit var dialog: AlertDialog
+        content.addView(Button(this).apply {
+            text = "Add Folder…"
+            setOnClickListener {
+                dialog.dismiss()
+                startActivityForResult(
+                    Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    },
+                    REQUEST_IMPORT_TEXTURES_TREE,
+                )
+            }
+        })
+        content.addView(Button(this).apply {
+            text = "Add ZIP or Texture Files…"
+            setOnClickListener {
+                dialog.dismiss()
+                startActivityForResult(
+                    Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "*/*"
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    },
+                    REQUEST_IMPORT_TEXTURES_FILES,
+                )
+            }
+        })
+        if (info.totalFiles > 0) {
+            content.addView(Button(this).apply {
+                text = "Remove All…"
+                setOnClickListener {
+                    dialog.dismiss()
+                    AlertDialog.Builder(this@KartPadActivity)
+                        .setTitle("Remove HD Texture Replacements?")
+                        .setMessage("All installed HD texture files will be removed and HD textures will be turned off. Game data, saves, and Retro Rewind are not affected.")
+                        .setPositiveButton("Remove") { _, _ ->
+                            runCatching { KartPadTextureReplacements.removeAll(filesDir) }
+                                .onSuccess {
+                                    AlertDialog.Builder(this@KartPadActivity)
+                                        .setTitle("HD Textures Removed")
+                                        .setMessage("Restart KartPad to return to standard textures.")
+                                        .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                                        .setNegativeButton("Later", null)
+                                        .show()
+                                }
+                                .onFailure {
+                                    showParityBoundary("HD Textures Not Removed", it.message ?: "The texture files could not be removed.")
+                                }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            })
+        }
+        dialog = AlertDialog.Builder(this)
+            .setTitle("HD Textures")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setPositiveButton("Done") { _, _ ->
+                if (toggled) {
+                    AlertDialog.Builder(this)
+                        .setTitle("Restart to Apply HD Textures")
+                        .setMessage("HD texture replacement changes apply the next time KartPad starts.")
+                        .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                        .setNegativeButton("Later", null)
+                        .show()
+                }
+            }
+            .show()
+    }
+
+    private fun importTextureFolder(tree: Uri) {
+        val status = TextView(this).apply {
+            text = "Scanning selected texture folder…"
+            setPadding(dp(24), dp(16), dp(24), dp(16))
+        }
+        val progress = AlertDialog.Builder(this)
+            .setTitle("Importing HD Textures…")
+            .setView(status)
+            .setCancelable(false)
+            .show()
+        Thread {
+            val result = runCatching {
+                KartPadTextureReplacements.importTree(contentResolver, tree, filesDir) { message ->
+                    runOnUiThread { status.text = message }
+                }
+            }
+            runOnUiThread {
+                progress.dismiss()
+                result.onSuccess { showTextureImportSuccess(it.addedTextures, it.addedMips, it.skipped, null) }
+                    .onFailure { showTextureImportFailure(it) }
+            }
+        }.start()
+    }
+
+    private fun importTextureFiles(uris: List<Uri>) {
+        val status = TextView(this).apply {
+            text = "Checking ${uris.size} ${if (uris.size == 1) "file" else "files"}…"
+            setPadding(dp(24), dp(16), dp(24), dp(16))
+        }
+        val progress = AlertDialog.Builder(this)
+            .setTitle("Importing HD Textures…")
+            .setView(status)
+            .setCancelable(false)
+            .show()
+        Thread {
+            var addedTextures = 0
+            var addedMips = 0
+            var skipped = 0
+            var failure: Throwable? = null
+            for (uri in uris) {
+                val name = contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { if (it.moveToFirst()) it.getString(0) else null } ?: uri.lastPathSegment.orEmpty()
+                runCatching {
+                    contentResolver.openInputStream(uri)?.use { stream ->
+                        KartPadTextureReplacements.importFileStream(filesDir, name, stream) { message ->
+                            runOnUiThread { status.text = message }
+                        }
+                    } ?: error("$name could not be opened.")
+                }.onSuccess {
+                    addedTextures += it.addedTextures
+                    addedMips += it.addedMips
+                    skipped += it.skipped
+                }.onFailure {
+                    if (failure == null) failure = it
+                }
+            }
+            runOnUiThread {
+                progress.dismiss()
+                if (addedTextures == 0 && addedMips == 0) {
+                    showTextureImportFailure(failure ?: IllegalArgumentException("No valid HD texture replacements were found."))
+                } else {
+                    showTextureImportSuccess(addedTextures, addedMips, skipped, failure?.let { safeStorageError(it, "Some files could not be imported.") })
+                }
+            }
+        }.start()
+    }
+
+    private fun showTextureImportSuccess(addedTextures: Int, addedMips: Int, skipped: Int, partialFailure: String?) {
+        val enabled = KartPadTextureReplacements.isEnabled(filesDir)
+        val mipNote = if (addedMips > 0) " and $addedMips mipmaps" else ""
+        val skippedNote = if (skipped > 0) " Skipped $skipped other ${if (skipped == 1) "file" else "files"}." else ""
+        val partialNote = partialFailure?.let { " Not added: $it" } ?: ""
+        val toggleNote = if (enabled) {
+            " Restart KartPad to load the new textures."
+        } else {
+            " Turn on \"Use HD texture replacements\" (or tap Enable & Restart below) to use them."
+        }
+        val message = "Added $addedTextures replacement ${if (addedTextures == 1) "texture" else "textures"}$mipNote.$skippedNote$partialNote$toggleNote"
+        val builder = AlertDialog.Builder(this)
+            .setTitle("HD Textures Imported")
+            .setMessage(message)
+            .setNegativeButton("Later", null)
+        if (enabled) {
+            builder.setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+        } else {
+            builder.setPositiveButton("Enable & Restart") { _, _ ->
+                runCatching { KartPadTextureReplacements.setEnabled(filesDir, true) }
+                    .onSuccess { restartToGameSelector() }
+                    .onFailure { showParityBoundary("Could Not Enable HD Textures", it.message ?: "The HD texture setting could not be saved.") }
+            }
+        }
+        builder.show()
+    }
+
+    private fun showTextureImportFailure(error: Throwable) {
+        showParityBoundary(
+            "No HD Textures Added",
+            safeStorageError(error, "The selected texture files could not be imported."),
+        )
+    }
+
+    private fun safeStorageError(error: Throwable, fallback: String): String {
+        var cause: Throwable = error
+        while (cause.cause != null && cause.cause !== cause) cause = cause.cause!!
+        return when {
+            cause is android.system.ErrnoException && cause.errno == android.system.OsConstants.ENOSPC ->
+                "Not enough free storage to finish importing. Free some space and try again. Existing files and saves are unchanged."
+            cause is IllegalArgumentException && !cause.message.isNullOrBlank() -> cause.message!!
+            !error.message.isNullOrBlank() -> error.message!!
+            else -> fallback
+        }
+    }
+
     private fun importRetroMusic(uris: List<android.net.Uri>) {
         val progress = AlertDialog.Builder(this).setTitle("Adding Music…")
             .setMessage("Copying ${uris.size} ${if (uris.size == 1) "file" else "files"}.").setCancelable(false).show()
@@ -2181,6 +2403,19 @@ class KartPadActivity : SDLActivity() {
             val clip = data.clipData
             val uris = if (clip != null) (0 until clip.itemCount).map { clip.getItemAt(it).uri } else listOfNotNull(data.data)
             if (uris.isNotEmpty()) importRetroMusic(uris)
+            return
+        }
+        if (requestCode == REQUEST_IMPORT_TEXTURES_TREE) {
+            if (resultCode != RESULT_OK) return
+            val tree = data?.data ?: return
+            importTextureFolder(tree)
+            return
+        }
+        if (requestCode == REQUEST_IMPORT_TEXTURES_FILES) {
+            if (resultCode != RESULT_OK || data == null) return
+            val clip = data.clipData
+            val uris = if (clip != null) (0 until clip.itemCount).map { clip.getItemAt(it).uri } else listOfNotNull(data.data)
+            if (uris.isNotEmpty()) importTextureFiles(uris)
             return
         }
         if (requestCode == REQUEST_MANAGE_GAME_DATA && resultCode == RESULT_OK) {
@@ -3057,6 +3292,8 @@ class KartPadActivity : SDLActivity() {
         private const val REQUEST_EXPORT_GHOST = 4_320
         private const val REQUEST_IMPORT_GHOST = 4_321
         private const val REQUEST_IMPORT_MUSIC = 4_322
+        private const val REQUEST_IMPORT_TEXTURES_TREE = 4_323
+        private const val REQUEST_IMPORT_TEXTURES_FILES = 4_324
         private val FPS_SIZE_LABELS = arrayOf("Small", "Medium", "Large")
         private val ASPECT_LABELS = arrayOf("Original 4:3", "16:9 (Experimental)", "Fill Screen (Experimental)")
         private val RESOLUTION_LABELS =

@@ -102,5 +102,7 @@ internal object KartPadReportContext {
             .put("gpu_driver", KartPadGpuDriverSettings.reportState(context))
             .put("renderer_validation", activeRendererValidation ?: JSONObject.NULL)
             .put("renderer_validation_configured", KartPadRendererDiagnostics.enabled(context))
+            .put("texture_replacements_enabled", KartPadTextureReplacements.isEnabled(context.filesDir))
+            .put("texture_replacements_count", runCatching { KartPadTextureReplacements.summary(context.filesDir).textures }.getOrDefault(0))
     }
 }
