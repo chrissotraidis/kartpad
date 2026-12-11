@@ -43,11 +43,13 @@ On Android, on/off settings show a switch and a one-line description, and tappin
 
 ## Time Trial Ghosts
 
-Open **Game Data & Saves → Time Trial Ghosts**. Choose the Original license and use the import/export actions for `.rkg` files. Imports are validated and applied at the next complete app restart. Importing replaces the downloaded comparison ghost, not the personal best. Pending imports apply to the latest save, preserving progress made before restarting; a backup is retained. Exports support personal-best and downloaded ghosts.
+Open **Game Data & Saves → Time Trial Ghosts**. Original and Retro Rewind keep separate collections, so choose the game first.
 
-Since 0.7.15, a compressed import expands a validated `.rkg` into the native comparison slot before replay. Exporting that imported ghost therefore produces an uncompressed 10,240-byte file with the same recorded inputs, rather than the original compressed file bytes. Ghosts imported by older builds need to be imported again from their source file to receive this correction; existing saves are not automatically rewritten.
+For **Original**, choose the license and use the import/export actions for `.rkg` files. Imports are validated and applied at the next complete app restart. Importing replaces the downloaded comparison ghost, not the personal best. Pending imports apply to the latest save, preserving progress made before restarting; a backup is retained. Exports support personal-best and downloaded ghosts.
 
-This release transfers ghosts from the Original game profile only. Retro Rewind ghost transfers are not implemented, including original Wii courses played inside Retro Rewind. If a file fails, report the app build, course and import/export step; do not post your full save or identity publicly.
+Since 0.7.15, a compressed Original import expands a validated `.rkg` into the native comparison slot before replay. Exporting that imported ghost therefore produces an uncompressed 10,240-byte file with the same recorded inputs, rather than the original compressed file bytes. Ghosts imported by older builds need to be imported again from their source file to receive this correction; existing saves are not automatically rewritten.
+
+For **Retro Rewind**, the supported Retro Rewind pack must be installed. Choose the track, variant and mode, then export an existing ghost or stage one comparison `.rkg` for the next cold launch. Pending Retro imports are bound to the installed config identity, can be cancelled from the same menu before launch, and never overwrite existing ghosts, leaderboard records or either Retro save. Ghost transfer does not convert recordings between games or modes. If a file fails, report the app build, course and import/export step; do not post your full save or identity publicly.
 
 ## Retro Rewind music
 
