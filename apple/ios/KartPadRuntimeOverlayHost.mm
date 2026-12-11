@@ -4262,6 +4262,10 @@ static void KartPadApplySoundLevels(BOOL persist) {
   [self presentOverlayAlert:alert];
 }
 
+- (void)refreshOverlayMenuButton {
+  [_overlay refreshMenuButton];
+}
+
 - (void)showDsuControllerSettings {
   [[SunPadInputMixer sharedMixer] clearInputFromTouch:YES];
   KartPadDsuController *dsu = [KartPadDsuController sharedController];
@@ -4278,7 +4282,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
     (void)action;
     dsu.enabled = !dsu.enabled;
     if (dsu.enabled) [dsu start];
-    [weakSelf.overlay refreshMenuButton];
+    [weakSelf refreshOverlayMenuButton];
   }]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Server Address & Port…"
                                             style:UIAlertActionStyleDefault
@@ -4291,7 +4295,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
                                           handler:^(UIAlertAction *action) {
     (void)action;
     dsu.padSlot = (dsu.padSlot + 1) % 4;
-    [weakSelf.overlay refreshMenuButton];
+    [weakSelf refreshOverlayMenuButton];
     [weakSelf showDsuControllerSettings];
   }]];
   [sheet addAction:[UIAlertAction actionWithTitle:dsu.inverted ? @"Invert Tilt: On" : @"Invert Tilt: Off"
@@ -4340,7 +4344,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
     dsu.serverPort = port > 0 ? port : 26760;
     dsu.enabled = YES;
     [dsu start];
-    [weakSelf.overlay refreshMenuButton];
+    [weakSelf refreshOverlayMenuButton];
   }]];
   [editor addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
   [self presentOverlayAlert:editor];
@@ -5886,6 +5890,10 @@ extern "C" bool KartPadMobileReadRuntimeSettings(
   settings->resolutionScale = source.renderScaleFloat;
   settings->showFps = source.showFPSCounter ? 1 : 0;
   return true;
+}
+
+extern "C" bool KartPadDeviceIsIPad(void) {
+  return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad;
 }
 
 extern "C" bool KartPadMobileReadClassicInput(
