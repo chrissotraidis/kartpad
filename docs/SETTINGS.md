@@ -90,9 +90,16 @@ Player Identity contains license rename and Mii selection/repair. Save restore v
 
 Report a Problem offers a reviewable diagnostic flow. The iPhone/iPad form scrolls and adapts to the keyboard. Android private diagnostic ZIPs may include bounded retained system crash/ANR traces; these are excluded from public issue metadata. Apple reports add lifecycle, thermal, memory and display context. More diagnostics help investigations; they do not establish that a crash or performance problem is fixed.
 
-## 120 FPS Races (Android, experimental)
+## 120 FPS Races (Android, iPhone, and iPad — experimental)
 
-**120 FPS Races (Experimental)** (Android, from 0.8.12, off by default) draws an in-between frame after each of the game's frames during races, for phones with 120 Hz screens. The game itself still runs at 60. It roughly doubles the work of drawing each frame, so it's for fast phones only; when the phone can't keep up, KartPad drops the extra frames. Turning it on turns off 30 FPS Races, and the other way round. From 0.8.13 the switch appears only with the WiiCompiled 0.9 (Beta) engine: on Classic the extra frames made races stutter (47–57 FPS on a Pixel 9 Pro XL), so Classic leaves them off and keeps your choice for when you switch to Beta.
+**120 FPS Races (Experimental)** (off by default) draws an in-between frame after each of the game's frames during races, for fast devices with 120 Hz screens. The game itself still runs at 60. It roughly doubles the work of drawing each frame, so it's for fast devices only; when the device can't keep up, KartPad drops the extra frames. Turning it on turns off 30 FPS Races, and the other way round.
+
+- **Android** (from 0.8.12): from 0.8.13 the switch appears only with the WiiCompiled 0.9 (Beta) engine: on Classic the extra frames made races stutter (47–57 FPS on a Pixel 9 Pro XL), so Classic leaves them off and keeps your choice for when you switch to Beta.
+- **iPhone and iPad ProMotion (120 Hz):** appears under **⋯ → Speed & Graphics** on 120 Hz ProMotion screens (both `Info.plist` and `RuntimeInfo.plist` set `CADisableMinimumFrameDurationOnPhone = true` so iPhone Pro displays unlock 120 Hz, and a lightweight 120 Hz `CADisplayLink` engages only while 120 FPS Races is active in the foreground). A startup crash guard automatically resets to 60 FPS if a 120 FPS session ends unexpectedly.
+
+## Mac Speed & Graphics
+
+On Mac, **KartPad → Settings… → Speed & Graphics** exposes the same **Speed** preset (**Best Quality**, **Balanced**, **Smoothest**, **Custom**), **30 FPS Races**, and **Simpler Computer Karts** toggles alongside Render resolution, Display mode, Frame interpolation (60 / 120 / 180 FPS), Disable bloom, Skip draws while shaders compile, and HD texture replacements. **Game & Data → Clear Shader Cache…** shows current Metal and shader-list cache sizes and clears either the Metal driver cache or all shader caches.
 
 ## GPU Driver (Android, Snapdragon)
 

@@ -134,7 +134,7 @@ for shell_contract in \
   "showControls:" \
   "Render resolution" \
   "ControllerProfiles.json" \
-  "Graphics & Display" \
+  "Speed & Graphics" \
   "Controller Compatibility Tools" \
   "Game Data Required" \
   "Choose Extracted Mario Kart Wii Data" \

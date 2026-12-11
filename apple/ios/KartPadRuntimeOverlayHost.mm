@@ -45,16 +45,13 @@ extern "C" int g_gxFrameCount;
 // low_detail_karts.cpp in the runtime). Both take effect from the next race.
 extern "C" void RuntimeSetThirtyFpsRaces(bool enabled) noexcept;
 extern "C" void RuntimeSetLowDetailComputerKarts(bool enabled) noexcept;
+extern "C" void aurora_set_frame_interpolation_fps(uint32_t targetFps);
 extern "C" void aurora_set_skip_unready_pipelines(bool enabled);
 extern "C" void aurora_set_disable_copy_filter(bool disabled);
 static NSString *const kKartPadThirtyFpsRacesKey = @"KartPadThirtyFpsRaces";
 static NSString *const kKartPadSimplerComputerKartsKey = @"KartPadSimplerComputerKarts";
-
-static void KartPadApplyPerformanceSettings() {
-  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-  RuntimeSetThirtyFpsRaces([defaults boolForKey:kKartPadThirtyFpsRacesKey]);
-  RuntimeSetLowDetailComputerKarts([defaults boolForKey:kKartPadSimplerComputerKartsKey]);
-}
+static NSString *const kKartPadFrameInterpolationFpsKey = @"KartPadFrameInterpolationFps";
+static NSString *const kKartPadFrameInterpolationArmedKey = @"KartPadFrameInterpolationArmed";
 static NSString *const kKartPadAutoAccelerateKey = @"KartPadAutoAccelerate";
 // Touch L latch for trailing items (#473); off by default, as on Android.
 static NSString *const kKartPadItemHoldKey = @"KartPadItemHold";
@@ -152,6 +149,133 @@ extern "C" float KartPadMobileFpsOverlayScale(){return gKartPadFpsScale.load(std
                        answers:(NSDictionary<NSString *, NSString *> *)answers
                       upstream:(BOOL)upstream;
 @end
+
+static NSInteger KartPadScreenMaxFramesPerSecond() {
+  NSInteger maxFps = UIScreen.mainScreen.maximumFramesPerSecond;
+  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+    if ([scene isKindOfClass:UIWindowScene.class]) {
+      UIWindowScene *windowScene = (UIWindowScene *)scene;
+      if (windowScene.activationState == UISceneActivationStateForegroundActive &&
+          windowScene.screen.maximumFramesPerSecond > maxFps) {
+        maxFps = windowScene.screen.maximumFramesPerSecond;
+      }
+    }
+  }
+  return maxFps;
+}
+
+static BOOL KartPadSupports120HzDisplay() {
+  return KartPadScreenMaxFramesPerSecond() >= 120;
+}
+
+static BOOL KartPadActive120FpsRacesEnabled() {
+  if (!KartPadSupports120HzDisplay()) return NO;
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  if ([defaults boolForKey:kKartPadThirtyFpsRacesKey]) return NO;
+  return [defaults integerForKey:kKartPadFrameInterpolationFpsKey] == 120;
+}
+
+// Lightweight CADisplayLink pinned to 120 Hz ONLY while 120 FPS Races is enabled on a ProMotion
+// iPhone/iPad (requires CADisableMinimumFrameDurationOnPhone=true in Info.plist on iPhone Pro).
+// Invalidated immediately when turned off or backgrounded so ProMotion drops cleanly to 60 Hz.
+@interface KartPadProMotionPacer : NSObject
+@property(nonatomic, strong) CADisplayLink *displayLink;
++ (instancetype)sharedPacer;
+- (void)setActive120Hz:(BOOL)active;
+@end
+
+@implementation KartPadProMotionPacer
++ (instancetype)sharedPacer {
+  static KartPadProMotionPacer *instance;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{ instance = [[KartPadProMotionPacer alloc] init]; });
+  return instance;
+}
+- (instancetype)init {
+  self = [super init];
+  if (self) {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self
+               selector:@selector(handleWillResignActive:)
+                   name:UIApplicationWillResignActiveNotification
+                 object:nil];
+    [center addObserver:self
+               selector:@selector(handleDidBecomeActive:)
+                   name:UIApplicationDidBecomeActiveNotification
+                 object:nil];
+  }
+  return self;
+}
+- (void)dealloc {
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+  [self.displayLink invalidate];
+}
+- (void)handleWillResignActive:(NSNotification *)notification {
+  (void)notification;
+  [NSUserDefaults.standardUserDefaults setBool:NO forKey:kKartPadFrameInterpolationArmedKey];
+  [self setActive120Hz:NO];
+}
+- (void)handleDidBecomeActive:(NSNotification *)notification {
+  (void)notification;
+  [self setActive120Hz:KartPadActive120FpsRacesEnabled()];
+}
+- (void)tick:(CADisplayLink *)link {
+  (void)link;
+}
+- (void)setActive120Hz:(BOOL)active {
+  dispatch_block_t update = ^{
+    if (!active || !KartPadSupports120HzDisplay()) {
+      [self.displayLink invalidate];
+      self.displayLink = nil;
+      return;
+    }
+    if (self.displayLink != nil) return;
+    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+    if (@available(iOS 15.0, *)) {
+      link.preferredFrameRateRange = CAFrameRateRangeMake(80.0f, 120.0f, 120.0f);
+    } else {
+      link.preferredFramesPerSecond = 120;
+    }
+    [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+    self.displayLink = link;
+  };
+  if (NSThread.isMainThread) update();
+  else dispatch_async(dispatch_get_main_queue(), update);
+}
+@end
+
+static void KartPadApplyPerformanceSettings() {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  BOOL thirtyFps = [defaults boolForKey:kKartPadThirtyFpsRacesKey];
+  BOOL simplerKarts = [defaults boolForKey:kKartPadSimplerComputerKartsKey];
+  if (thirtyFps && [defaults integerForKey:kKartPadFrameInterpolationFpsKey] != 0) {
+    [defaults setInteger:0 forKey:kKartPadFrameInterpolationFpsKey];
+  }
+  BOOL want120 = KartPadActive120FpsRacesEnabled();
+  RuntimeSetThirtyFpsRaces(thirtyFps);
+  RuntimeSetLowDetailComputerKarts(simplerKarts);
+  aurora_set_frame_interpolation_fps(want120 ? 120u : 0u);
+  [[KartPadProMotionPacer sharedPacer] setActive120Hz:want120];
+  NSLog(@"[KartPadFrameRate] thirty_fps=%d simpler_karts=%d frame_interpolation_fps=%u screen_max_fps=%ld",
+        thirtyFps ? 1 : 0, simplerKarts ? 1 : 0, want120 ? 120u : 0u, (long)KartPadScreenMaxFramesPerSecond());
+}
+
+static void KartPadReconcile120FpsStartupGuard() {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  if ([defaults boolForKey:kKartPadFrameInterpolationArmedKey] &&
+      [defaults integerForKey:kKartPadFrameInterpolationFpsKey] == 120) {
+    NSLog(@"[KartPadFrameRate] previous 120 FPS session ended unexpectedly; resetting to 60 FPS");
+    [defaults setInteger:0 forKey:kKartPadFrameInterpolationFpsKey];
+    [defaults setBool:NO forKey:kKartPadFrameInterpolationArmedKey];
+    return;
+  }
+  if (KartPadActive120FpsRacesEnabled()) {
+    [defaults setBool:YES forKey:kKartPadFrameInterpolationArmedKey];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+      [NSUserDefaults.standardUserDefaults setBool:NO forKey:kKartPadFrameInterpolationArmedKey];
+    });
+  }
+}
 
 namespace {
 
@@ -2997,8 +3121,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
                     options:0
                     children:displayItems];
   // Same page, order and wording as Android's Speed & Graphics. Recommended for This Phone, the
-  // graphics engine choice, GPU driver, 120 FPS Races and Graphics Diagnostics stay Android-only:
-  // they have no iPhone/iPad equivalent.
+  // graphics engine choice, GPU driver and Graphics Diagnostics stay Android-only.
   NSArray<NSArray<NSString *> *> *performanceOptions = @[
     @[ @"30 FPS Races", kKartPadThirtyFpsRacesKey,
        @"Races at normal speed, drawn at 30 FPS. For devices that slow down. From the next race." ],
@@ -3013,7 +3136,11 @@ static void KartPadApplySoundLevels(BOOL persist) {
         handler:^(__kindof UIAction *action) {
       (void)action;
       NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-      [defaults setBool:![defaults boolForKey:key] forKey:key];
+      BOOL next = ![defaults boolForKey:key];
+      [defaults setBool:next forKey:key];
+      if (next && [key isEqualToString:kKartPadThirtyFpsRacesKey]) {
+        [defaults setInteger:0 forKey:kKartPadFrameInterpolationFpsKey];
+      }
       KartPadApplyPerformanceSettings();
       [weakSelf refreshMenuButton];
     }];
@@ -3021,6 +3148,24 @@ static void KartPadApplySoundLevels(BOOL persist) {
     toggle.state = [NSUserDefaults.standardUserDefaults boolForKey:key] ? UIMenuElementStateOn
                                                                        : UIMenuElementStateOff;
     [performanceItems addObject:toggle];
+  }
+  if (KartPadSupports120HzDisplay()) {
+    BOOL enabled120 = KartPadActive120FpsRacesEnabled();
+    UIAction *fps120Action = [UIAction actionWithTitle:@"120 FPS Races (Experimental)"
+        image:[UIImage systemImageNamed:@"gauge.with.dots.needle.100percent"]
+        identifier:@"dev.kartpad.120fps-races"
+        handler:^(__kindof UIAction *action) {
+      (void)action;
+      NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+      BOOL next = !KartPadActive120FpsRacesEnabled();
+      [defaults setInteger:next ? 120 : 0 forKey:kKartPadFrameInterpolationFpsKey];
+      if (next) [defaults setBool:NO forKey:kKartPadThirtyFpsRacesKey];
+      KartPadApplyPerformanceSettings();
+      [weakSelf refreshMenuButton];
+    }];
+    fps120Action.subtitle = @"Draws in-between frames in races for 120 Hz ProMotion screens. Uses more battery; may show glitches.";
+    fps120Action.state = enabled120 ? UIMenuElementStateOn : UIMenuElementStateOff;
+    [performanceItems addObject:fps120Action];
   }
   // The Speed presets, the same three as Android (KartPadSpeedPreset.kt). Each one sets the two
   // switches, so Speed shows the preset they match, or Custom. Best Quality is the default.
@@ -3042,6 +3187,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
       NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
       [defaults setBool:presetThirtyFpsRaces forKey:kKartPadThirtyFpsRacesKey];
       [defaults setBool:presetSimplerComputerKarts forKey:kKartPadSimplerComputerKartsKey];
+      if (presetThirtyFpsRaces) [defaults setInteger:0 forKey:kKartPadFrameInterpolationFpsKey];
       KartPadApplyPerformanceSettings();
       [weakSelf refreshMenuButton];
     }];
@@ -3607,6 +3753,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
 
   NSInteger fpsSize=[NSUserDefaults.standardUserDefaults integerForKey:@"KartPadFPSCounterSize"];
   gKartPadFpsScale.store(fpsSize==0?1.0f:fpsSize==1?1.5f:2.0f,std::memory_order_relaxed);
+  KartPadReconcile120FpsStartupGuard();
   KartPadApplyPerformanceSettings();
   _sdlWindow = window;
   SDL_PropertiesID properties = SDL_GetWindowProperties(window);
@@ -4041,6 +4188,8 @@ static void KartPadApplySoundLevels(BOOL persist) {
 
 - (void)uninstall {
   [NSNotificationCenter.defaultCenter removeObserver:self];
+  [NSUserDefaults.standardUserDefaults setBool:NO forKey:kKartPadFrameInterpolationArmedKey];
+  [[KartPadProMotionPacer sharedPacer] setActive120Hz:NO];
   [[KartPadPhysicalControllers sharedControllers] stop];
   [[KartPadMotionSteering sharedSteering] stop];
   [[SunPadInputMixer sharedMixer] clearInputFromTouch:YES];

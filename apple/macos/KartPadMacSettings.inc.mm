@@ -1,5 +1,48 @@
 // Methods of KartPadMacShellController. Runtime changes are queued to the
 // existing frame boundary, not applied while AppKit is pumping native events.
+#include <dlfcn.h>
+static bool KPReadVideoBoolSetting(const char *key, bool fallback) {
+  std::ifstream input(RuntimeConfigFile::ResolveConfigPath());
+  if (!input) return fallback;
+  std::string line;
+  bool inVideo = false;
+  const std::string target(key);
+  while (std::getline(input, line)) {
+    auto first = line.find_first_not_of(" \t\r\n");
+    if (first == std::string::npos || line[first] == '#') continue;
+    auto last = line.find_last_not_of(" \t\r\n");
+    std::string trimmed = line.substr(first, last - first + 1);
+    if (trimmed.front() == '[' && trimmed.back() == ']') {
+      inVideo = (trimmed == "[video]");
+      continue;
+    }
+    if (!inVideo) continue;
+    auto eq = trimmed.find('=');
+    if (eq == std::string::npos) continue;
+    std::string k = trimmed.substr(0, eq);
+    while (!k.empty() && (k.back() == ' ' || k.back() == '\t')) k.pop_back();
+    if (k != target) continue;
+    std::string v = trimmed.substr(eq + 1);
+    auto hash = v.find('#');
+    if (hash != std::string::npos) v = v.substr(0, hash);
+    auto vf = v.find_first_not_of(" \t");
+    if (vf == std::string::npos) continue;
+    auto vl = v.find_last_not_of(" \t");
+    std::string val = v.substr(vf, vl - vf + 1);
+    if (val == "true") return true;
+    if (val == "false") return false;
+  }
+  return fallback;
+}
+static void KPApplyMacSpeedSettings(bool thirtyFps, bool simplerKarts) {
+  using SetBoolFn = void (*)(bool) noexcept;
+  if (auto fn = reinterpret_cast<SetBoolFn>(dlsym(RTLD_DEFAULT, "RuntimeSetThirtyFpsRaces"))) {
+    fn(thirtyFps);
+  }
+  if (auto fn = reinterpret_cast<SetBoolFn>(dlsym(RTLD_DEFAULT, "RuntimeSetLowDetailComputerKarts"))) {
+    fn(simplerKarts);
+  }
+}
 - (NSView *)settingsPage:(NSString *)title {
   NSView *page=[[NSView alloc] initWithFrame:NSMakeRect(0,0,780,740)];
   NSScrollView *scroll=[[NSScrollView alloc] initWithFrame:NSMakeRect(0,0,780,740)];
@@ -42,7 +85,14 @@
 }
 - (void)refreshSettings {
   const auto c=RuntimeConfigFile::LoadConfigFile();
+  const bool thirtyFps=KPReadVideoBoolSetting("thirty_fps_races",false);
+  const bool simplerKarts=KPReadVideoBoolSetting("simpler_computer_karts",false);
+  KPApplyMacSpeedSettings(thirtyFps,simplerKarts);
+  NSString *speedPreset=(thirtyFps && simplerKarts)?@"smoothest":(!thirtyFps && simplerKarts)?@"balanced":(!thirtyFps && !simplerKarts)?@"best_quality":@"custom";
   NSDictionary *values=@{
+    @"video.speed_preset":speedPreset,
+    @"video.thirty_fps_races":@(thirtyFps),
+    @"video.simpler_computer_karts":@(simplerKarts),
     @"video.fullscreen_across_notch":@(KPFullscreenAcrossNotch()),
     @"video.resolution_multiplier":@(c.resolutionMultiplier.value_or(1.0f)),
     @"video.display_mode":[NSString stringWithUTF8String:c.displayMode.value_or("windowed").c_str()],
@@ -85,9 +135,44 @@
     mask=((NSButton *)sender).state==NSControlStateValueOn ? mask|0x10u : mask&~0x10u;
     value=std::to_string(mask);
   }
+  if([key isEqual:@"video.speed_preset"]) {
+    id selected=self.settingChoices[key][((NSPopUpButton *)sender).indexOfSelectedItem];
+    if([selected isEqual:@"custom"]) { [self refreshSettings]; return; }
+    bool thirty=[selected isEqual:@"smoothest"];
+    bool simpler=[selected isEqual:@"smoothest"] || [selected isEqual:@"balanced"];
+    if(!RuntimeConfigFile::WriteSetting("video","thirty_fps_races",thirty?"true":"false") ||
+       !RuntimeConfigFile::WriteSetting("video","simpler_computer_karts",simpler?"true":"false")) {
+      self.settingsStatus.stringValue=@"Could not save this setting. Check that Config.toml is writable.";
+      [self refreshSettings];return;
+    }
+    if(thirty) RuntimeConfigFile::WriteSetting("video","frame_interpolation_fps","0");
+    KPApplyMacSpeedSettings(thirty,simpler);
+    self.settingsStatus.stringValue=@"Saved. Speed changes apply from the next race.";
+    KartPadRequestSettingsReload();
+    [self refreshSettings];return;
+  }
+  if([key isEqual:@"video.thirty_fps_races"] || [key isEqual:@"video.simpler_computer_karts"]) {
+    if(!RuntimeConfigFile::WriteSetting([parts[0] UTF8String],[parts[1] UTF8String],value)) {
+      self.settingsStatus.stringValue=@"Could not save this setting. Check that Config.toml is writable.";
+      [self refreshSettings];return;
+    }
+    bool thirty=KPReadVideoBoolSetting("thirty_fps_races",false);
+    bool simpler=KPReadVideoBoolSetting("simpler_computer_karts",false);
+    if(thirty && [key isEqual:@"video.thirty_fps_races"]) {
+      RuntimeConfigFile::WriteSetting("video","frame_interpolation_fps","0");
+    }
+    KPApplyMacSpeedSettings(thirty,simpler);
+    self.settingsStatus.stringValue=@"Saved. Speed changes apply from the next race.";
+    KartPadRequestSettingsReload();
+    [self refreshSettings];return;
+  }
   if(!RuntimeConfigFile::WriteSetting([parts[0] UTF8String],[parts[1] UTF8String],value)) {
     self.settingsStatus.stringValue=@"Could not save this setting. Check that Config.toml is writable.";
     [self refreshSettings];return;
+  }
+  if([key isEqual:@"video.frame_interpolation_fps"] && value!="0") {
+    RuntimeConfigFile::WriteSetting("video","thirty_fps_races","false");
+    KPApplyMacSpeedSettings(false,KPReadVideoBoolSetting("simpler_computer_karts",false));
   }
   if([key isEqual:@"video.vsync"]) {
     self.settingsStatus.stringValue=@"Saved. Quit and reopen KartPad to apply VSync. The saved preference is shown here.";
@@ -145,9 +230,12 @@
     self.settingsStatus.font=[NSFont systemFontOfSize:11];
     [self.settingsPanel.contentView addSubview:self.settingsStatus];
 
-    NSView *graphics=[self settingsPage:@"Graphics"];
-    [graphics setFrameSize:NSMakeSize(780,845)];
-    [self settingsLabel:@"Graphics & Display" page:graphics y:785].font=[NSFont boldSystemFontOfSize:19];
+    NSView *graphics=[self settingsPage:@"Speed & Graphics"];
+    [graphics setFrameSize:NSMakeSize(780,1015)];
+    [self settingsLabel:@"Speed & Graphics" page:graphics y:955].font=[NSFont boldSystemFontOfSize:19];
+    [self setting:@"video.speed_preset" label:@"Speed" choices:@[@"Best Quality (60 FPS)",@"Balanced (60 FPS, simpler karts)",@"Smoothest (30 FPS, simpler karts)",@"Custom"] values:@[@"best_quality",@"balanced",@"smoothest",@"custom"] page:graphics y:895];
+    [self setting:@"video.thirty_fps_races" checkbox:@"30 FPS Races (normal speed, half the frames, from the next race)" page:graphics y:845];
+    [self setting:@"video.simpler_computer_karts" checkbox:@"Simpler Computer Karts (split-screen models, saves CPU, from the next race)" page:graphics y:800];
     [self setting:@"video.resolution_multiplier" label:@"Render resolution" choices:@[@"Auto (window size)",@"Native (1×)",@"1.5×",@"2×",@"3×",@"4×",@"6×",@"8×"] values:@[@0,@1,@1.5,@2,@3,@4,@6,@8] page:graphics y:725];
     [self setting:@"video.display_mode" label:@"Display mode" choices:@[@"Windowed",@"Borderless fullscreen",@"Exclusive fullscreen"] values:@[@"windowed",@"borderless",@"exclusive"] page:graphics y:670];
     [self setting:@"video.frame_interpolation_fps" label:@"Frame interpolation" choices:@[@"Off (60 FPS)",@"120 FPS — experimental",@"180 FPS — experimental"] values:@[@0,@120,@180] page:graphics y:615];

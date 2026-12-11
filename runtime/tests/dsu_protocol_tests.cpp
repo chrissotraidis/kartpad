@@ -1,4 +1,7 @@
 #include "kartpad/input/dsu_protocol.h"
+#include "kartpad/input/dsu_client.h"
+
+#include <poll.h>
 
 #include <array>
 #include <cmath>
@@ -118,6 +121,66 @@ int main() {
   auto sStale = proc.Sample(1436 + 300);
   Require(!sStale.connected && sStale.steer == 0.0f && !sStale.accelerate && !sStale.drift, "stale timeout clears input");
 
-  std::cout << "DSU protocol framing, CRC, gravity/tilt/shake, and stale-input tests passed.\n";
+  // 4. Live non-blocking POSIX UDP loopback test (DSUC subscribe -> DSUS pad reply -> stale timeout).
+  int serverFd = ::socket(AF_INET, SOCK_DGRAM, 0);
+  Require(serverFd >= 0, "mock DSU UDP server socket");
+  int sFlags = ::fcntl(serverFd, F_GETFL, 0);
+  Require(sFlags >= 0 && ::fcntl(serverFd, F_SETFL, sFlags | O_NONBLOCK) == 0, "mock server nonblock");
+  sockaddr_in srvAddr{};
+  srvAddr.sin_family = AF_INET;
+  srvAddr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  srvAddr.sin_port = 0;
+  Require(::bind(serverFd, reinterpret_cast<const sockaddr *>(&srvAddr), sizeof(srvAddr)) == 0, "mock server bind");
+  socklen_t srvLen = sizeof(srvAddr);
+  Require(::getsockname(serverFd, reinterpret_cast<sockaddr *>(&srvAddr), &srvLen) == 0, "mock server port");
+  uint16_t serverPort = ntohs(srvAddr.sin_port);
+
+  UdpClient client(/*staleTimeoutMs=*/200, /*renewIntervalMs=*/500);
+  Require(!client.Open("not-an-ip", serverPort, 0), "invalid IPv4 rejected");
+  Require(client.Open("127.0.0.1", serverPort, 0), "UDP client opens loopback");
+  Require(client.IsOpen() && client.LocalPort() != 0, "UDP client bound");
+
+  // First Poll sends DSUC subscribe packet.
+  auto initial = client.Poll(1000);
+  Require(!initial.connected && client.SubscribesSent() == 1, "initial subscribe sent");
+
+  pollfd pfd{};
+  pfd.fd = serverFd;
+  pfd.events = POLLIN;
+  Require(::poll(&pfd, 1, 200) > 0, "mock server poll readable");
+
+  std::array<uint8_t, 64> rxBuf{};
+  sockaddr_in clientAddr{};
+  socklen_t clientLen = sizeof(clientAddr);
+  ssize_t subLen = ::recvfrom(serverFd, rxBuf.data(), rxBuf.size(), 0,
+                              reinterpret_cast<sockaddr *>(&clientAddr), &clientLen);
+  Require(subLen == 28 && rxBuf[0] == 'D' && rxBuf[1] == 'S' && rxBuf[2] == 'U' && rxBuf[3] == 'C',
+          "server received valid DSUC subscribe");
+
+  // Server sends 12 tilt-right DSUS packets; client ingests them over real UDP.
+  for (uint32_t i = 1; i <= 12; ++i) {
+    auto reply = MakePadPacket(i, true, 0, 0x48, 2000000 + i * 16000ULL, 0.0f, 0.50f, -0.86f);
+    ssize_t sent = ::sendto(serverFd, reply.data(), reply.size(), 0,
+                            reinterpret_cast<const sockaddr *>(&clientAddr), clientLen);
+    Require(sent == static_cast<ssize_t>(reply.size()), "server sent DSUS packet");
+  }
+  RacingState live{};
+  for (int retry = 0; retry < 20 && client.PacketsReceived() < 12; ++retry) {
+    ::poll(nullptr, 0, 5);
+    live = client.Poll(1100);
+  }
+  Require(live.connected && client.PacketsReceived() == 12, "UDP client ingested 12 DSUS packets");
+  Require(live.accelerate && live.drift && live.steer > 0.35f, "UDP live steer + buttons");
+
+  // Subscription renewal fires after renewIntervalMs.
+  auto afterRenew = client.Poll(1600);
+  Require(client.SubscribesSent() == 2, "UDP client renewed subscription");
+  Require(!afterRenew.connected && afterRenew.steer == 0.0f && !afterRenew.accelerate,
+          "UDP stale timeout cleared state");
+
+  client.Close();
+  ::close(serverFd);
+
+  std::cout << "DSU protocol + live POSIX UDP loopback client tests passed.\n";
   return 0;
 }
