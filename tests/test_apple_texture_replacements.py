@@ -87,6 +87,34 @@ int main(int argc, char **argv) {
     assert(removed == 2);
     assert(![KartPadRetroRewindInstaller textureReplacementsEnabled]);
     assert([KartPadRetroRewindInstaller textureReplacementCount] == 0);
+
+    // 6. Renderer options (skip_unready_pipelines & disable_copy_filter) default YES and persist.
+    assert([KartPadRetroRewindInstaller skipUnreadyPipelinesEnabled]);
+    assert([KartPadRetroRewindInstaller disableCopyFilterEnabled]);
+    assert([KartPadRetroRewindInstaller setSkipUnreadyPipelinesEnabled:NO error:&error]);
+    assert(![KartPadRetroRewindInstaller skipUnreadyPipelinesEnabled]);
+    assert([KartPadRetroRewindInstaller setDisableCopyFilterEnabled:NO error:&error]);
+    assert(![KartPadRetroRewindInstaller disableCopyFilterEnabled]);
+    assert([KartPadRetroRewindInstaller setSkipUnreadyPipelinesEnabled:YES error:&error]);
+    assert([KartPadRetroRewindInstaller skipUnreadyPipelinesEnabled]);
+
+    // 7. Shader cache inspection & selective vs full clear.
+    NSString *cacheDir = [support stringByAppendingPathComponent:@"Cache"];
+    [NSFileManager.defaultManager createDirectoryAtPath:cacheDir withIntermediateDirectories:YES attributes:nil error:nil];
+    NSData *blob = [NSMutableData dataWithLength:2048];
+    assert([blob writeToFile:[cacheDir stringByAppendingPathComponent:@"dawn_cache.db"] atomically:YES]);
+    assert([blob writeToFile:[cacheDir stringByAppendingPathComponent:@"dawn_cache.db-wal"] atomically:YES]);
+    assert([blob writeToFile:[cacheDir stringByAppendingPathComponent:@"pipeline_cache.db"] atomically:YES]);
+    NSDictionary *stats = [KartPadRetroRewindInstaller shaderCacheStats];
+    assert([stats[@"driverBytes"] unsignedLongLongValue] == 4096ULL);
+    assert([stats[@"shaderBytes"] unsignedLongLongValue] == 2048ULL);
+    assert([KartPadRetroRewindInstaller clearDriverShaderCache] == 2);
+    NSDictionary *afterDriver = [KartPadRetroRewindInstaller shaderCacheStats];
+    assert([afterDriver[@"driverBytes"] unsignedLongLongValue] == 0ULL);
+    assert([afterDriver[@"shaderBytes"] unsignedLongLongValue] == 2048ULL);
+    assert([KartPadRetroRewindInstaller clearAllShaderCaches] == 1);
+    NSDictionary *afterAll = [KartPadRetroRewindInstaller shaderCacheStats];
+    assert([afterAll[@"shaderBytes"] unsignedLongLongValue] == 0ULL);
   }
   return 0;
 }
@@ -183,10 +211,18 @@ int main(int argc, char **argv) {
         self.assertIn('identifier:@"dev.kartpad.hd-textures"', ios_host)
         self.assertIn("showTextureReplacements", ios_host)
         self.assertIn("importTextureReplacementsFromURLs:", ios_host)
+        self.assertIn('actionWithTitle:@"Skip Unready Shaders"', ios_host)
+        self.assertIn('actionWithTitle:@"Disable Wii Copy Filter"', ios_host)
+        self.assertIn('actionWithTitle:@"Shader Cache…"', ios_host)
+        self.assertIn("aurora_set_skip_unready_pipelines", ios_host)
+        self.assertIn("aurora_set_disable_copy_filter", ios_host)
+        self.assertIn("showShaderCacheManager", ios_host)
 
         self.assertIn('video.texture_replacements', mac_settings)
         self.assertIn("Open HD Textures Folder", mac_settings)
+        self.assertIn("Clear Shader Cache…", mac_settings)
         self.assertIn("showTextureReplacements:", mac_shell)
+        self.assertIn("clearShaderCache:", mac_shell)
 
 
 if __name__ == "__main__":

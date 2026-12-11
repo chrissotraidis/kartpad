@@ -109,7 +109,7 @@ From 0.8.12, **⋯ → Speed & Graphics → Recommended for This Phone** names t
 - **Match Display Refresh Rate** (on by default): locks 120 Hz screens to 60 Hz (`preferredDisplayModeId` + `Surface.setFrameRate`), or 120 Hz when Beta 120 FPS Races is active, cutting display power and heat during long sessions ([#566](https://github.com/chrissotraidis/kartpad/issues/566), [#554](https://github.com/chrissotraidis/kartpad/issues/554)).
 - **Sustained Performance** (on by default): asks Android's Power HAL for steady clocks over long sessions instead of burst-then-throttle.
 - **Thermal Resolution Scaling** (off by default, Android 12+ / API 31+): monitors `PowerManager.getThermalHeadroom(0)` every 10 seconds and steps the live render scale factor down (`100% → 85% → 70% → 55%`) before thermal throttling hits, recovering after 3 consecutive cool readings without changing your saved Render Resolution setting ([#566](https://github.com/chrissotraidis/kartpad/issues/566), [#339](https://github.com/chrissotraidis/kartpad/issues/339)).
-- **Vulkan Shader Cache…**: displays current cache sizes and clears either Dawn's driver-specific Vulkan pipeline cache (`dawn_cache*.db`) or all shader caches (`pipeline_cache*.db` as well).
+- **Vulkan Shader Cache…** (Android) / **Shader Cache…** (iPhone and iPad, under **Speed & Graphics**) / **Clear Shader Cache…** (Mac, under **Game & Data**): displays current cache sizes and clears either Dawn's driver-specific Vulkan/Metal pipeline cache (`dawn_cache*.db`) or all shader caches (`pipeline_cache*.db` as well). On iPhone and iPad, **Skip Unready Shaders** and **Disable Wii Copy Filter** also appear directly under **Speed & Graphics** (applying live and persisting in `Config.toml`).
 
 ## HD Textures
 

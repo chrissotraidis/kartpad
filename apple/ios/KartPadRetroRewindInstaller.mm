@@ -878,9 +878,9 @@ NSString *KartPadTextureSummaryCachePath() {
   return [KartPadRetroRewindSupportRoot() stringByAppendingPathComponent:@"texture_replacements.summary"];
 }
 
-BOOL KartPadParseTextureReplacementsConfig(NSString *configText) {
+BOOL KartPadParseVideoBoolConfig(NSString *configText, NSString *targetKey, BOOL defaultValue) {
   BOOL inVideo = NO;
-  BOOL enabled = NO;
+  BOOL value = defaultValue;
   for (NSString *rawLine in [configText componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
     NSString *trimmed = [rawLine stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     if (trimmed.length == 0 || [trimmed hasPrefix:@"#"]) continue;
@@ -895,18 +895,22 @@ BOOL KartPadParseTextureReplacementsConfig(NSString *configText) {
     if (eq.location == NSNotFound) continue;
     NSString *key = [[trimmed substringToIndex:eq.location]
         stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-    if (![key isEqualToString:@"texture_replacements"]) continue;
+    if (![key isEqualToString:targetKey]) continue;
     NSString *val = [trimmed substringFromIndex:eq.location + 1];
     NSRange hash = [val rangeOfString:@"#"];
     if (hash.location != NSNotFound) val = [val substringToIndex:hash.location];
     val = [val stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
-    if ([val isEqualToString:@"true"]) enabled = YES;
-    else if ([val isEqualToString:@"false"]) enabled = NO;
+    if ([val isEqualToString:@"true"]) value = YES;
+    else if ([val isEqualToString:@"false"]) value = NO;
   }
-  return enabled;
+  return value;
 }
 
-NSString *KartPadWithTextureReplacementsConfig(NSString *configText, BOOL enabled) {
+BOOL KartPadParseTextureReplacementsConfig(NSString *configText) {
+  return KartPadParseVideoBoolConfig(configText, @"texture_replacements", NO);
+}
+
+NSString *KartPadWithVideoBoolConfig(NSString *configText, NSString *targetKey, BOOL enabled) {
   NSString *value = enabled ? @"true" : @"false";
   NSMutableArray<NSString *> *lines = configText.length == 0
       ? [NSMutableArray array]
@@ -930,14 +934,14 @@ NSString *KartPadWithTextureReplacementsConfig(NSString *configText, BOOL enable
         uncommented = [[uncommented substringFromIndex:1]
             stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
       }
-      if ([uncommented hasPrefix:@"texture_replacements"]) {
-        NSString *rest = [[uncommented substringFromIndex:[@"texture_replacements" length]]
+      if ([uncommented hasPrefix:targetKey]) {
+        NSString *rest = [[uncommented substringFromIndex:targetKey.length]
             stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
         if ([rest hasPrefix:@"="]) existingKey = i;
       }
     }
   }
-  NSString *replacementLine = [NSString stringWithFormat:@"texture_replacements = %@", value];
+  NSString *replacementLine = [NSString stringWithFormat:@"%@ = %@", targetKey, value];
   if (existingKey >= 0) {
     lines[(NSUInteger)existingKey] = replacementLine;
     return [lines componentsJoinedByString:@"\n"];
@@ -956,6 +960,30 @@ NSString *KartPadWithTextureReplacementsConfig(NSString *configText, BOOL enable
     return [NSString stringWithFormat:@"[video]\n%@\n", replacementLine];
   }
   return [NSString stringWithFormat:@"%@\n\n[video]\n%@\n", prefix, replacementLine];
+}
+
+NSString *KartPadWithTextureReplacementsConfig(NSString *configText, BOOL enabled) {
+  return KartPadWithVideoBoolConfig(configText, @"texture_replacements", enabled);
+}
+
+NSString *KartPadRendererCacheRoot() {
+#ifdef KARTPAD_TEST_SUPPORT_ROOT_ENV
+  const char *overrideRoot = getenv("KARTPAD_TEST_SUPPORT_ROOT");
+  if (overrideRoot != nullptr && overrideRoot[0] != '\0') {
+    return [[NSString stringWithUTF8String:overrideRoot] stringByAppendingPathComponent:@"Cache"];
+  }
+#endif
+  return [[NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES) firstObject]
+      stringByAppendingPathComponent:@"KartPad"];
+}
+
+NSString *KartPadFormatCacheBytes(uint64_t bytes) {
+  if (bytes == 0) return @"Empty";
+  if (bytes < 1024ULL) return [NSString stringWithFormat:@"%llu B", (unsigned long long)bytes];
+  if (bytes < 1024ULL * 1024ULL) {
+    return [NSString stringWithFormat:@"%llu KB", (unsigned long long)((bytes + 512ULL) / 1024ULL)];
+  }
+  return [NSString stringWithFormat:@"%.1f MB", (double)bytes / (1024.0 * 1024.0)];
 }
 
 NSArray<NSString *> *KartPadNormalizedTextureRelativeParts(NSArray<NSString *> *rawParts) {
@@ -2371,6 +2399,109 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
     return NO;
   }
   return KartPadRewriteOverlayRootsInConfig(active, error);
+}
+
++ (BOOL)skipUnreadyPipelinesEnabled {
+  NSString *text = [NSString stringWithContentsOfFile:KartPadTextureConfigPath()
+                                             encoding:NSUTF8StringEncoding
+                                                error:nil];
+  return text.length == 0 ? YES : KartPadParseVideoBoolConfig(text, @"skip_unready_pipelines", YES);
+}
+
++ (BOOL)setSkipUnreadyPipelinesEnabled:(BOOL)enabled error:(NSError **)error {
+  NSFileManager *files = NSFileManager.defaultManager;
+  NSString *support = KartPadRetroRewindSupportRoot();
+  if (![files createDirectoryAtPath:support withIntermediateDirectories:YES attributes:nil error:error]) {
+    return NO;
+  }
+  NSString *configPath = KartPadTextureConfigPath();
+  NSString *existing = [NSString stringWithContentsOfFile:configPath encoding:NSUTF8StringEncoding error:nil] ?: @"";
+  NSString *updated = KartPadWithVideoBoolConfig(existing, @"skip_unready_pipelines", enabled);
+  if ([updated isEqualToString:existing]) return YES;
+  return [updated writeToFile:configPath atomically:YES encoding:NSUTF8StringEncoding error:error];
+}
+
++ (BOOL)disableCopyFilterEnabled {
+  NSString *text = [NSString stringWithContentsOfFile:KartPadTextureConfigPath()
+                                             encoding:NSUTF8StringEncoding
+                                                error:nil];
+  return text.length == 0 ? YES : KartPadParseVideoBoolConfig(text, @"disable_copy_filter", YES);
+}
+
++ (BOOL)setDisableCopyFilterEnabled:(BOOL)disabled error:(NSError **)error {
+  NSFileManager *files = NSFileManager.defaultManager;
+  NSString *support = KartPadRetroRewindSupportRoot();
+  if (![files createDirectoryAtPath:support withIntermediateDirectories:YES attributes:nil error:error]) {
+    return NO;
+  }
+  NSString *configPath = KartPadTextureConfigPath();
+  NSString *existing = [NSString stringWithContentsOfFile:configPath encoding:NSUTF8StringEncoding error:nil] ?: @"";
+  NSString *updated = KartPadWithVideoBoolConfig(existing, @"disable_copy_filter", disabled);
+  if ([updated isEqualToString:existing]) return YES;
+  return [updated writeToFile:configPath atomically:YES encoding:NSUTF8StringEncoding error:error];
+}
+
++ (NSDictionary *)shaderCacheStats {
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSString *root = KartPadRendererCacheRoot();
+  NSArray<NSString *> *driverBases = @[ @"dawn_cache.db", @"dawn_cache_wiicompiled.db" ];
+  NSArray<NSString *> *shaderBases = @[ @"pipeline_cache.db", @"pipeline_cache_wiicompiled.db" ];
+  NSArray<NSString *> *suffixes = @[ @"", @"-wal", @"-shm", @"-journal" ];
+  uint64_t driverBytes = 0, shaderBytes = 0;
+  for (NSString *base in driverBases) {
+    for (NSString *suffix in suffixes) {
+      NSDictionary *attrs = [fm attributesOfItemAtPath:[root stringByAppendingPathComponent:[base stringByAppendingString:suffix]] error:nil];
+      if (attrs != nil) driverBytes += [attrs fileSize];
+    }
+  }
+  for (NSString *base in shaderBases) {
+    for (NSString *suffix in suffixes) {
+      NSDictionary *attrs = [fm attributesOfItemAtPath:[root stringByAppendingPathComponent:[base stringByAppendingString:suffix]] error:nil];
+      if (attrs != nil) shaderBytes += [attrs fileSize];
+    }
+  }
+  NSString *driverText = KartPadFormatCacheBytes(driverBytes);
+  NSString *shaderText = KartPadFormatCacheBytes(shaderBytes);
+  NSString *detail = (driverBytes + shaderBytes == 0)
+      ? @"No cached shaders yet"
+      : [NSString stringWithFormat:@"Metal: %@ · Shaders: %@", driverText, shaderText];
+  return @{
+    @"driverBytes" : @(driverBytes),
+    @"shaderBytes" : @(shaderBytes),
+    @"driverLabel" : driverText,
+    @"shaderLabel" : shaderText,
+    @"detail" : detail,
+  };
+}
+
++ (NSUInteger)clearDriverShaderCache {
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSString *root = KartPadRendererCacheRoot();
+  NSArray<NSString *> *driverBases = @[ @"dawn_cache.db", @"dawn_cache_wiicompiled.db" ];
+  NSArray<NSString *> *suffixes = @[ @"", @"-wal", @"-shm", @"-journal" ];
+  NSUInteger removed = 0;
+  for (NSString *base in driverBases) {
+    for (NSString *suffix in suffixes) {
+      NSString *path = [root stringByAppendingPathComponent:[base stringByAppendingString:suffix]];
+      if ([fm fileExistsAtPath:path] && [fm removeItemAtPath:path error:nil]) removed += 1;
+    }
+  }
+  return removed;
+}
+
++ (NSUInteger)clearAllShaderCaches {
+  NSUInteger removed = [self clearDriverShaderCache];
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSString *root = KartPadRendererCacheRoot();
+  NSArray<NSString *> *shaderBases = @[ @"pipeline_cache.db", @"pipeline_cache_wiicompiled.db" ];
+  NSArray<NSString *> *suffixes = @[ @"", @"-wal", @"-shm", @"-journal" ];
+  for (NSString *base in shaderBases) {
+    for (NSString *suffix in suffixes) {
+      NSString *path = [root stringByAppendingPathComponent:[base stringByAppendingString:suffix]];
+      if ([fm fileExistsAtPath:path] && [fm removeItemAtPath:path error:nil]) removed += 1;
+    }
+  }
+  return removed;
 }
 
 @end

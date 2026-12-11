@@ -1053,6 +1053,61 @@ static bool KPFullscreenAcrossNotch() {
   [NSWorkspace.sharedWorkspace openURL:url];
 }
 
+- (void)clearShaderCache:(id)sender {
+  (void)sender;
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSString *root = CacheURL().path;
+  NSArray<NSString *> *driverBases = @[ @"dawn_cache.db", @"dawn_cache_wiicompiled.db" ];
+  NSArray<NSString *> *shaderBases = @[ @"pipeline_cache.db", @"pipeline_cache_wiicompiled.db" ];
+  NSArray<NSString *> *suffixes = @[ @"", @"-wal", @"-shm", @"-journal" ];
+  uint64_t (^measure)(NSArray<NSString *> *) = ^uint64_t(NSArray<NSString *> *bases) {
+    uint64_t total = 0;
+    for (NSString *base in bases) {
+      for (NSString *suffix in suffixes) {
+        NSDictionary *attrs = [fm attributesOfItemAtPath:[root stringByAppendingPathComponent:[base stringByAppendingString:suffix]] error:nil];
+        if (attrs != nil) total += [attrs fileSize];
+      }
+    }
+    return total;
+  };
+  NSString *(^formatBytes)(uint64_t) = ^NSString *(uint64_t bytes) {
+    if (bytes == 0) return @"Empty";
+    if (bytes < 1024ULL) return [NSString stringWithFormat:@"%llu B", (unsigned long long)bytes];
+    if (bytes < 1024ULL * 1024ULL) return [NSString stringWithFormat:@"%llu KB", (unsigned long long)((bytes + 512ULL) / 1024ULL)];
+    return [NSString stringWithFormat:@"%.1f MB", (double)bytes / (1024.0 * 1024.0)];
+  };
+  NSUInteger (^removeBases)(NSArray<NSString *> *) = ^NSUInteger(NSArray<NSString *> *bases) {
+    NSUInteger count = 0;
+    for (NSString *base in bases) {
+      for (NSString *suffix in suffixes) {
+        NSString *path = [root stringByAppendingPathComponent:[base stringByAppendingString:suffix]];
+        if ([fm fileExistsAtPath:path] && [fm removeItemAtPath:path error:nil]) count += 1;
+      }
+    }
+    return count;
+  };
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = @"Clear Shader Cache";
+  alert.informativeText = [NSString stringWithFormat:
+      @"Metal driver cache: %@\nRecorded shader list: %@\n\nClearing only the Metal driver cache forces clean shader recompilation while keeping your list of discovered shaders.",
+      formatBytes(measure(driverBases)), formatBytes(measure(shaderBases))];
+  [alert addButtonWithTitle:@"Clear Metal Cache"];
+  [alert addButtonWithTitle:@"Clear All Caches"];
+  [alert addButtonWithTitle:@"Cancel"];
+  NSModalResponse response = [alert runModal];
+  if (response == NSAlertFirstButtonReturn) {
+    NSUInteger removed = removeBases(driverBases);
+    self.settingsStatus.stringValue = removed > 0
+        ? [NSString stringWithFormat:@"Cleared Metal shader cache (%lu files). Quit and reopen KartPad to rebuild cleanly.", (unsigned long)removed]
+        : @"Metal shader cache is already empty.";
+  } else if (response == NSAlertSecondButtonReturn) {
+    NSUInteger removed = removeBases(driverBases) + removeBases(shaderBases);
+    self.settingsStatus.stringValue = removed > 0
+        ? [NSString stringWithFormat:@"Cleared all shader caches (%lu files). Quit and reopen KartPad to rebuild cleanly.", (unsigned long)removed]
+        : @"All shader caches are already empty.";
+  }
+}
+
 - (void)reportProblem:(id)sender {
   (void)sender;
   NSBundle *bundle = NSBundle.mainBundle;

@@ -45,6 +45,8 @@ extern "C" int g_gxFrameCount;
 // low_detail_karts.cpp in the runtime). Both take effect from the next race.
 extern "C" void RuntimeSetThirtyFpsRaces(bool enabled) noexcept;
 extern "C" void RuntimeSetLowDetailComputerKarts(bool enabled) noexcept;
+extern "C" void aurora_set_skip_unready_pipelines(bool enabled);
+extern "C" void aurora_set_disable_copy_filter(bool disabled);
 static NSString *const kKartPadThirtyFpsRacesKey = @"KartPadThirtyFpsRaces";
 static NSString *const kKartPadSimplerComputerKartsKey = @"KartPadSimplerComputerKarts";
 
@@ -99,6 +101,7 @@ extern "C" float KartPadMobileFpsOverlayScale(){return gKartPadFpsScale.load(std
 @property(nonatomic, copy) void (^retroMusicRequested)(void);
 @property(nonatomic, copy) void (^retroModsRequested)(void);
 @property(nonatomic, copy) void (^textureReplacementsRequested)(void);
+@property(nonatomic, copy) void (^shaderCacheRequested)(void);
 @property(nonatomic, copy) void (^wiimoteRequested)(void);
 @property(nonatomic, weak) UIButton *kartPadGasButton;
 @property(nonatomic, strong) UIColor *kartPadGasRestColor;
@@ -3064,6 +3067,46 @@ static void KartPadApplySoundLevels(BOOL persist) {
   }];
   hdTextures.subtitle = KartPadRetroRewindInstaller.textureReplacementsMenuDetail;
   [performanceItems addObject:hdTextures];
+  BOOL skipUnready = KartPadRetroRewindInstaller.skipUnreadyPipelinesEnabled;
+  UIAction *skipShadersAction = [UIAction actionWithTitle:@"Skip Unready Shaders"
+      image:[UIImage systemImageNamed:@"bolt"]
+      identifier:@"dev.kartpad.skip-unready-shaders"
+      handler:^(__kindof UIAction *action) {
+    (void)action;
+    BOOL next = !KartPadRetroRewindInstaller.skipUnreadyPipelinesEnabled;
+    if ([KartPadRetroRewindInstaller setSkipUnreadyPipelinesEnabled:next error:nil]) {
+      aurora_set_skip_unready_pipelines(next ? true : false);
+    }
+    [weakSelf refreshMenuButton];
+  }];
+  skipShadersAction.subtitle = @"Compiles new shaders in the background to avoid frame stutter.";
+  skipShadersAction.state = skipUnready ? UIMenuElementStateOn : UIMenuElementStateOff;
+  [performanceItems addObject:skipShadersAction];
+  BOOL disableCopyFilter = KartPadRetroRewindInstaller.disableCopyFilterEnabled;
+  UIAction *copyFilterAction = [UIAction actionWithTitle:@"Disable Wii Copy Filter"
+      image:[UIImage systemImageNamed:@"sparkles.tv"]
+      identifier:@"dev.kartpad.disable-copy-filter"
+      handler:^(__kindof UIAction *action) {
+    (void)action;
+    BOOL next = !KartPadRetroRewindInstaller.disableCopyFilterEnabled;
+    if ([KartPadRetroRewindInstaller setDisableCopyFilterEnabled:next error:nil]) {
+      aurora_set_disable_copy_filter(next ? true : false);
+    }
+    [weakSelf refreshMenuButton];
+  }];
+  copyFilterAction.subtitle = @"Sharper picture without the Wii's vertical blur filter.";
+  copyFilterAction.state = disableCopyFilter ? UIMenuElementStateOn : UIMenuElementStateOff;
+  [performanceItems addObject:copyFilterAction];
+  NSDictionary *cacheStats = KartPadRetroRewindInstaller.shaderCacheStats;
+  UIAction *shaderCacheAction = [UIAction actionWithTitle:@"Shader Cache…"
+      image:[UIImage systemImageNamed:@"trash"]
+      identifier:@"dev.kartpad.shader-cache"
+      handler:^(__kindof UIAction *action) {
+    (void)action;
+    if (weakSelf.shaderCacheRequested) weakSelf.shaderCacheRequested();
+  }];
+  shaderCacheAction.subtitle = cacheStats[@"detail"] ?: @"No cached shaders yet";
+  [performanceItems addObject:shaderCacheAction];
   UIMenu *performance = [UIMenu menuWithTitle:@"Speed & Graphics"
                                         image:[UIImage systemImageNamed:@"speedometer"]
                                    identifier:@"dev.kartpad.performance"
@@ -3599,6 +3642,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
   overlay.retroMusicRequested = ^{ [weakSelf showRetroMusic]; };
   overlay.retroModsRequested = ^{ [weakSelf showRetroRewindModsManager]; };
   overlay.textureReplacementsRequested = ^{ [weakSelf showTextureReplacements]; };
+  overlay.shaderCacheRequested = ^{ [weakSelf showShaderCacheManager]; };
   overlay.miiManagerRequested = ^{
     [weakSelf showMiiManager];
   };
@@ -4952,6 +4996,40 @@ static void KartPadApplySoundLevels(BOOL persist) {
     }]];
   }
   [sheet addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+  [self presentOverlayAlert:sheet];
+}
+- (void)showShaderCacheManager {
+  NSDictionary *stats = KartPadRetroRewindInstaller.shaderCacheStats;
+  NSString *message = [NSString stringWithFormat:
+      @"Metal driver cache: %@\nRecorded shader list: %@\n\nClearing only the Metal driver cache forces clean shader recompilation while keeping your list of discovered shaders.",
+      stats[@"driverLabel"] ?: @"Empty", stats[@"shaderLabel"] ?: @"Empty"];
+  UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Clear Shader Cache"
+      message:message
+      preferredStyle:UIAlertControllerStyleAlert];
+  __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Clear Metal Cache" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    (void)action;
+    NSUInteger count = [KartPadRetroRewindInstaller clearDriverShaderCache];
+    KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+    if (!strongSelf) return;
+    [strongSelf->_overlay refreshMenuButton];
+    [strongSelf showIntegrationAlert:@"Shader Cache"
+        message:count > 0
+            ? [NSString stringWithFormat:@"Cleared Metal shader cache (%lu files). Quit and reopen KartPad to rebuild cleanly.", (unsigned long)count]
+            : @"Metal shader cache is already empty."];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Clear All Caches" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+    (void)action;
+    NSUInteger count = [KartPadRetroRewindInstaller clearAllShaderCaches];
+    KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+    if (!strongSelf) return;
+    [strongSelf->_overlay refreshMenuButton];
+    [strongSelf showIntegrationAlert:@"Shader Cache"
+        message:count > 0
+            ? [NSString stringWithFormat:@"Cleared all shader caches (%lu files). Quit and reopen KartPad to rebuild cleanly.", (unsigned long)count]
+            : @"All shader caches are already empty."];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
   [self presentOverlayAlert:sheet];
 }
 - (void)importTextureReplacementsFromURLs:(NSArray<NSURL *> *)urls deleteCopies:(BOOL)deleteCopies {

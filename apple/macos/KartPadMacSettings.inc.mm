@@ -191,7 +191,8 @@
     [self settingsButton:@"Open HD Textures Folder" action:@selector(showTextureReplacements:) page:data y:225];
     [self settingsButton:@"Open Retro Rewind Mods Folder" action:@selector(showRetroRewindModsFolder:) page:data y:180];
     [self settingsButton:@"Open Cache Folder" action:@selector(showCache:) page:data y:135];
-    [self settingsButton:@"Control Reference…" action:@selector(showControls:) page:data y:80];
+    [self settingsButton:@"Clear Shader Cache…" action:@selector(clearShaderCache:) page:data y:95];
+    [self settingsButton:@"Control Reference…" action:@selector(showControls:) page:data y:45];
 
     NSView *advanced=[self settingsPage:@"Advanced"];
     [self settingsLabel:@"Advanced & Diagnostics" page:advanced y:680].font=[NSFont boldSystemFontOfSize:19];

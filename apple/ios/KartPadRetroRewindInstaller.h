@@ -79,6 +79,15 @@ typedef void (^KartPadRetroRewindInstallProgress)(NSString *status,
 + (nullable NSDictionary *)importRetroRewindModFromURL:(NSURL *)url error:(NSError **)error;
 + (BOOL)syncRetroRewindModsForRetroRewindSelected:(BOOL)retroRewind error:(NSError **)error;
 
+// Renderer options & shader cache management for Speed & Graphics parity:
++ (BOOL)skipUnreadyPipelinesEnabled;
++ (BOOL)setSkipUnreadyPipelinesEnabled:(BOOL)enabled error:(NSError **)error;
++ (BOOL)disableCopyFilterEnabled;
++ (BOOL)setDisableCopyFilterEnabled:(BOOL)disabled error:(NSError **)error;
++ (NSDictionary *)shaderCacheStats;
++ (NSUInteger)clearDriverShaderCache;
++ (NSUInteger)clearAllShaderCaches;
+
 @end
 
 NS_ASSUME_NONNULL_END
