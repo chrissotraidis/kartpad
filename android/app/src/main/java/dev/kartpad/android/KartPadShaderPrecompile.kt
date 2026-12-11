@@ -33,6 +33,7 @@ internal object KartPadShaderPrecompile {
     internal const val RUNTIME_READY_TIMEOUT_MS = 10_000L
     internal const val TOTAL_TIMEOUT_MS = 180_000L
     internal const val BATCH_SETTLE_POLLS = 2
+    internal const val BATCHES_MARKER_NAME = "precompile_batches.active"
 
     private val MENU_SCENE_NAMES = listOf(
         "scene/ui/menusingle",
@@ -193,9 +194,15 @@ internal object KartPadShaderPrecompile {
         val budget = budgetForMemory(deviceTotalMemoryBytes(context))
         val cacheDir = File(context.cacheDir, "KartPad")
         val classicDb = File(cacheDir, "pipeline_cache.db")
+        val marker = File(cacheDir, BATCHES_MARKER_NAME)
         if (!KartPadTouchSettings.precompileShadersAtLaunch(context)) {
-            if (classicDb.isFile) {
-                runCatching { clearSyntheticBatches(classicDb) }
+            // Avoid opening SQLite on every default launch; only clean up when synthetic
+            // precompile batches were previously written.
+            if (marker.isFile) {
+                if (classicDb.isFile) {
+                    runCatching { clearSyntheticBatches(classicDb) }
+                }
+                marker.delete()
             }
             return LaunchPlan.disabled(runtimeProfile, engine, budget)
         }
@@ -309,6 +316,12 @@ internal object KartPadShaderPrecompile {
                 db.setTransactionSuccessful()
             } finally {
                 db.endTransaction()
+            }
+            val marker = File(cacheDir, BATCHES_MARKER_NAME)
+            if (plan.batches.isNotEmpty()) {
+                runCatching { marker.writeText("1") }
+            } else {
+                marker.delete()
             }
             return LaunchPlan(
                 enabled = true,

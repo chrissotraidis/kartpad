@@ -29,6 +29,7 @@ import java.util.zip.ZipInputStream
 internal object KartPadTextureReplacements {
     private const val SUPPORT_DIR = "KartPad"
     private const val REPLACEMENTS_DIR = "texture_replacements"
+    private const val SUMMARY_CACHE_FILE = "texture_replacements.summary"
     private const val STAGING_PREFIX = "texture_replacements.import-"
     private const val MAX_DEPTH = 16
     private const val MAX_FILES_PER_IMPORT = 50_000
@@ -103,12 +104,27 @@ internal object KartPadTextureReplacements {
             .forEach { it.deleteRecursively() }
     }
 
-    /** Counts valid base replacement textures and sidecar mipmaps installed in texture_replacements/. */
+    fun summaryCacheFile(filesDir: File): File = File(supportRoot(filesDir), SUMMARY_CACHE_FILE)
+
+    /**
+     * Returns valid base replacement textures and sidecar mipmaps installed in texture_replacements/.
+     * Uses an atomic summary cache keyed by directory mtime so opening Speed & Graphics with large
+     * HD packs (thousands of PNG/DDS files) stays O(1) on the UI thread instead of walking flash.
+     */
     fun summary(filesDir: File): Summary {
         val root = directory(filesDir)
         if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            summaryCacheFile(filesDir).delete()
             return Summary(0, 0, 0L)
         }
+        val dirMtime = root.lastModified()
+        readSummaryCache(filesDir, dirMtime)?.let { return it }
+        val scanned = scanSummary(root)
+        writeSummaryCache(filesDir, scanned, dirMtime)
+        return scanned
+    }
+
+    private fun scanSummary(root: File): Summary {
         var textures = 0
         var mips = 0
         var bytes = 0L
@@ -122,6 +138,37 @@ internal object KartPadTextureReplacements {
         return Summary(textures, mips, bytes)
     }
 
+    private fun readSummaryCache(filesDir: File, expectedMtime: Long): Summary? {
+        val cache = summaryCacheFile(filesDir)
+        if (!cache.isFile) return null
+        return runCatching {
+            val parts = cache.readText(Charsets.UTF_8).trim().split(':')
+            if (parts.size != 5 || parts[0] != "v1") return null
+            val cachedMtime = parts[4].toLongOrNull() ?: return null
+            if (cachedMtime != expectedMtime) return null
+            val textures = parts[1].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+            val mips = parts[2].toIntOrNull()?.takeIf { it >= 0 } ?: return null
+            val bytes = parts[3].toLongOrNull()?.takeIf { it >= 0L } ?: return null
+            Summary(textures, mips, bytes)
+        }.getOrNull()
+    }
+
+    private fun writeSummaryCache(filesDir: File, summary: Summary, dirMtime: Long) {
+        runCatching {
+            val cache = summaryCacheFile(filesDir)
+            cache.parentFile?.mkdirs()
+            val atomic = AtomicFile(cache)
+            val output = atomic.startWrite()
+            try {
+                output.write("v1:${summary.textures}:${summary.sidecarMips}:${summary.bytes}:$dirMtime\n".toByteArray(Charsets.UTF_8))
+                atomic.finishWrite(output)
+            } catch (error: Throwable) {
+                atomic.failWrite(output)
+                throw error
+            }
+        }
+    }
+
     /** Removes all installed texture replacements and disables the setting; leaves saves and game data untouched. */
     fun removeAll(filesDir: File): Int {
         recoverInterruptedImport(filesDir)
@@ -130,6 +177,7 @@ internal object KartPadTextureReplacements {
         if (Files.exists(root.toPath(), LinkOption.NOFOLLOW_LINKS)) {
             check(root.deleteRecursively()) { "Installed texture replacements could not be removed." }
         }
+        summaryCacheFile(filesDir).delete()
         setEnabled(filesDir, false)
         return removed
     }
@@ -537,6 +585,9 @@ internal object KartPadTextureReplacements {
                 Files.move(entry.toPath(), target, StandardCopyOption.REPLACE_EXISTING)
             }
         }
+        // Refresh cached summary right after staging moves finish (on the background import thread).
+        summaryCacheFile(filesDir).delete()
+        writeSummaryCache(filesDir, scanSummary(destinationRoot), destinationRoot.lastModified())
         return ImportResult(state.addedTextures, state.addedMips, state.skipped, state.bytes)
     }
 

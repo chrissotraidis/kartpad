@@ -27,6 +27,12 @@ BOOL KartPadRetroRewindFail(NSError **error, NSInteger code,
 }
 
 NSString *KartPadRetroRewindSupportRoot() {
+#ifdef KARTPAD_TEST_SUPPORT_ROOT_ENV
+  const char *overrideRoot = getenv("KARTPAD_TEST_SUPPORT_ROOT");
+  if (overrideRoot != nullptr && overrideRoot[0] != '\0') {
+    return [NSString stringWithUTF8String:overrideRoot];
+  }
+#endif
 #if TARGET_OS_TV
   return [[NSSearchPathForDirectoriesInDomains(
       NSCachesDirectory, NSUserDomainMask, YES) firstObject]
@@ -791,6 +797,464 @@ static BOOL KartPadDownloadRetroUpdate(NSString *destination,
     if ([attributes[NSFileType] isEqualToString:NSFileTypeRegular] && KartPadIsRetroMusicName(entry) &&
         [NSFileManager.defaultManager removeItemAtPath:path error:nil]) removed += 1;
   }
+  return removed;
+}
+
+namespace {
+
+constexpr uint64_t kKartPadMaxTextureFileBytes = 64ULL * 1024ULL * 1024ULL;
+constexpr NSUInteger kKartPadMaxTextureFilesPerImport = 50000;
+
+BOOL KartPadIsAsciiHex(NSString *value) {
+  if (value.length == 0 || value.length > 16) return NO;
+  for (NSUInteger i = 0; i < value.length; ++i) {
+    unichar c = [value characterAtIndex:i];
+    BOOL hex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    if (!hex) return NO;
+  }
+  return YES;
+}
+
+BOOL KartPadIsPositiveDecimal(NSString *value) {
+  if (value.length == 0 || value.length > 10) return NO;
+  uint64_t parsed = 0;
+  for (NSUInteger i = 0; i < value.length; ++i) {
+    unichar c = [value characterAtIndex:i];
+    if (c < '0' || c > '9') return NO;
+    parsed = parsed * 10 + (uint64_t)(c - '0');
+    if (parsed > UINT32_MAX) return NO;
+  }
+  return parsed > 0;
+}
+
+BOOL KartPadIsValidTextureStem(NSString *stem) {
+  if (![stem hasPrefix:@"tex1_"]) return NO;
+  NSArray<NSString *> *parts = [stem componentsSeparatedByString:@"_"];
+  if (parts.count < 4 || parts.count > 6 || ![parts[0] isEqualToString:@"tex1"]) return NO;
+  NSArray<NSString *> *dims = [parts[1] componentsSeparatedByString:@"x"];
+  if (dims.count != 2 || !KartPadIsPositiveDecimal(dims[0]) || !KartPadIsPositiveDecimal(dims[1])) {
+    return NO;
+  }
+  NSUInteger index = 2;
+  if ([parts[index] isEqualToString:@"m"]) index += 1;
+  NSUInteger remaining = parts.count - index;
+  if (remaining < 2 || remaining > 4) return NO;
+  if ([parts.lastObject isEqualToString:@"arb"]) {
+    remaining -= 1;
+    if (remaining < 2 || remaining > 3) return NO;
+  }
+  NSString *texHash = parts[index];
+  if (![texHash isEqualToString:@"$"] && !KartPadIsAsciiHex(texHash)) return NO;
+  if (remaining == 3) {
+    NSString *tlutHash = parts[index + 1];
+    if (![tlutHash isEqualToString:@"$"] && !KartPadIsAsciiHex(tlutHash)) return NO;
+  }
+  NSString *format = parts[index + remaining - 1];
+  if (format.length == 0 || format.length > 4) return NO;
+  for (NSUInteger i = 0; i < format.length; ++i) {
+    unichar c = [format characterAtIndex:i];
+    if (c < '0' || c > '9') return NO;
+  }
+  return YES;
+}
+
+BOOL KartPadHasValidTextureMagic(NSData *data, NSString *lowercaseExt) {
+  if ([lowercaseExt isEqualToString:@"png"]) {
+    static const uint8_t kPngMagic[8] = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+    return data.length >= sizeof(kPngMagic) && memcmp(data.bytes, kPngMagic, sizeof(kPngMagic)) == 0;
+  }
+  if ([lowercaseExt isEqualToString:@"dds"]) {
+    static const uint8_t kDdsMagic[4] = {0x44, 0x44, 0x53, 0x20};
+    return data.length >= sizeof(kDdsMagic) && memcmp(data.bytes, kDdsMagic, sizeof(kDdsMagic)) == 0;
+  }
+  return NO;
+}
+
+NSString *KartPadTextureConfigPath() {
+  return [KartPadRetroRewindSupportRoot() stringByAppendingPathComponent:@"Config.toml"];
+}
+
+NSString *KartPadTextureSummaryCachePath() {
+  return [KartPadRetroRewindSupportRoot() stringByAppendingPathComponent:@"texture_replacements.summary"];
+}
+
+BOOL KartPadParseTextureReplacementsConfig(NSString *configText) {
+  BOOL inVideo = NO;
+  BOOL enabled = NO;
+  for (NSString *rawLine in [configText componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+    NSString *trimmed = [rawLine stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (trimmed.length == 0 || [trimmed hasPrefix:@"#"]) continue;
+    if ([trimmed hasPrefix:@"["] && [trimmed hasSuffix:@"]"]) {
+      NSString *section = [[trimmed substringWithRange:NSMakeRange(1, trimmed.length - 2)]
+          stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+      inVideo = [section isEqualToString:@"video"];
+      continue;
+    }
+    if (!inVideo) continue;
+    NSRange eq = [trimmed rangeOfString:@"="];
+    if (eq.location == NSNotFound) continue;
+    NSString *key = [[trimmed substringToIndex:eq.location]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (![key isEqualToString:@"texture_replacements"]) continue;
+    NSString *val = [trimmed substringFromIndex:eq.location + 1];
+    NSRange hash = [val rangeOfString:@"#"];
+    if (hash.location != NSNotFound) val = [val substringToIndex:hash.location];
+    val = [val stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if ([val isEqualToString:@"true"]) enabled = YES;
+    else if ([val isEqualToString:@"false"]) enabled = NO;
+  }
+  return enabled;
+}
+
+NSString *KartPadWithTextureReplacementsConfig(NSString *configText, BOOL enabled) {
+  NSString *value = enabled ? @"true" : @"false";
+  NSMutableArray<NSString *> *lines = configText.length == 0
+      ? [NSMutableArray array]
+      : [[configText componentsSeparatedByString:@"\n"] mutableCopy];
+  NSInteger videoHeader = -1;
+  NSInteger videoEnd = (NSInteger)lines.count;
+  NSInteger existingKey = -1;
+  for (NSInteger i = 0; i < (NSInteger)lines.count; ++i) {
+    NSString *trimmed = [lines[(NSUInteger)i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if ([trimmed hasPrefix:@"["] && [trimmed hasSuffix:@"]"]) {
+      NSString *section = [[trimmed substringWithRange:NSMakeRange(1, trimmed.length - 2)]
+          stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+      if (videoHeader >= 0) {
+        videoEnd = i;
+        break;
+      }
+      if ([section isEqualToString:@"video"]) videoHeader = i;
+    } else if (videoHeader >= 0) {
+      NSString *uncommented = trimmed;
+      if ([uncommented hasPrefix:@"#"]) {
+        uncommented = [[uncommented substringFromIndex:1]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+      }
+      if ([uncommented hasPrefix:@"texture_replacements"]) {
+        NSString *rest = [[uncommented substringFromIndex:[@"texture_replacements" length]]
+            stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if ([rest hasPrefix:@"="]) existingKey = i;
+      }
+    }
+  }
+  NSString *replacementLine = [NSString stringWithFormat:@"texture_replacements = %@", value];
+  if (existingKey >= 0) {
+    lines[(NSUInteger)existingKey] = replacementLine;
+    return [lines componentsJoinedByString:@"\n"];
+  }
+  if (videoHeader >= 0) {
+    NSInteger insertAt = videoEnd;
+    while (insertAt > videoHeader + 1 &&
+           [lines[(NSUInteger)(insertAt - 1)] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length == 0) {
+      insertAt -= 1;
+    }
+    [lines insertObject:replacementLine atIndex:(NSUInteger)insertAt];
+    return [lines componentsJoinedByString:@"\n"];
+  }
+  NSString *prefix = [configText stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (prefix.length == 0) {
+    return [NSString stringWithFormat:@"[video]\n%@\n", replacementLine];
+  }
+  return [NSString stringWithFormat:@"%@\n\n[video]\n%@\n", prefix, replacementLine];
+}
+
+NSArray<NSString *> *KartPadNormalizedTextureRelativeParts(NSArray<NSString *> *rawParts) {
+  if (rawParts.count == 0) return nil;
+  NSUInteger start = 0;
+  for (NSUInteger i = 0; i < rawParts.count; ++i) {
+    NSString *part = rawParts[i];
+    if (part.length == 0 || [part isEqualToString:@"."] || [part isEqualToString:@".."] ||
+        [part containsString:@"/"] || [part containsString:@"\\"] ||
+        [part.lowercaseString isEqualToString:@"__macosx"] || [part hasPrefix:@"._"]) {
+      return nil;
+    }
+    if ([part.lowercaseString isEqualToString:@"texture_replacements"] && i + 1 < rawParts.count) {
+      start = i + 1;
+    }
+  }
+  return [rawParts subarrayWithRange:NSMakeRange(start, rawParts.count - start)];
+}
+
+NSUInteger KartPadScanTextureReplacementCount(NSString *rootPath) {
+  NSFileManager *files = NSFileManager.defaultManager;
+  BOOL isDir = NO;
+  if (![files fileExistsAtPath:rootPath isDirectory:&isDir] || !isDir) return 0;
+  NSUInteger count = 0;
+  NSDirectoryEnumerator<NSString *> *enumerator = [files enumeratorAtPath:rootPath];
+  for (NSString *relative in enumerator) {
+    NSString *full = [rootPath stringByAppendingPathComponent:relative];
+    NSDictionary *attrs = [files attributesOfItemAtPath:full error:nil];
+    if (![attrs[NSFileType] isEqualToString:NSFileTypeRegular]) continue;
+    BOOL isMip = NO;
+    if ([KartPadRetroRewindInstaller isValidTextureReplacementFilename:relative.lastPathComponent
+                                                          isSidecarMip:&isMip] && !isMip) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+void KartPadWriteTextureSummaryCache(NSString *rootPath, NSUInteger count) {
+  NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:rootPath error:nil];
+  NSDate *mtime = attrs[NSFileModificationDate];
+  long long epochMs = mtime ? (long long)(mtime.timeIntervalSince1970 * 1000.0) : 0;
+  NSString *text = [NSString stringWithFormat:@"v1:%lu:%lld\n", (unsigned long)count, epochMs];
+  [text writeToFile:KartPadTextureSummaryCachePath() atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+BOOL KartPadWriteTextureEntry(NSString *rootPath, NSArray<NSString *> *relativeParts, NSData *data) {
+  if (relativeParts.count == 0 || data == nil || data.length == 0 || data.length > kKartPadMaxTextureFileBytes) {
+    return NO;
+  }
+  NSString *filename = relativeParts.lastObject;
+  if (![KartPadRetroRewindInstaller isValidTextureReplacementFilename:filename isSidecarMip:nullptr]) {
+    return NO;
+  }
+  if (!KartPadHasValidTextureMagic(data, filename.pathExtension.lowercaseString)) {
+    return NO;
+  }
+  NSString *target = rootPath;
+  for (NSString *part in relativeParts) {
+    target = [target stringByAppendingPathComponent:part];
+  }
+  target = target.stringByStandardizingPath;
+  NSString *safePrefix = [rootPath.stringByStandardizingPath stringByAppendingString:@"/"];
+  if (![target hasPrefix:safePrefix]) return NO;
+  NSFileManager *files = NSFileManager.defaultManager;
+  if (![files createDirectoryAtPath:target.stringByDeletingLastPathComponent
+        withIntermediateDirectories:YES attributes:nil error:nil]) {
+    return NO;
+  }
+  return [data writeToFile:target options:NSDataWritingAtomic error:nil];
+}
+
+} // namespace
+
++ (NSString *)textureReplacementsPath {
+  return [KartPadRetroRewindSupportRoot() stringByAppendingPathComponent:@"texture_replacements"];
+}
+
++ (BOOL)textureReplacementsEnabled {
+  NSString *text = [NSString stringWithContentsOfFile:KartPadTextureConfigPath()
+                                             encoding:NSUTF8StringEncoding
+                                                error:nil];
+  return text.length > 0 && KartPadParseTextureReplacementsConfig(text);
+}
+
++ (BOOL)setTextureReplacementsEnabled:(BOOL)enabled error:(NSError **)error {
+  NSFileManager *files = NSFileManager.defaultManager;
+  NSString *support = KartPadRetroRewindSupportRoot();
+  if (![files createDirectoryAtPath:support withIntermediateDirectories:YES attributes:nil error:error]) {
+    return NO;
+  }
+  NSString *configPath = KartPadTextureConfigPath();
+  NSString *existing = [NSString stringWithContentsOfFile:configPath encoding:NSUTF8StringEncoding error:nil] ?: @"";
+  NSString *updated = KartPadWithTextureReplacementsConfig(existing, enabled);
+  if ([updated isEqualToString:existing]) return YES;
+  return [updated writeToFile:configPath atomically:YES encoding:NSUTF8StringEncoding error:error];
+}
+
++ (BOOL)isValidTextureReplacementFilename:(NSString *)filename isSidecarMip:(BOOL *)isSidecarMip {
+  if (isSidecarMip != nullptr) *isSidecarMip = NO;
+  if (filename.length == 0 || [filename containsString:@"/"] || [filename containsString:@"\\"]) return NO;
+  NSString *ext = filename.pathExtension.lowercaseString;
+  if (![ext isEqualToString:@"png"] && ![ext isEqualToString:@"dds"]) return NO;
+  NSString *stem = filename.stringByDeletingPathExtension;
+  NSRange mipRange = [stem rangeOfString:@"_mip" options:NSBackwardsSearch];
+  if (mipRange.location != NSNotFound && mipRange.location > 0) {
+    NSString *digits = [stem substringFromIndex:NSMaxRange(mipRange)];
+    if (digits.length > 0 && digits.length <= 4) {
+      BOOL allDigits = YES;
+      for (NSUInteger i = 0; i < digits.length; ++i) {
+        unichar c = [digits characterAtIndex:i];
+        if (c < '0' || c > '9') { allDigits = NO; break; }
+      }
+      if (allDigits) {
+        NSString *baseStem = [stem substringToIndex:mipRange.location];
+        if (KartPadIsValidTextureStem(baseStem)) {
+          if (isSidecarMip != nullptr) *isSidecarMip = YES;
+          return YES;
+        }
+        return NO;
+      }
+    }
+  }
+  return KartPadIsValidTextureStem(stem);
+}
+
++ (NSUInteger)textureReplacementCount {
+  NSString *root = self.textureReplacementsPath;
+  NSFileManager *files = NSFileManager.defaultManager;
+  BOOL isDir = NO;
+  if (![files fileExistsAtPath:root isDirectory:&isDir] || !isDir) {
+    [files removeItemAtPath:KartPadTextureSummaryCachePath() error:nil];
+    return 0;
+  }
+  NSDictionary *attrs = [files attributesOfItemAtPath:root error:nil];
+  NSDate *mtime = attrs[NSFileModificationDate];
+  long long expectedMs = mtime ? (long long)(mtime.timeIntervalSince1970 * 1000.0) : 0;
+  NSString *cached = [NSString stringWithContentsOfFile:KartPadTextureSummaryCachePath()
+                                               encoding:NSUTF8StringEncoding error:nil];
+  if (cached.length > 0) {
+    NSArray<NSString *> *parts = [[cached stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+        componentsSeparatedByString:@":"];
+    if (parts.count == 3 && [parts[0] isEqualToString:@"v1"] && parts[2].longLongValue == expectedMs) {
+      return (NSUInteger)parts[1].integerValue;
+    }
+  }
+  NSUInteger count = KartPadScanTextureReplacementCount(root);
+  KartPadWriteTextureSummaryCache(root, count);
+  return count;
+}
+
++ (NSString *)textureReplacementsMenuDetail {
+  BOOL enabled = self.textureReplacementsEnabled;
+  NSUInteger count = self.textureReplacementCount;
+  NSString *state = enabled ? @"On" : @"Off";
+  if (count == 0) return state;
+  return [NSString stringWithFormat:@"%@ · %lu %@", state, (unsigned long)count,
+          count == 1 ? @"texture" : @"textures"];
+}
+
++ (BOOL)importTextureReplacementsFromURL:(NSURL *)url
+                                   added:(NSUInteger *)added
+                                 skipped:(NSUInteger *)skipped
+                                   error:(NSError **)error {
+  *added = 0;
+  *skipped = 0;
+  NSFileManager *files = NSFileManager.defaultManager;
+  NSString *destination = self.textureReplacementsPath;
+  if (![files createDirectoryAtPath:destination withIntermediateDirectories:YES attributes:nil error:error]) {
+    return NO;
+  }
+
+  BOOL accessed = [url startAccessingSecurityScopedResource];
+  @try {
+    BOOL isDirectory = NO;
+    if (![files fileExistsAtPath:url.path isDirectory:&isDirectory]) {
+      return KartPadRetroRewindFail(error, 41, @"The selected texture source could not be opened.");
+    }
+
+    if (isDirectory) {
+      NSDirectoryEnumerator<NSString *> *enumerator = [files enumeratorAtPath:url.path];
+      NSUInteger totalImported = 0;
+      for (NSString *relative in enumerator) {
+        if (totalImported >= kKartPadMaxTextureFilesPerImport) break;
+        NSString *sourcePath = [url.path stringByAppendingPathComponent:relative];
+        NSDictionary *attrs = [files attributesOfItemAtPath:sourcePath error:nil];
+        if (![attrs[NSFileType] isEqualToString:NSFileTypeRegular]) continue;
+        NSArray<NSString *> *rawParts = relative.pathComponents;
+        NSArray<NSString *> *normalized = KartPadNormalizedTextureRelativeParts(rawParts);
+        if (normalized == nil) { *skipped += 1; continue; }
+        BOOL isMip = NO;
+        if (![self isValidTextureReplacementFilename:normalized.lastObject isSidecarMip:&isMip]) {
+          *skipped += 1;
+          continue;
+        }
+        uint64_t size = [attrs fileSize];
+        NSData *data = size > 0 && size <= kKartPadMaxTextureFileBytes
+            ? [NSData dataWithContentsOfFile:sourcePath options:0 error:nil] : nil;
+        if (KartPadWriteTextureEntry(destination, normalized, data)) {
+          totalImported += 1;
+          if (!isMip) *added += 1;
+        } else {
+          *skipped += 1;
+        }
+      }
+      if (totalImported == 0) {
+        return KartPadRetroRewindFail(error, 42,
+            @"That folder has no Dolphin/WiiCompiled texture replacements (.png or .dds files named tex1_...).");
+      }
+      KartPadWriteTextureSummaryCache(destination, KartPadScanTextureReplacementCount(destination));
+      return YES;
+    }
+
+    NSString *ext = url.pathExtension.lowercaseString;
+    if ([ext isEqualToString:@"png"] || [ext isEqualToString:@"dds"]) {
+      BOOL isMip = NO;
+      if (![self isValidTextureReplacementFilename:url.lastPathComponent isSidecarMip:&isMip]) {
+        return KartPadRetroRewindFail(error, 42,
+            @"Texture files must use the Dolphin/WiiCompiled tex1_<W>x<H>_<hash>_<format>.png/.dds name.");
+      }
+      NSNumber *size = nil;
+      [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+      NSData *data = size.unsignedLongLongValue > 0 && size.unsignedLongLongValue <= kKartPadMaxTextureFileBytes
+          ? [NSData dataWithContentsOfURL:url options:0 error:nil] : nil;
+      if (!KartPadWriteTextureEntry(destination, @[url.lastPathComponent], data)) {
+        return KartPadRetroRewindFail(error, 42, @"That file is not a valid PNG or DDS texture.");
+      }
+      if (!isMip) *added = 1;
+      KartPadWriteTextureSummaryCache(destination, KartPadScanTextureReplacementCount(destination));
+      return YES;
+    }
+
+    if (![ext isEqualToString:@"zip"]) {
+      return KartPadRetroRewindFail(error, 42, @"Choose a folder, a .zip texture pack, or .png/.dds texture files.");
+    }
+
+    void *reader = mz_zip_reader_create();
+    if (reader == nullptr || mz_zip_reader_open_file(reader, url.fileSystemRepresentation) != MZ_OK) {
+      if (reader != nullptr) mz_zip_reader_delete(&reader);
+      return KartPadRetroRewindFail(error, 43, @"That ZIP could not be opened.");
+    }
+    NSUInteger totalImported = 0;
+    for (int32_t status = mz_zip_reader_goto_first_entry(reader);
+         status == MZ_OK && totalImported < kKartPadMaxTextureFilesPerImport;
+         status = mz_zip_reader_goto_next_entry(reader)) {
+      mz_zip_file *info = nullptr;
+      if (mz_zip_reader_entry_get_info(reader, &info) != MZ_OK || info == nullptr ||
+          info->filename == nullptr || mz_zip_reader_entry_is_dir(reader) == MZ_OK) continue;
+      NSString *raw = [[NSString alloc] initWithBytes:info->filename length:info->filename_size
+                                             encoding:NSUTF8StringEncoding];
+      if (raw == nil) { *skipped += 1; continue; }
+      NSString *slashPath = [raw stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+      NSArray<NSString *> *rawParts = [slashPath componentsSeparatedByString:@"/"];
+      NSMutableArray<NSString *> *nonEmpty = [NSMutableArray array];
+      for (NSString *part in rawParts) {
+        if (part.length > 0) [nonEmpty addObject:part];
+      }
+      NSArray<NSString *> *normalized = KartPadNormalizedTextureRelativeParts(nonEmpty);
+      if (normalized == nil) { *skipped += 1; continue; }
+      BOOL isMip = NO;
+      if (![self isValidTextureReplacementFilename:normalized.lastObject isSidecarMip:&isMip]) {
+        *skipped += 1;
+        continue;
+      }
+      NSData *data = nil;
+      if ((uint64_t)info->uncompressed_size >= 4 &&
+          (uint64_t)info->uncompressed_size <= kKartPadMaxTextureFileBytes &&
+          (info->flag & MZ_ZIP_FLAG_ENCRYPTED) == 0) {
+        NSMutableData *buffer = [NSMutableData dataWithLength:(NSUInteger)info->uncompressed_size];
+        if (mz_zip_reader_entry_save_buffer(reader, buffer.mutableBytes, (int32_t)buffer.length) == MZ_OK) {
+          data = buffer;
+        }
+      }
+      if (KartPadWriteTextureEntry(destination, normalized, data)) {
+        totalImported += 1;
+        if (!isMip) *added += 1;
+      } else {
+        *skipped += 1;
+      }
+    }
+    mz_zip_reader_close(reader);
+    mz_zip_reader_delete(&reader);
+    if (totalImported == 0) {
+      return KartPadRetroRewindFail(error, 42,
+          @"That ZIP has no valid Dolphin/WiiCompiled texture replacements (.png or .dds files named tex1_...).");
+    }
+    KartPadWriteTextureSummaryCache(destination, KartPadScanTextureReplacementCount(destination));
+    return YES;
+  } @finally {
+    if (accessed) [url stopAccessingSecurityScopedResource];
+  }
+}
+
++ (NSUInteger)removeAllTextureReplacements {
+  NSUInteger removed = self.textureReplacementCount;
+  NSFileManager *files = NSFileManager.defaultManager;
+  [files removeItemAtPath:self.textureReplacementsPath error:nil];
+  [files removeItemAtPath:KartPadTextureSummaryCachePath() error:nil];
+  [self setTextureReplacementsEnabled:NO error:nil];
   return removed;
 }
 

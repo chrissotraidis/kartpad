@@ -96,6 +96,7 @@ extern "C" float KartPadMobileFpsOverlayScale(){return gKartPadFpsScale.load(std
 @property(nonatomic, copy) void (^buttonMappingRequested)(void);
 @property(nonatomic, copy) void (^retroManagerRequested)(void);
 @property(nonatomic, copy) void (^retroMusicRequested)(void);
+@property(nonatomic, copy) void (^textureReplacementsRequested)(void);
 @property(nonatomic, copy) void (^wiimoteRequested)(void);
 @property(nonatomic, weak) UIButton *kartPadGasButton;
 @property(nonatomic, strong) UIColor *kartPadGasRestColor;
@@ -3048,6 +3049,15 @@ static void KartPadApplySoundLevels(BOOL persist) {
                                children:presetItems];
   speed.subtitle = currentPreset;
   [performanceItems insertObject:speed atIndex:0];
+  UIAction *hdTextures = [UIAction actionWithTitle:@"HD Textures…"
+      image:[UIImage systemImageNamed:@"photo.on.rectangle"]
+      identifier:@"dev.kartpad.hd-textures"
+      handler:^(__kindof UIAction *action) {
+    (void)action;
+    if (weakSelf.textureReplacementsRequested) weakSelf.textureReplacementsRequested();
+  }];
+  hdTextures.subtitle = KartPadRetroRewindInstaller.textureReplacementsMenuDetail;
+  [performanceItems addObject:hdTextures];
   UIMenu *performance = [UIMenu menuWithTitle:@"Speed & Graphics"
                                         image:[UIImage systemImageNamed:@"speedometer"]
                                    identifier:@"dev.kartpad.performance"
@@ -3530,6 +3540,8 @@ static void KartPadApplySoundLevels(BOOL persist) {
   BOOL _choosingMiiImport;
   BOOL _choosingGhostImport;
   BOOL _choosingMusicImport;
+  BOOL _choosingTextureImport;
+  BOOL _choosingTextureFolderImport;
   NSString *_saveImportProfile;
   NSUInteger _ghostLicense;
   NSDictionary *_retroGhostSelection;
@@ -3575,6 +3587,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
   overlay.buttonMappingRequested = ^{ [weakSelf showControllerButtonMapping]; };
   overlay.retroManagerRequested = ^{ [weakSelf showRetroManager]; };
   overlay.retroMusicRequested = ^{ [weakSelf showRetroMusic]; };
+  overlay.textureReplacementsRequested = ^{ [weakSelf showTextureReplacements]; };
   overlay.miiManagerRequested = ^{
     [weakSelf showMiiManager];
   };
@@ -4546,6 +4559,13 @@ static void KartPadApplySoundLevels(BOOL persist) {
     if (urls.count > 0) [self importRetroMusicFromURLs:urls];
     return;
   }
+  if (_choosingTextureImport || _choosingTextureFolderImport) {
+    BOOL deleteCopies = _choosingTextureImport;
+    _choosingTextureImport = NO;
+    _choosingTextureFolderImport = NO;
+    if (urls.count > 0) [self importTextureReplacementsFromURLs:urls deleteCopies:deleteCopies];
+    return;
+  }
   NSURL *url = urls.firstObject;
   if (_saveImportProfile) {
     NSString *profile=_saveImportProfile;_saveImportProfile=nil;NSError *error=nil;
@@ -4606,6 +4626,8 @@ static void KartPadApplySoundLevels(BOOL persist) {
   _choosingGhostImport = NO;
   _retroGhostSelection = nil;
   _choosingMusicImport = NO;
+  _choosingTextureImport = NO;
+  _choosingTextureFolderImport = NO;
   _saveImportProfile = nil;
 }
 
@@ -4834,6 +4856,113 @@ static void KartPadApplySoundLevels(BOOL persist) {
         [weakSelf showIntegrationAlert:@"Music Added" message:[NSString stringWithFormat:
             @"Added %lu %@.%@%@ Quit and reopen KartPad to hear the new music.", (unsigned long)added,
             added == 1 ? @"track" : @"tracks", skippedNote, failure ? [@" Not added: " stringByAppendingString:failure] : @""]];
+      }
+    });
+  });
+}
+- (void)showTextureReplacements {
+  BOOL enabled = KartPadRetroRewindInstaller.textureReplacementsEnabled;
+  NSUInteger count = KartPadRetroRewindInstaller.textureReplacementCount;
+  NSString *summary = count == 0
+      ? [NSString stringWithFormat:@"HD Textures: %@.\nNo replacement textures installed yet.", enabled ? @"On" : @"Off"]
+      : [NSString stringWithFormat:@"HD Textures: %@.\n%lu custom %@ installed.",
+         enabled ? @"On" : @"Off", (unsigned long)count, count == 1 ? @"texture" : @"textures"];
+  UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"HD Textures"
+      message:[summary stringByAppendingString:@"\n\nImport Dolphin or WiiCompiled texture packs (a folder, .zip, or .png/.dds files named tex1_...). Quit and reopen KartPad after changing textures or toggling this switch."]
+      preferredStyle:UIAlertControllerStyleAlert];
+  __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  [sheet addAction:[UIAlertAction actionWithTitle:enabled ? @"Turn Off HD Textures" : @"Turn On HD Textures"
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *action) {
+    (void)action;
+    NSError *error = nil;
+    if (![KartPadRetroRewindInstaller setTextureReplacementsEnabled:!enabled error:&error]) {
+      [weakSelf showIntegrationAlert:@"HD Textures"
+          message:error.localizedDescription ?: @"Could not update Config.toml."];
+      return;
+    }
+    KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+    if (!strongSelf) return;
+    [strongSelf->_overlay refreshMenuButton];
+    [strongSelf showIntegrationAlert:@"HD Textures"
+        message:!enabled
+            ? @"HD Textures turned on. Quit and reopen KartPad to load your texture pack."
+            : @"HD Textures turned off. Quit and reopen KartPad to use original textures."];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Add Folder…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    (void)action;
+    KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+    UIViewController *presenter = strongSelf ? KartPadVisibleViewController(strongSelf->_window) : nil;
+    if (!presenter) return;
+    NSArray<UTType *> *folderTypes = @[UTTypeFolder];
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:folderTypes asCopy:NO];
+    picker.delegate = strongSelf;
+    picker.allowsMultipleSelection = NO;
+    strongSelf->_choosingTextureFolderImport = YES;
+    [presenter presentViewController:picker animated:YES completion:nil];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Add ZIP or Texture Files…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    (void)action;
+    KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+    UIViewController *presenter = strongSelf ? KartPadVisibleViewController(strongSelf->_window) : nil;
+    if (!presenter) return;
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+    picker.delegate = strongSelf;
+    picker.allowsMultipleSelection = YES;
+    strongSelf->_choosingTextureImport = YES;
+    [presenter presentViewController:picker animated:YES completion:nil];
+  }]];
+  if (count > 0) {
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Remove All HD Textures…" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+      (void)action;
+      [KartPadRetroRewindInstaller removeAllTextureReplacements];
+      KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+      if (!strongSelf) return;
+      [strongSelf->_overlay refreshMenuButton];
+      [strongSelf showIntegrationAlert:@"HD Textures Removed"
+          message:@"All imported textures were removed and HD Textures was turned off. Quit and reopen KartPad to use original textures."];
+    }]];
+  }
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+  [self presentOverlayAlert:sheet];
+}
+- (void)importTextureReplacementsFromURLs:(NSArray<NSURL *> *)urls deleteCopies:(BOOL)deleteCopies {
+  __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSUInteger added = 0, skipped = 0;
+    NSString *failure = nil;
+    for (NSURL *url in urls) {
+      NSUInteger fileAdded = 0, fileSkipped = 0;
+      NSError *error = nil;
+      if ([KartPadRetroRewindInstaller importTextureReplacementsFromURL:url
+                                                                  added:&fileAdded
+                                                                skipped:&fileSkipped
+                                                                  error:&error]) {
+        added += fileAdded;
+        skipped += fileSkipped;
+      } else if (failure == nil) {
+        failure = error.localizedDescription;
+      }
+      if (deleteCopies) [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    }
+    if (added > 0) {
+      [KartPadRetroRewindInstaller setTextureReplacementsEnabled:YES error:nil];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+      if (!strongSelf) return;
+      [strongSelf->_overlay refreshMenuButton];
+      NSString *skippedNote = skipped == 0 ? @"" : [NSString stringWithFormat:
+          @" Skipped %lu unrelated or invalid %@.", (unsigned long)skipped, skipped == 1 ? @"file" : @"files"];
+      if (added == 0) {
+        [strongSelf showIntegrationAlert:@"No HD Textures Added"
+            message:[(failure ?: @"No valid Dolphin/WiiCompiled textures were found.") stringByAppendingString:skippedNote]];
+      } else {
+        [strongSelf showIntegrationAlert:@"HD Textures Added" message:[NSString stringWithFormat:
+            @"Added %lu %@ and enabled HD Textures.%@ Quit and reopen KartPad to load them.",
+            (unsigned long)added, added == 1 ? @"texture" : @"textures", skippedNote]];
       }
     });
   });

@@ -71,6 +71,8 @@ the [archive](archive/known-issues-through-2026-09.md).
 
   Not every Turnip build works on every phone. On the S24 Ultra, Mainline
   Turnip v32 froze the game twice and KartPad went back to the phone's driver.
+  (Fixed on `main` for the next build: intentionally tapping **Restart to Selector**
+  within 60 seconds no longer counts as a failed driver start.)
   On the Moto G85 the WiiCompiled 0.9 (Beta) engine shows black screens with
   either driver, so stay on **Classic** there. Turnip can also be slower than
   the phone's driver (a Poco F4 lost frame rate with it). The Galaxy S24,

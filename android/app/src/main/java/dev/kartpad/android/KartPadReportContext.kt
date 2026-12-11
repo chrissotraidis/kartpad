@@ -107,5 +107,6 @@ internal object KartPadReportContext {
             .put("retro_rewind_mods_enabled", KartPadRetroRewindMods.loadState(context.filesDir).enabled)
             .put("retro_rewind_mods_count", KartPadRetroRewindMods.loadState(context.filesDir).enabledCount)
             .put("precompile_shaders_at_launch", KartPadTouchSettings.precompileShadersAtLaunch(context))
+            .put("game_state", KartPadGameState.reportState())
     }
 }

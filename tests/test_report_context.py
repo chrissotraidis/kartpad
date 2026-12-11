@@ -111,6 +111,9 @@ object KartPadRetroRewindMods {
  data class State(val enabled: Boolean, val enabledCount: Int)
  fun loadState(filesDir: java.io.File) = State(false, 0)
 }
+object KartPadGameState {
+ fun reportState() = "gameplay_uninterruptible"
+}
 ''',
             "Test.kt": r'''package dev.kartpad.android
 import java.nio.file.Files

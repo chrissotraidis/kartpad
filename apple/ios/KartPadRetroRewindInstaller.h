@@ -32,6 +32,23 @@ typedef void (^KartPadRetroRewindInstallProgress)(NSString *status,
                      error:(NSError **)error;
 + (NSUInteger)removeCustomMusic;
 
+// Dolphin/WiiCompiled custom HD texture replacements (#618):
+// .png/.dds files named tex1_<W>x<H>_<hash>[_<tlut>]_<format>.png/.dds
+// (plus optional _mipN sidecars) in KartPad/texture_replacements/, toggled
+// via [video] texture_replacements in Config.toml.
++ (NSString *)textureReplacementsPath;
++ (BOOL)textureReplacementsEnabled;
++ (BOOL)setTextureReplacementsEnabled:(BOOL)enabled error:(NSError **)error;
++ (NSUInteger)textureReplacementCount;
++ (NSString *)textureReplacementsMenuDetail;
++ (BOOL)isValidTextureReplacementFilename:(NSString *)filename
+                               isSidecarMip:(nullable BOOL *)isSidecarMip;
++ (BOOL)importTextureReplacementsFromURL:(NSURL *)url
+                                   added:(NSUInteger *)added
+                                 skipped:(NSUInteger *)skipped
+                                   error:(NSError **)error;
++ (NSUInteger)removeAllTextureReplacements;
+
 @end
 
 NS_ASSUME_NONNULL_END

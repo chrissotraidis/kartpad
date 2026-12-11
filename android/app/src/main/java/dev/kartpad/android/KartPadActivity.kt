@@ -58,6 +58,8 @@ class KartPadActivity : SDLActivity() {
     private var touchSettingsDialog: AlertDialog? = null
     private var resetTouchLayoutDialog: AlertDialog? = null
     private var kartPadMenu: PopupWindow? = null
+    private var activityResumed = false
+    private var activityHasFocus = false
     private var shaderPrecompilePlan: KartPadShaderPrecompile.LaunchPlan? = null
     private var shaderPrecompileController: KartPadShaderPrecompileController? = null
     private var shaderPrecompileOverlay: View? = null
@@ -506,10 +508,14 @@ class KartPadActivity : SDLActivity() {
             window.decorView.removeCallbacks(shaderPrecompilePoll)
             window.decorView.postDelayed(shaderPrecompilePoll, KartPadShaderPrecompile.POLL_INTERVAL_MS)
         }
+        activityResumed = true
+        syncGameState()
         hideGameSystemBars()
     }
 
     override fun onPause() {
+        activityResumed = false
+        syncGameState()
         routedControllerButtons = 0
         KartPadDeviceRumble.setPaused(true)
         KartPadRuntimeHealth.stop()
@@ -558,6 +564,8 @@ class KartPadActivity : SDLActivity() {
         if (::motionSteering.isInitialized) {
             if (hasFocus) motionSteering.start() else motionSteering.stop()
         }
+        activityHasFocus = hasFocus
+        syncGameState()
         if (hasFocus) hideGameSystemBars()
     }
 
@@ -1017,9 +1025,15 @@ class KartPadActivity : SDLActivity() {
             isOutsideTouchable = true
             elevation = dp(12).toFloat()
             setBackgroundDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
-            setOnDismissListener { if (kartPadMenu === this) kartPadMenu = null }
+            setOnDismissListener {
+                if (kartPadMenu === this) {
+                    kartPadMenu = null
+                    syncGameState()
+                }
+            }
             showAtLocation(mLayout, Gravity.TOP or Gravity.END, popupEnd, popupTop)
         }
+        syncGameState()
     }
 
     private fun kartPadMenuRow(row: MenuRow): View = LinearLayout(this).apply {
@@ -1204,6 +1218,7 @@ class KartPadActivity : SDLActivity() {
 
     private fun restartToGameSelector() {
         KartPadNativeRuntime.markStarted(filesDir)
+        KartPadGpuDriverSettings.markStarted(this)
         kartPadOverlay.clearTouchInput()
         val chooser = Intent(this, KartPadChooserActivity::class.java).apply {
             putExtra(KartPadChooserActivity.EXTRA_SKIP_PREFERRED_GAME, true)
@@ -3723,6 +3738,7 @@ class KartPadActivity : SDLActivity() {
         shaderPrecompileOverlay = scrim
         shaderPrecompileProgress = bar
         shaderPrecompileStatus = status
+        syncGameState()
         window.decorView.postDelayed(shaderPrecompilePoll, KartPadShaderPrecompile.POLL_INTERVAL_MS)
     }
 
@@ -3755,6 +3771,28 @@ class KartPadActivity : SDLActivity() {
             shaderPrecompileOverlay = null
             shaderPrecompileProgress = null
             shaderPrecompileStatus = null
+            syncGameState()
+        }
+    }
+
+    private fun syncGameState() {
+        if (!BuildConfig.GAME_RUNTIME) return
+        val precompiling = shaderPrecompileOverlay?.visibility == View.VISIBLE &&
+            shaderPrecompileController?.phase != KartPadShaderPrecompileController.Phase.DONE
+        val menuOpen = kartPadMenu != null
+        val editingLayout = ::editorBar.isInitialized && editorBar.visibility == View.VISIBLE
+        val phase = KartPadGameState.phaseFor(
+            resumed = activityResumed,
+            hasFocus = activityHasFocus,
+            precompilingShaders = precompiling,
+            menuOpen = menuOpen,
+            editingLayout = editingLayout,
+        )
+        KartPadGameState.update(this, phase)
+        if (phase.uninterruptible) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 

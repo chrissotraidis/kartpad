@@ -53,7 +53,8 @@ static UIDocumentPickerViewController *activePicker;
 static UIViewController *presenter;
 static UIViewController *KartPadVisibleViewController(id) { return presenter; }
 static NSString *UTTypeData=@"data";
-static unsigned saveCalls, retroCalls, originalCalls, musicCalls, gameDataCalls;
+static unsigned saveCalls, retroCalls, originalCalls, musicCalls, textureCalls, gameDataCalls;
+static BOOL lastTextureDeleteCopies;
 static unsigned miiCalls, documentReads;
 static NSString *lastMessage;
 @interface NSData (PickerReadProbe)
@@ -72,7 +73,7 @@ static BOOL KartPadStageMiiImport(NSData *, NSString **, NSError **) { ++miiCall
 @interface KartPadRuntimeOverlayHost : NSObject <PickerDelegate> {
 @public
   id _window;
-  BOOL _choosingMusicImport, _choosingGhostImport, _choosingMiiImport;
+  BOOL _choosingMusicImport, _choosingTextureImport, _choosingTextureFolderImport, _choosingGhostImport, _choosingMiiImport;
   NSString *_saveImportProfile;
   NSDictionary *_retroGhostSelection;
   NSUInteger _ghostLicense;
@@ -81,11 +82,15 @@ static BOOL KartPadStageMiiImport(NSData *, NSString **, NSError **) { ++miiCall
 - (void)presentGhostPicker:(UIDocumentPickerViewController *)picker importing:(BOOL)importing;
 - (void)showIntegrationAlert:(NSString *)title message:(NSString *)message;
 - (void)importRetroMusicFromURLs:(NSArray<NSURL *> *)urls;
+- (void)importTextureReplacementsFromURLs:(NSArray<NSURL *> *)urls deleteCopies:(BOOL)deleteCopies;
 - (void)importExtractedGameDataFromURL:(NSURL *)url deleteAfterwards:(BOOL)remove;
 @end
 @implementation KartPadRuntimeOverlayHost
 - (void)showIntegrationAlert:(NSString *)title message:(NSString *)message { (void)title; lastMessage=message; }
 - (void)importRetroMusicFromURLs:(NSArray<NSURL *> *)urls { (void)urls; ++musicCalls; }
+- (void)importTextureReplacementsFromURLs:(NSArray<NSURL *> *)urls deleteCopies:(BOOL)deleteCopies {
+  (void)urls; ++textureCalls; lastTextureDeleteCopies = deleteCopies;
+}
 - (void)importExtractedGameDataFromURL:(NSURL *)url deleteAfterwards:(BOOL)remove {
   (void)url; (void)remove; ++gameDataCalls;
 }
@@ -146,6 +151,21 @@ int main(int argc, char **argv) { @autoreleasepool {
     assert(documentReads==unsigned(length==74) && miiCalls==unsigned(length==74));
     if (length!=74) assert([lastMessage containsString:@"74"]);
     assert(![NSFileManager.defaultManager fileExistsAtPath:mii.path]);
+  }
+  // HD Texture picker routing: file/zip deletes copied temp, folder keeps original, cancel clears both flags.
+  {
+    KartPadRuntimeOverlayHost *host = [KartPadRuntimeOverlayHost new];
+    textureCalls = gameDataCalls = 0;
+    host->_choosingTextureImport = YES;
+    [host documentPicker:[UIDocumentPickerViewController new] didPickDocumentsAtURLs:@[save]];
+    assert(textureCalls == 1 && lastTextureDeleteCopies == YES && !host->_choosingTextureImport && gameDataCalls == 0);
+    host->_choosingTextureFolderImport = YES;
+    [host documentPicker:[UIDocumentPickerViewController new] didPickDocumentsAtURLs:@[directory]];
+    assert(textureCalls == 2 && lastTextureDeleteCopies == NO && !host->_choosingTextureFolderImport && gameDataCalls == 0);
+    host->_choosingTextureImport = YES;
+    host->_choosingTextureFolderImport = YES;
+    [host documentPickerWasCancelled:[UIDocumentPickerViewController new]];
+    assert(!host->_choosingTextureImport && !host->_choosingTextureFolderImport);
   }
 } }
 '''

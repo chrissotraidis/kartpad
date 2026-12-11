@@ -51,6 +51,7 @@
     @"video.show_fps":@(c.showFps.value_or(true)),
     @"video.disable_copy_filter":@(c.disableCopyFilter.value_or(true)),
     @"video.skip_unready_pipelines":@(c.skipUnreadyPipelines.value_or(true)),
+    @"video.texture_replacements":@(c.textureReplacements.value_or(false)),
     @"video.disabled_post_processing_paths":@((c.disabledPostProcessingPaths.value_or(0)&0x10)!=0),
     @"audio.volume":@(c.audioVolume.value_or(1.0f)),
     @"audio.music_volume":@(c.audioMusicVolume.value_or(1.0f)),
@@ -90,6 +91,10 @@
   }
   if([key isEqual:@"video.vsync"]) {
     self.settingsStatus.stringValue=@"Saved. Quit and reopen KartPad to apply VSync. The saved preference is shown here.";
+    [self refreshSettings];return;
+  }
+  if([key isEqual:@"video.texture_replacements"]) {
+    self.settingsStatus.stringValue=@"Saved. Quit and reopen KartPad to apply HD texture replacements.";
     [self refreshSettings];return;
   }
   if([key isEqual:@"video.fullscreen_across_notch"]) {
@@ -141,16 +146,17 @@
     [self.settingsPanel.contentView addSubview:self.settingsStatus];
 
     NSView *graphics=[self settingsPage:@"Graphics"];
-    [graphics setFrameSize:NSMakeSize(780,795)];
-    [self settingsLabel:@"Graphics & Display" page:graphics y:735].font=[NSFont boldSystemFontOfSize:19];
-    [self setting:@"video.resolution_multiplier" label:@"Render resolution" choices:@[@"Auto (window size)",@"Native (1×)",@"1.5×",@"2×",@"3×",@"4×",@"6×",@"8×"] values:@[@0,@1,@1.5,@2,@3,@4,@6,@8] page:graphics y:675];
-    [self setting:@"video.display_mode" label:@"Display mode" choices:@[@"Windowed",@"Borderless fullscreen",@"Exclusive fullscreen"] values:@[@"windowed",@"borderless",@"exclusive"] page:graphics y:620];
-    [self setting:@"video.frame_interpolation_fps" label:@"Frame interpolation" choices:@[@"Off (60 FPS)",@"120 FPS — experimental",@"180 FPS — experimental"] values:@[@0,@120,@180] page:graphics y:565];
-    [self settingsLabel:@"Interpolation may show visual artifacts. Resolution is limited to 4× when enabled." page:graphics y:505];
-    [self setting:@"video.show_fps" checkbox:@"Show FPS counter" page:graphics y:455];
-    [self setting:@"video.disable_copy_filter" checkbox:@"Disable the Wii copy filter (sharper picture)" page:graphics y:405];
-    [self setting:@"video.disabled_post_processing_paths" checkbox:@"Disable bloom (applies at the next scene)" page:graphics y:355];
-    [self setting:@"video.skip_unready_pipelines" checkbox:@"Skip draws while shaders compile" page:graphics y:305];
+    [graphics setFrameSize:NSMakeSize(780,845)];
+    [self settingsLabel:@"Graphics & Display" page:graphics y:785].font=[NSFont boldSystemFontOfSize:19];
+    [self setting:@"video.resolution_multiplier" label:@"Render resolution" choices:@[@"Auto (window size)",@"Native (1×)",@"1.5×",@"2×",@"3×",@"4×",@"6×",@"8×"] values:@[@0,@1,@1.5,@2,@3,@4,@6,@8] page:graphics y:725];
+    [self setting:@"video.display_mode" label:@"Display mode" choices:@[@"Windowed",@"Borderless fullscreen",@"Exclusive fullscreen"] values:@[@"windowed",@"borderless",@"exclusive"] page:graphics y:670];
+    [self setting:@"video.frame_interpolation_fps" label:@"Frame interpolation" choices:@[@"Off (60 FPS)",@"120 FPS — experimental",@"180 FPS — experimental"] values:@[@0,@120,@180] page:graphics y:615];
+    [self settingsLabel:@"Interpolation may show visual artifacts. Resolution is limited to 4× when enabled." page:graphics y:555];
+    [self setting:@"video.show_fps" checkbox:@"Show FPS counter" page:graphics y:505];
+    [self setting:@"video.disable_copy_filter" checkbox:@"Disable the Wii copy filter (sharper picture)" page:graphics y:455];
+    [self setting:@"video.disabled_post_processing_paths" checkbox:@"Disable bloom (applies at the next scene)" page:graphics y:405];
+    [self setting:@"video.skip_unready_pipelines" checkbox:@"Skip draws while shaders compile" page:graphics y:355];
+    [self setting:@"video.texture_replacements" checkbox:@"Enable HD texture replacements (texture_replacements/, requires restart)" page:graphics y:305];
     [self setting:@"video.fullscreen_across_notch" checkbox:@"Use full display in borderless fullscreen (including notch area)" page:graphics y:245];
     [self settingsLabel:@"Requires restart. Uses desktop fullscreen instead of a separate Space. The notch can obscure the image; game aspect ratio is preserved." page:graphics y:185];
     [self setting:@"video.vsync" checkbox:@"VSync — experimental (requires restart)" page:graphics y:115];
@@ -182,8 +188,9 @@
     [self settingsButton:@"License Manager…" action:@selector(showLicenseManager) page:data y:395];
     [self settingsButton:@"Mii Appearance…" action:@selector(showMiiAppearanceManager:) page:data y:350];
     [self settingsButton:@"Open Application Support" action:@selector(showApplicationSupport:) page:data y:270];
-    [self settingsButton:@"Open Cache Folder" action:@selector(showCache:) page:data y:225];
-    [self settingsButton:@"Control Reference…" action:@selector(showControls:) page:data y:155];
+    [self settingsButton:@"Open HD Textures Folder" action:@selector(showTextureReplacements:) page:data y:225];
+    [self settingsButton:@"Open Cache Folder" action:@selector(showCache:) page:data y:180];
+    [self settingsButton:@"Control Reference…" action:@selector(showControls:) page:data y:120];
 
     NSView *advanced=[self settingsPage:@"Advanced"];
     [self settingsLabel:@"Advanced & Diagnostics" page:advanced y:680].font=[NSFont boldSystemFontOfSize:19];

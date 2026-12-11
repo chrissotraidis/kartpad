@@ -91,6 +91,13 @@ INSTALL_ANDROID, RELEASING_ANDROID, release notes. When touching a doc, check it
 
 Newest first.
 
+- **11 December.** Open-issue fix, optimization, and reply pass on branch `agent/issue-fixes-2026-12-11`:
+  - **#554 (touch-idle clock drop on HyperOS/Android 13+):** added `KartPadGameState` (`GameManager.setGameState(MODE_GAMEPLAY_UNINTERRUPTIBLE)` during play / `loading` during launch shader precompile / `MODE_GAMEPLAY_INTERRUPTIBLE` when menu/editor open or paused) and `FLAG_KEEP_SCREEN_ON`, logged to logcat and `KartPadReportContext`.
+  - **#104 / #301 (false custom GPU driver fallback):** `KartPadActivity.restartToGameSelector()` now clears `KartPadGpuDriverSettings.markStarted(this)` alongside `KartPadNativeRuntime.markStarted(filesDir)`, so intentional restarts within 60 s no longer falsely revert a working Turnip driver to Qualcomm 512.762.
+  - **#618 (HD texture replacements across all platforms):** added iPhone/iPad in-app **⋯ → Speed & Graphics → HD Textures…** importer/toggle (`KartPadRetroRewindInstaller` + `KartPadRuntimeOverlayHost`) and Mac Settings toggle + folder button (`KartPadMacSettings.inc.mm` / `KartPadMacShell.mm`), plus an O(1) mtime-keyed summary cache on Android and iOS so opening Speed & Graphics with large HD packs never walks thousands of files on the UI thread.
+  - **#614 (launch shader precompile optimization):** gated default-off `pipeline_cache.db` cleanup behind a `precompile_batches.active` marker so default launches no longer open SQLite READWRITE on the UI thread.
+  - Verified on iPad Air 11-inch (M4) Simulator, iPhone 18 Pro Simulator, all three Apple Objective-C++ SDKs (`iphonesimulator`, `iphoneos`, `macosx`), Android Debug APK (`build-android-fixture.sh`), and the full test suite. Replied on #618, #617, #614, #554, and #104.
+
 - **28 November, evening.** Chris posted the Discord announcement. Michele (#510) reported no lag over
   three cups on 0.8.13 with Smoothest; his log confirms it; replied, and pointed his Wiimmfi request to
   #90. CURRENT-LOOP's 18–20 November list is marked superseded by this loop.
