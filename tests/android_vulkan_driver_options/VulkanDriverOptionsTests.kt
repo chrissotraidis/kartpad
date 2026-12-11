@@ -162,5 +162,18 @@ fun main() {
     val header = KartPadGpuDriverCatalog.headerSummary(adreno750, "Turnip T30", null)
     assertEq(true, header.contains("Adreno 750") && header.contains("Active: Turnip T30"), "header summary")
 
+    // 5. KartPadThermalNotice: heat warning threshold, scaling-aware copy, and 10-minute cooldown.
+    KartPadThermalNotice.resetForTest()
+    assertEq(null, KartPadThermalNotice.messageForThermalStatus(1, false, 100, 1_000L), "light thermal status stays quiet")
+    val warnOff = KartPadThermalNotice.messageForThermalStatus(2, false, 100, 2_000L)
+    assertEq(true, warnOff?.contains("Thermal Resolution Scaling") == true, "moderate status suggests Thermal Resolution Scaling when off")
+    assertEq(null, KartPadThermalNotice.messageForThermalStatus(3, false, 100, 5_000L), "cooldown suppresses repeated heat warnings")
+    assertEq(null, KartPadThermalNotice.messageForScaleStepDown(85, 6_000L), "cooldown also suppresses scale-down notice")
+    val afterCooldown = KartPadThermalNotice.messageForScaleStepDown(85, 2_000L + KartPadThermalNotice.COOLDOWN_MS)
+    assertEq(true, afterCooldown?.contains("85%") == true, "scale-down notice fires after cooldown")
+    KartPadThermalNotice.resetForTest()
+    val warnOnScaled = KartPadThermalNotice.messageForThermalStatus(3, true, 70, 10_000L)
+    assertEq(true, warnOnScaled?.contains("70%") == true, "severe status reports active lowered scale")
+
     println("VulkanDriverOptionsTests OK")
 }

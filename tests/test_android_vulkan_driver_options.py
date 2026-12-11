@@ -38,17 +38,27 @@ class AndroidVulkanDriverOptionsTests(unittest.TestCase):
 object Build {
  object VERSION { var SDK_INT: Int = 35 }
  object VERSION_CODES {
+  const val Q = 29
   const val R = 30
   const val S = 31
  }
 }
+object SystemClock {
+ fun elapsedRealtime(): Long = 0L
+}
 class Looper { companion object { fun getMainLooper(): Looper = Looper() } }
 class Handler(val looper: Looper) {
+ fun post(r: Runnable): Boolean = true
  fun postDelayed(r: Runnable, delayMs: Long): Boolean = true
  fun removeCallbacks(r: Runnable) {}
 }
 class PowerManager {
+ fun interface OnThermalStatusChangedListener {
+  fun onThermalStatusChanged(status: Int)
+ }
  fun getThermalHeadroom(forecastSeconds: Int): Float = Float.NaN
+ fun addThermalStatusListener(listener: OnThermalStatusChangedListener) {}
+ fun removeThermalStatusListener(listener: OnThermalStatusChangedListener) {}
 }
 ''',
                 "AndroidUtilStubs.kt": '''package android.util

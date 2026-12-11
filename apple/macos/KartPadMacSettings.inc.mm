@@ -266,21 +266,24 @@ static void KPApplyMacSpeedSettings(bool thirtyFps, bool simplerKarts) {
     [controllers addSubview:KPControllers().content];
 
     NSView *data=[self settingsPage:@"Game & Data"];
-    [self settingsLabel:@"Game, Player & Data" page:data y:680].font=[NSFont boldSystemFontOfSize:19];
-    [self settingsButton:@"Choose Mario Kart Wii Data…" action:@selector(chooseGameData:) page:data y:615];
+    [data setFrameSize:NSMakeSize(780,840)];
+    [self settingsLabel:@"Game, Player & Data" page:data y:780].font=[NSFont boldSystemFontOfSize:19];
+    [self settingsButton:@"Choose Mario Kart Wii Data…" action:@selector(chooseGameData:) page:data y:715];
 #if defined(KARTPAD_RUNTIME_PRODUCT_DUAL)
-    [self settingsButton:@"Choose Retro Rewind Data…" action:@selector(chooseRetroRewindData:) page:data y:570];
+    [self settingsButton:@"Choose Retro Rewind Data…" action:@selector(chooseRetroRewindData:) page:data y:670];
 #endif
-    [self settingsLabel:@"Game-data changes apply after restarting. Existing saves are preserved." page:data y:505];
-    [self settingsButton:@"Player Identity…" action:@selector(showPlayerNameEditor) page:data y:440];
-    [self settingsButton:@"License Manager…" action:@selector(showLicenseManager) page:data y:395];
-    [self settingsButton:@"Mii Appearance…" action:@selector(showMiiAppearanceManager:) page:data y:350];
-    [self settingsButton:@"Open Application Support" action:@selector(showApplicationSupport:) page:data y:270];
-    [self settingsButton:@"Open HD Textures Folder" action:@selector(showTextureReplacements:) page:data y:225];
-    [self settingsButton:@"Open Retro Rewind Mods Folder" action:@selector(showRetroRewindModsFolder:) page:data y:180];
-    [self settingsButton:@"Open Cache Folder" action:@selector(showCache:) page:data y:135];
-    [self settingsButton:@"Clear Shader Cache…" action:@selector(clearShaderCache:) page:data y:95];
-    [self settingsButton:@"Control Reference…" action:@selector(showControls:) page:data y:45];
+    [self settingsLabel:@"Game-data changes apply after restarting. Existing saves are preserved." page:data y:605];
+    [self settingsButton:@"Player Identity…" action:@selector(showPlayerNameEditor) page:data y:540];
+    [self settingsButton:@"License Manager…" action:@selector(showLicenseManager) page:data y:495];
+    [self settingsButton:@"Mii Appearance…" action:@selector(showMiiAppearanceManager:) page:data y:450];
+    [self settingsButton:@"Ghosts (.rkg)…" action:@selector(showGhostManager:) page:data y:405];
+    [self settingsButton:@"Save Backup & Restore…" action:@selector(showSaveManager:) page:data y:360];
+    [self settingsButton:@"Open Application Support" action:@selector(showApplicationSupport:) page:data y:285];
+    [self settingsButton:@"Open HD Textures Folder" action:@selector(showTextureReplacements:) page:data y:240];
+    [self settingsButton:@"Open Retro Rewind Mods Folder" action:@selector(showRetroRewindModsFolder:) page:data y:195];
+    [self settingsButton:@"Open Cache Folder" action:@selector(showCache:) page:data y:150];
+    [self settingsButton:@"Clear Shader Cache…" action:@selector(clearShaderCache:) page:data y:105];
+    [self settingsButton:@"Control Reference…" action:@selector(showControls:) page:data y:55];
 
     NSView *advanced=[self settingsPage:@"Advanced"];
     [self settingsLabel:@"Advanced & Diagnostics" page:advanced y:680].font=[NSFont boldSystemFontOfSize:19];

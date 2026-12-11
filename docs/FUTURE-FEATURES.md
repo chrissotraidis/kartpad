@@ -18,9 +18,7 @@ needs new hardware.
   result into a GitHub discussion; the README's
   [What to expect](../README.md#what-to-expect-on-your-phone) table grows from
   real phones instead of three measured ones.
-- **Heat warning.** When Android reports thermal throttling during a race, show
-  a small note that the phone is hot and racing will slow down, so players
-  don't read it as a bug.
+- **Heat warning (implemented in PR #623).** `KartPadThermalMonitor` observes `PowerManager.OnThermalStatusChangedListener` (API 29+) and shows a 10-minute rate-limited notice when Android hits `THERMAL_STATUS_MODERATE` or when **Thermal Resolution Scaling** steps down, so players understand thermal slowdowns instead of reading them as a bug.
 - **Remote device labs** for the Snapdragon character fault: Samsung's Remote
   Test Lab may offer a Galaxy S24 to reproduce the 512.762 fault without
   buying one. Availability isn't checked.
@@ -105,8 +103,7 @@ medium-to-large reusable feature, not a small menu addition.
 
 ## DSU / Cemuhook motion controllers on Apple TV
 
-**Status:** Reviewed; deferred for an optional experimental build. Not implemented
-or scheduled. This is a product enhancement, not technical debt.
+**Status:** Experimental implementation landed in PR #623 (`runtime/include/kartpad/input/dsu_protocol.h`, `runtime/include/kartpad/input/dsu_client.h`, `apple/mobile/KartPadDsuController.inc.mm`, wired into `apple/tvos/KartPadTVRuntimeHost.mm` and `apple/ios/KartPadRuntimeOverlayHost.mm`); off by default, awaiting physical Apple TV + phone DSU app acceptance.
 
 Issue [#91](https://github.com/chrissotraidis/kartpad/issues/91) proposes using a
 phone or a controller bridge on the local network for Wiimote-style tilt

@@ -126,6 +126,9 @@ class UdpClient {
   }
 
   void CalibrateCenter() { processor_.CalibrateCenter(); }
+  void SetSensitivity(float sensitivity) { processor_.SetSensitivity(sensitivity); }
+  void SetInverted(bool inverted) { processor_.SetInverted(inverted); }
+  void Reset() { processor_.Reset(); }
   uint64_t PacketsReceived() const { return packetsReceived_; }
   uint64_t SubscribesSent() const { return subscribesSent_; }
 

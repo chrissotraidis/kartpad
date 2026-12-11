@@ -131,17 +131,65 @@ internal object KartPadThermalScaler {
     }
 }
 
+/**
+ * Rate-limited heat warning notices so players understand thermal throttling when a phone gets
+ * hot during a long race instead of misreading the slowdown as a game bug (#566, #576, #339).
+ */
+internal object KartPadThermalNotice {
+    const val COOLDOWN_MS = 10L * 60L * 1000L
+    // Matches PowerManager.THERMAL_STATUS_MODERATE without requiring API 29 at JVM test time.
+    const val STATUS_MODERATE = 2
+
+    @Volatile
+    private var lastNoticeAtMs = Long.MIN_VALUE
+
+    @Synchronized
+    fun messageForThermalStatus(
+        status: Int,
+        scalingEnabled: Boolean,
+        factorPct: Int,
+        nowMs: Long,
+    ): String? {
+        if (status < STATUS_MODERATE) return null
+        if (lastNoticeAtMs != Long.MIN_VALUE && nowMs - lastNoticeAtMs < COOLDOWN_MS) return null
+        lastNoticeAtMs = nowMs
+        return if (scalingEnabled && factorPct < 100) {
+            "Phone is hot. Render scale lowered to $factorPct% to stay smooth."
+        } else if (scalingEnabled) {
+            "Phone is getting warm. Thermal Resolution Scaling will step down if needed."
+        } else {
+            "Phone is getting hot. Racing may slow down. Try Thermal Resolution Scaling in Speed & Graphics."
+        }
+    }
+
+    @Synchronized
+    fun messageForScaleStepDown(factorPct: Int, nowMs: Long): String? {
+        if (factorPct >= 100) return null
+        if (lastNoticeAtMs != Long.MIN_VALUE && nowMs - lastNoticeAtMs < COOLDOWN_MS) return null
+        lastNoticeAtMs = nowMs
+        return "Phone is hot. Render scale lowered to $factorPct% to stay smooth."
+    }
+
+    @Synchronized
+    internal fun resetForTest() {
+        lastNoticeAtMs = Long.MIN_VALUE
+    }
+}
+
 internal class KartPadThermalMonitor(
     context: Context,
     private val onFactorChanged: () -> Unit,
+    private val onThermalNotice: (String) -> Unit = {},
 ) {
     private val powerManager = context.getSystemService(PowerManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private var running = false
+    private var polling = false
+    private var statusListener: PowerManager.OnThermalStatusChangedListener? = null
 
     private val tick = object : Runnable {
         override fun run() {
-            if (!running) return
+            if (!running || !polling) return
             sample()
             handler.postDelayed(this, KartPadThermalScaler.POLL_INTERVAL_MS)
         }
@@ -152,23 +200,79 @@ internal class KartPadThermalMonitor(
         if (!KartPadThermalScaler.isEnabled()) return
         val manager = powerManager ?: return
         val headroom = runCatching { manager.getThermalHeadroom(0) }.getOrNull() ?: return
+        val previousFactor = KartPadThermalScaler.currentFactor()
         if (KartPadThermalScaler.recordHeadroom(headroom)) {
+            val nextFactor = KartPadThermalScaler.currentFactor()
             Log.i(
                 "KartPadThermal",
-                "thermal factor=${KartPadThermalScaler.currentFactor()} headroom=$headroom",
+                "thermal factor=$nextFactor headroom=$headroom",
             )
             onFactorChanged()
+            if (nextFactor < previousFactor) {
+                val pct = (nextFactor * 100f).roundToInt()
+                KartPadThermalNotice.messageForScaleStepDown(pct, android.os.SystemClock.elapsedRealtime())
+                    ?.let { msg ->
+                        Log.i("KartPadThermal", "notice_shown=scale_step factor_pct=$pct")
+                        onThermalNotice(msg)
+                    }
+            }
         }
     }
 
     fun start() {
-        if (running) return
-        running = true
-        handler.postDelayed(tick, KartPadThermalScaler.POLL_INTERVAL_MS)
+        if (!running) {
+            running = true
+            registerStatusListener()
+        }
+        refreshPolling()
+    }
+
+    fun refreshPolling() {
+        val wantPoll = running && KartPadThermalScaler.isEnabled() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        if (wantPoll && !polling) {
+            polling = true
+            handler.postDelayed(tick, KartPadThermalScaler.POLL_INTERVAL_MS)
+        } else if (!wantPoll && polling) {
+            polling = false
+            handler.removeCallbacks(tick)
+        }
     }
 
     fun stop() {
         running = false
+        polling = false
         handler.removeCallbacks(tick)
+        unregisterStatusListener()
+    }
+
+    private fun registerStatusListener() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val manager = powerManager ?: return
+        if (statusListener != null) return
+        val listener = PowerManager.OnThermalStatusChangedListener { status ->
+            val scalingEnabled = KartPadThermalScaler.isEnabled()
+            val factorPct = (KartPadThermalScaler.currentFactor() * 100f).roundToInt()
+            val message = KartPadThermalNotice.messageForThermalStatus(
+                status = status,
+                scalingEnabled = scalingEnabled,
+                factorPct = factorPct,
+                nowMs = android.os.SystemClock.elapsedRealtime(),
+            ) ?: return@OnThermalStatusChangedListener
+            Log.i("KartPadThermal", "thermal_status=$status notice_shown=status scaling=$scalingEnabled")
+            handler.post {
+                if (running) onThermalNotice(message)
+            }
+        }
+        runCatching {
+            manager.addThermalStatusListener(listener)
+            statusListener = listener
+        }
+    }
+
+    private fun unregisterStatusListener() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val listener = statusListener ?: return
+        statusListener = null
+        runCatching { powerManager?.removeThermalStatusListener(listener) }
     }
 }

@@ -99,6 +99,7 @@ extern "C" float KartPadMobileFpsOverlayScale(){return gKartPadFpsScale.load(std
 @property(nonatomic, copy) void (^retroModsRequested)(void);
 @property(nonatomic, copy) void (^textureReplacementsRequested)(void);
 @property(nonatomic, copy) void (^shaderCacheRequested)(void);
+@property(nonatomic, copy) void (^dsuControllerRequested)(void);
 @property(nonatomic, copy) void (^wiimoteRequested)(void);
 @property(nonatomic, weak) UIButton *kartPadGasButton;
 @property(nonatomic, strong) UIColor *kartPadGasRestColor;
@@ -286,6 +287,8 @@ static void KartPadReconcile120FpsStartupGuard() {
     });
   }
 }
+
+#include "../mobile/KartPadDsuController.inc.mm"
 
 namespace {
 
@@ -2914,6 +2917,17 @@ static void KartPadApplySoundLevels(BOOL persist) {
                             weakSelf.motionSteeringRequested();
                           }
                         }];
+  UIAction *dsuMotionController =
+      [UIAction actionWithTitle:@"DSU Motion Controller (Experimental)…"
+                          image:[UIImage systemImageNamed:@"gyroscope"]
+                     identifier:@"dev.kartpad.dsu-controller"
+                        handler:^(__kindof UIAction *action) {
+                          (void)action;
+                          if (weakSelf.dsuControllerRequested != nil) {
+                            weakSelf.dsuControllerRequested();
+                          }
+                        }];
+  dsuMotionController.subtitle = [[KartPadDsuController sharedController] statusSummary];
   UIAction *experimentalWiimote =
       [UIAction actionWithTitle:@"Experimental Wii Remote + Nunchuk…"
                           image:[UIImage systemImageNamed:@"antenna.radiowaves.left.and.right"]
@@ -3056,6 +3070,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
   [controlItems addObject:[UIAction actionWithTitle:@"Controller Player Setup…" image:[UIImage systemImageNamed:@"gamecontroller"] identifier:nil handler:^(__kindof UIAction *action) { [weakSelf.delegate gameOverlayRequestsControllerMapping:weakSelf]; }]];
   [controlItems addObject:shakeTricks];
   [controlItems addObject:motionSteering];
+  [controlItems addObject:dsuMotionController];
   [controlItems addObject:experimentalWiimote];
   UIMenu *controls =
       [UIMenu menuWithTitle:@"Controls"
@@ -3795,6 +3810,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
   overlay.retroModsRequested = ^{ [weakSelf showRetroRewindModsManager]; };
   overlay.textureReplacementsRequested = ^{ [weakSelf showTextureReplacements]; };
   overlay.shaderCacheRequested = ^{ [weakSelf showShaderCacheManager]; };
+  overlay.dsuControllerRequested = ^{ [weakSelf showDsuControllerSettings]; };
   overlay.miiManagerRequested = ^{
     [weakSelf showMiiManager];
   };
@@ -3812,6 +3828,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
   [container bringSubviewToFront:_overlay];
   [[KartPadPhysicalControllers sharedControllers] start];
   [[KartPadMotionSteering sharedSteering] start];
+  [[KartPadDsuController sharedController] start];
 
   NSNotificationCenter *notifications = NSNotificationCenter.defaultCenter;
   [notifications addObserver:self
@@ -4195,6 +4212,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
   [NSNotificationCenter.defaultCenter removeObserver:self];
   [NSUserDefaults.standardUserDefaults setBool:NO forKey:kKartPadFrameInterpolationArmedKey];
   [[KartPadProMotionPacer sharedPacer] setActive120Hz:NO];
+  [[KartPadDsuController sharedController] stop];
   [[KartPadPhysicalControllers sharedControllers] stop];
   [[KartPadMotionSteering sharedSteering] stop];
   [[SunPadInputMixer sharedMixer] clearInputFromTouch:YES];
@@ -4242,6 +4260,90 @@ static void KartPadApplySoundLevels(BOOL persist) {
                                             style:UIAlertActionStyleDefault
                                           handler:nil]];
   [self presentOverlayAlert:alert];
+}
+
+- (void)showDsuControllerSettings {
+  [[SunPadInputMixer sharedMixer] clearInputFromTouch:YES];
+  KartPadDsuController *dsu = [KartPadDsuController sharedController];
+  UIAlertController *sheet = [UIAlertController
+      alertControllerWithTitle:@"DSU Motion Controller (Experimental)"
+                       message:[NSString stringWithFormat:
+          @"Status: %@\n\nConnect a Cemuhook / DSU phone app or controller bridge on the same Wi-Fi network for Player 1 tilt steering and buttons.",
+          [dsu statusSummary]]
+                preferredStyle:UIAlertControllerStyleAlert];
+  __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  [sheet addAction:[UIAlertAction actionWithTitle:dsu.enabled ? @"Turn Off DSU Controller" : @"Turn On DSU Controller"
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *action) {
+    (void)action;
+    dsu.enabled = !dsu.enabled;
+    if (dsu.enabled) [dsu start];
+    [weakSelf.overlay refreshMenuButton];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Server Address & Port…"
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *action) {
+    (void)action;
+    [weakSelf showDsuEndpointEditor];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Slot: %ld (Cycle 0–3)", (long)dsu.padSlot]
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *action) {
+    (void)action;
+    dsu.padSlot = (dsu.padSlot + 1) % 4;
+    [weakSelf.overlay refreshMenuButton];
+    [weakSelf showDsuControllerSettings];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:dsu.inverted ? @"Invert Tilt: On" : @"Invert Tilt: Off"
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *action) {
+    (void)action;
+    dsu.inverted = !dsu.inverted;
+    [weakSelf showDsuControllerSettings];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Recenter Tilt"
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *action) {
+    (void)action;
+    [dsu recenter];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+  [self presentOverlayAlert:sheet];
+}
+
+- (void)showDsuEndpointEditor {
+  KartPadDsuController *dsu = [KartPadDsuController sharedController];
+  UIAlertController *editor = [UIAlertController
+      alertControllerWithTitle:@"DSU Server Address"
+                       message:@"Enter the IPv4 address and UDP port shown by your DSU / Cemuhook app (default port 26760)."
+                preferredStyle:UIAlertControllerStyleAlert];
+  [editor addTextFieldWithConfigurationHandler:^(UITextField *field) {
+    field.text = dsu.serverHost;
+    field.placeholder = @"192.168.1.50";
+    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    field.autocorrectionType = UITextAutocorrectionTypeNo;
+    field.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+  }];
+  [editor addTextFieldWithConfigurationHandler:^(UITextField *field) {
+    field.text = [NSString stringWithFormat:@"%ld", (long)dsu.serverPort];
+    field.placeholder = @"26760";
+    field.keyboardType = UIKeyboardTypeNumberPad;
+  }];
+  __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  [editor addAction:[UIAlertAction actionWithTitle:@"Save"
+                                             style:UIAlertActionStyleDefault
+                                           handler:^(UIAlertAction *action) {
+    (void)action;
+    NSString *host = editor.textFields.count > 0 ? editor.textFields[0].text : @"";
+    NSInteger port = editor.textFields.count > 1 ? editor.textFields[1].text.integerValue : 26760;
+    dsu.serverHost = host;
+    dsu.serverPort = port > 0 ? port : 26760;
+    dsu.enabled = YES;
+    [dsu start];
+    [weakSelf.overlay refreshMenuButton];
+  }]];
+  [editor addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+  [self presentOverlayAlert:editor];
 }
 
 - (void)showExperimentalWiimoteInfo {
@@ -5792,7 +5894,8 @@ extern "C" bool KartPadMobileReadClassicInput(
 }
 
 extern "C" bool KartPadMobileIsControllerConnected(unsigned int player) {
-  return [[KartPadPhysicalControllers sharedControllers] isPlayerConnected:player];
+  if ([[KartPadPhysicalControllers sharedControllers] isPlayerConnected:player]) return true;
+  return player == 0 && [KartPadDsuController sharedController].isConnected;
 }
 
 extern "C" bool KartPadMobileReadClassicInputForPlayer(
@@ -5838,6 +5941,7 @@ extern "C" bool KartPadMobileReadClassicInputForPlayer(
       // Tilt never steers over a controller; only the shake's D-pad Up is added.
       kartpad::mobile::ApplyMotionInput(adapted, 0.0f, shakeTrick);
     }
+    [[KartPadDsuController sharedController] mergeIntoClassicInput:adapted];
   }
   snapshot->buttons = adapted.buttons;
   snapshot->leftStickX = std::clamp(static_cast<float>(adapted.leftStickX) / 127.0f,

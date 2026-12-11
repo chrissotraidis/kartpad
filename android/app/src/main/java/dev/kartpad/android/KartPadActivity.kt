@@ -245,7 +245,15 @@ class KartPadActivity : SDLActivity() {
             }, 8_000)
         nativeEnableActivityRecreation()
         KartPadThermalScaler.setEnabled(KartPadTouchSettings.thermalAutoScale(this))
-        thermalMonitor = KartPadThermalMonitor(this) { applyDisplaySettings() }
+        thermalMonitor = KartPadThermalMonitor(
+            context = this,
+            onFactorChanged = { applyDisplaySettings() },
+            onThermalNotice = { note ->
+                if (!isFinishing && activityResumed) {
+                    android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show()
+                }
+            },
+        )
         applyDisplayRefreshMode()
         inputManager = getSystemService(InputManager::class.java)
         runDebugRetroRewindExtractionFixture()
@@ -517,7 +525,7 @@ class KartPadActivity : SDLActivity() {
         }
         activityResumed = true
         KartPadThermalScaler.setEnabled(KartPadTouchSettings.thermalAutoScale(this))
-        if (KartPadTouchSettings.thermalAutoScale(this)) thermalMonitor?.start() else thermalMonitor?.stop()
+        thermalMonitor?.start()
         applyDisplayRefreshMode()
         syncGameState()
         hideGameSystemBars()
@@ -1311,7 +1319,7 @@ class KartPadActivity : SDLActivity() {
                 val next = !KartPadTouchSettings.thermalAutoScale(this)
                 KartPadTouchSettings.setThermalAutoScale(this, next)
                 val factorChanged = KartPadThermalScaler.setEnabled(next)
-                if (next) thermalMonitor?.start() else thermalMonitor?.stop()
+                thermalMonitor?.refreshPolling()
                 if (factorChanged) applyDisplaySettings()
                 showVulkanOptionsMenu()
             },
