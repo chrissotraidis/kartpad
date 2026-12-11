@@ -3,9 +3,7 @@
 **Android speed:** the [DriftDroid parity loop](DRIFTDROID-PARITY-LOOP.md) (from 23 November) decides what
 performance work comes next.
 
-**Now:** 0.8.13 (build 279) is published as Latest (28 November). The [after-0.8.13 loop](POST-0.8.13-LOOP.md)
-tracks what it fixed, which reporters we're waiting on and what's left. The release itself is in the
-[0.8.13 release loop](RELEASE-0.8.13-LOOP.md).
+**Now:** **0.8.14 (build 280)** candidate is being prepared and verified (PR [#623](https://github.com/chrissotraidis/kartpad/pull/623) + merged `wiicompiled#49`–`#53`). Latest published release remains **0.8.13 (build 279)** until the 0.8.14 candidate passes its release checks and Chris publishes it. See [after-0.8.13 loop](POST-0.8.13-LOOP.md) and [v0.8.14 release notes](releases/v0.8.14.md).
 
 **Next week:** make the Mac menus match Android, iPhone and iPad ([to-do](TODO.md#next-week-mac-menus-match-android-iphone-and-ipad)). 0.8.13 left the Mac unchanged.
 
