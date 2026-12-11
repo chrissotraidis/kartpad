@@ -60,6 +60,9 @@ std::deque<PendingPipeline> g_priorityPipelines,g_backgroundPipelines;
 size_t g_activeBackgroundPipelineWorkers=0;
 bool g_pipelineThreadEnd=false;
 std::atomic<int> backgroundEntered=0,priorityEntered=0;
+std::atomic<int> workerNamed=0,workerPrioritySet=0;
+void name_pipeline_worker_thread() noexcept { ++workerNamed; }
+void set_pipeline_worker_priority(bool) noexcept { ++workerPrioritySet; }
 std::mutex compileMutex;
 std::condition_variable compileCv;
 bool releaseBackground=false;
