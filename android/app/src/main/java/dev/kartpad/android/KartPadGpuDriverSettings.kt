@@ -41,17 +41,7 @@ internal object KartPadGpuDriverSettings {
         listOf("KARTPAD_GPU_DRIVER_DIR", "KARTPAD_GPU_DRIVER_LIB", "KARTPAD_GPU_HOOK_DIR", "KARTPAD_GPU_TMP_DIR",
             "KARTPAD_GPU_DRIVER_STARTS", "KARTPAD_GPU_DRIVER_STATUS")
 
-    /**
-     * Where Download a Driver looks: GitHub releases of the AdrenoTools driver packages other
-     * Android emulators use. Each asset is the same .zip that Install from a .zip File accepts.
-     */
-    private data class Source(val title: String, val description: String, val repository: String)
-    private val sources = listOf(
-        Source("Mr. Purple's Turnip", "Turnip T builds; T30 draws every character on a Galaxy S24 Ultra", "MrPurple666/purple-turnip"),
-        Source("Turnip and Qualcomm (K11MCH1)", "Turnip builds plus newer Qualcomm drivers", "K11MCH1/AdrenoToolsDrivers"),
-        Source("Mainline and Stable Turnip (whitebelyash)", "Recent Mesa Turnip, including older Adreno 6xx", "whitebelyash/freedreno_turnip-CI"),
-        Source("Turnip CI (Weab-chan)", "Automatic Mesa Turnip builds", "Weab-chan/freedreno_turnip-CI"),
-    )
+    private val sources = KartPadGpuDriverCatalog.defaultSources
     private data class Download(val label: String, val url: String)
 
     /** True when this start went back to the phone's driver because the chosen one kept failing. */
@@ -224,10 +214,25 @@ internal object KartPadGpuDriverSettings {
             }
         }.isSuccess
 
+    /** Deletes an installed custom driver directory. Reverts to Phone's Driver if it was selected. */
+    fun removeDriver(context: Context, folderName: String): Boolean = runCatching {
+        require(folderName.isNotBlank() && folderName != "hooks" && !folderName.contains('/'))
+        val target = File(driversDir(context), folderName)
+        if (!target.exists()) return@runCatching false
+        val wasSelected = preferences(context).getString("driver", null) == folderName
+        if (wasSelected) {
+            check(select(context, null))
+        }
+        check(target.deleteRecursively())
+        true
+    }.getOrDefault(false)
+
     fun show(activity: Activity, onChanged: () -> Unit) {
         val drivers = installed(activity)
         val current = selected(activity)
         val problem = loadProblem(activity)
+        val gpu = runCatching { KartPadPhoneAdviceDialog.gpu() }.getOrNull()
+        val header = KartPadGpuDriverCatalog.headerSummary(gpu, current?.name, problem)
         var choice = drivers.indexOfFirst { it.dir == current?.dir } + 1
         val labels = (listOf("Phone's Driver (Default)") +
             drivers.map { driver ->
@@ -239,8 +244,15 @@ internal object KartPadGpuDriverSettings {
             }).toTypedArray()
         AlertDialog.Builder(activity)
             .setTitle("GPU Driver (Snapdragon)")
+            .setCustomTitle(android.widget.TextView(activity).apply {
+                text = "GPU Driver (Snapdragon)\n$header"
+                textSize = 15f
+                setPadding(48, 36, 48, 12)
+            })
             .setSingleChoiceItems(labels, choice) { _, which -> choice = which }
-            .setNeutralButton("Add Driver…") { _, _ -> showAddDriver(activity, onChanged) }
+            .setNeutralButton(if (drivers.isEmpty()) "Add Driver…" else "Add / Manage…") { _, _ ->
+                showAddOrManageDriver(activity, drivers.isNotEmpty(), onChanged)
+            }
             .setNegativeButton("Back", null)
             .setPositiveButton("Save") { _, _ ->
                 val driver = drivers.getOrNull(choice - 1)
@@ -254,30 +266,95 @@ internal object KartPadGpuDriverSettings {
             .show()
     }
 
-    private fun showAddDriver(activity: Activity, onChanged: () -> Unit) {
+    private fun showAddOrManageDriver(activity: Activity, hasInstalled: Boolean, onChanged: () -> Unit) {
+        val items = buildList {
+            add("Download a Driver…")
+            add("Install from a .zip File…")
+            if (hasInstalled) add("Remove an Installed Driver…")
+            add("Clear Vulkan Driver Cache")
+        }.toTypedArray()
         AlertDialog.Builder(activity)
-            .setTitle("Add a GPU Driver")
-            .setItems(arrayOf("Download a Driver…", "Install from a .zip File…")) { _, which ->
-                if (which == 0) showSources(activity, onChanged) else pickZip(activity)
+            .setTitle("GPU Driver Tools")
+            .setItems(items) { _, which ->
+                when (items[which]) {
+                    "Download a Driver…" -> showSources(activity, onChanged)
+                    "Install from a .zip File…" -> pickZip(activity)
+                    "Remove an Installed Driver…" -> showRemoveDriver(activity, onChanged)
+                    "Clear Vulkan Driver Cache" -> {
+                        val cleared = KartPadVulkanOptions.clearVulkanDriverCache(activity.cacheDir)
+                        val message = if (cleared > 0) {
+                            "Cleared Vulkan driver cache ($cleared files). KartPad will rebuild pipelines cleanly on next start."
+                        } else {
+                            "Vulkan driver cache is already empty."
+                        }
+                        Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+                        show(activity, onChanged)
+                    }
+                }
+            }
+            .setNegativeButton("Back") { _, _ -> show(activity, onChanged) }
+            .show()
+    }
+
+    private fun showRemoveDriver(activity: Activity, onChanged: () -> Unit) {
+        val drivers = installed(activity)
+        if (drivers.isEmpty()) {
+            show(activity, onChanged)
+            return
+        }
+        val current = selected(activity)
+        val labels = drivers.map { driver ->
+            val suffix = if (driver.dir == current?.dir) " (Active)" else ""
+            listOfNotNull("${driver.name}$suffix", driver.details.ifBlank { null }).joinToString("\n")
+        }.toTypedArray()
+        AlertDialog.Builder(activity)
+            .setTitle("Remove Installed Driver")
+            .setItems(labels) { _, which ->
+                val driver = drivers[which]
+                val wasActive = driver.dir == current?.dir
+                AlertDialog.Builder(activity)
+                    .setTitle("Remove ${driver.name}?")
+                    .setMessage(if (wasActive) {
+                        "This driver is currently selected. Removing it switches back to Phone's Driver and clears the Vulkan driver cache."
+                    } else {
+                        "Remove ${driver.name} from KartPad's installed drivers?"
+                    })
+                    .setPositiveButton("Remove") { _, _ ->
+                        if (removeDriver(activity, driver.dir.name)) {
+                            Toast.makeText(activity, "Removed ${driver.name}.", Toast.LENGTH_SHORT).show()
+                            if (wasActive) onChanged() else show(activity, onChanged)
+                        } else {
+                            Toast.makeText(activity, "Could not remove ${driver.name}.", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                    .setNegativeButton("Cancel") { _, _ -> showRemoveDriver(activity, onChanged) }
+                    .show()
             }
             .setNegativeButton("Back") { _, _ -> show(activity, onChanged) }
             .show()
     }
 
     private fun showSources(activity: Activity, onChanged: () -> Unit) {
-        val labels = sources.map { "${it.title}\n${it.description}" }.toTypedArray()
+        val gpu = runCatching { KartPadPhoneAdviceDialog.gpu() }.getOrNull()
+        val curated = KartPadGpuDriverCatalog.curateSources(gpu, sources)
+        val labels = curated.map { it.label }.toTypedArray()
         AlertDialog.Builder(activity)
             .setTitle("Download a Driver")
-            .setItems(labels) { _, which -> listDownloads(activity, sources[which], onChanged) }
-            .setNegativeButton("Back") { _, _ -> showAddDriver(activity, onChanged) }
+            .setItems(labels) { _, which -> listDownloads(activity, curated[which].source, gpu, onChanged) }
+            .setNegativeButton("Back") { _, _ -> showAddOrManageDriver(activity, installed(activity).isNotEmpty(), onChanged) }
             .show()
     }
 
-    private fun listDownloads(activity: Activity, source: Source, onChanged: () -> Unit) {
+    private fun listDownloads(
+        activity: Activity,
+        source: KartPadGpuDriverCatalog.SourceSpec,
+        gpu: KartPadPhoneAdvice.Gpu?,
+        onChanged: () -> Unit,
+    ) {
         val waiting = AlertDialog.Builder(activity).setTitle(source.title)
             .setMessage("Looking for drivers…").setCancelable(false).show()
         Thread {
-            val result = runCatching { fetchDownloads(source) }
+            val result = runCatching { fetchDownloads(source, gpu) }
             activity.runOnUiThread {
                 waiting.dismiss()
                 if (activity.isFinishing) return@runOnUiThread
@@ -300,46 +377,67 @@ internal object KartPadGpuDriverSettings {
         }.start()
     }
 
-    /** The newest releases' .zip assets, newest first. */
-    private fun fetchDownloads(source: Source): List<Download> {
+    /** The newest releases' .zip assets, curated for the detected Adreno generation. */
+    private fun fetchDownloads(
+        source: KartPadGpuDriverCatalog.SourceSpec,
+        gpu: KartPadPhoneAdvice.Gpu?,
+    ): List<Download> {
         val releases = JSONArray(httpGet("https://api.github.com/repos/${source.repository}/releases?per_page=8")
             .bufferedReader().use { it.readText() })
-        val downloads = mutableListOf<Download>()
+        val assets = mutableListOf<KartPadGpuDriverCatalog.ReleaseAsset>()
         for (i in 0 until releases.length()) {
             val release = releases.getJSONObject(i)
             if (release.optBoolean("draft")) continue
             val title = release.optString("name").ifBlank { release.optString("tag_name") }
             val date = release.optString("published_at").take(10)
-            val assets = release.optJSONArray("assets") ?: continue
-            for (j in 0 until assets.length()) {
-                val asset = assets.getJSONObject(j)
+            val list = release.optJSONArray("assets") ?: continue
+            for (j in 0 until list.length()) {
+                val asset = list.getJSONObject(j)
                 val name = asset.optString("name")
                 val url = asset.optString("browser_download_url")
                 if (!name.endsWith(".zip", ignoreCase = true) || !url.startsWith("https://")) continue
                 if (asset.optLong("size") > MAX_PACKAGE_BYTES) continue
-                downloads += Download("$name\n$title · $date", url)
+                assets += KartPadGpuDriverCatalog.ReleaseAsset(name, title, date, url)
             }
         }
-        return downloads.take(24)
+        return KartPadGpuDriverCatalog.curateAssets(gpu, source.id, assets.take(24))
+            .map { Download(it.label, it.asset.url) }
     }
 
     private fun download(activity: Activity, item: Download, onChanged: () -> Unit) {
         val waiting = AlertDialog.Builder(activity).setTitle("Downloading Driver")
             .setMessage(item.label.substringBefore('\n')).setCancelable(false).show()
         Thread {
-            val error = runCatching { httpGet(item.url).use { install(activity, it) } }
-                .exceptionOrNull()?.let { it.message ?: it.toString() }
+            val result = runCatching { httpGet(item.url).use { install(activity, it) } }
             activity.runOnUiThread {
                 waiting.dismiss()
                 if (activity.isFinishing) return@runOnUiThread
-                if (error != null) {
+                val installedDriver = result.getOrNull()
+                if (installedDriver == null) {
+                    val error = result.exceptionOrNull()?.let { it.message ?: it.toString() } ?: "Unknown error."
                     AlertDialog.Builder(activity).setTitle("Driver Not Installed").setMessage(error)
                         .setPositiveButton("OK", null).show()
                 } else {
-                    show(activity, onChanged)
+                    promptActivateInstalledDriver(activity, installedDriver, onChanged)
                 }
             }
         }.start()
+    }
+
+    private fun promptActivateInstalledDriver(activity: Activity, driver: Driver, onChanged: () -> Unit) {
+        AlertDialog.Builder(activity)
+            .setTitle("Driver Installed")
+            .setMessage("${driver.name} is ready. Switch to it now?\n\n" +
+                "KartPad clears Dawn's previous Vulkan cache automatically and reverts to the phone's driver if a new driver fails to start.")
+            .setPositiveButton("Use ${driver.name}") { _, _ ->
+                if (!select(activity, driver)) {
+                    Toast.makeText(activity, "The driver choice could not be saved.", Toast.LENGTH_LONG).show()
+                } else {
+                    onChanged()
+                }
+            }
+            .setNegativeButton("Choose Later") { _, _ -> show(activity, onChanged) }
+            .show()
     }
 
     private fun httpGet(url: String): InputStream {
@@ -368,20 +466,22 @@ internal object KartPadGpuDriverSettings {
     fun onZipPicked(activity: Activity, uri: Uri?, onChanged: () -> Unit) {
         if (uri == null) return
         Thread {
-            val error = runCatching {
+            val result = runCatching {
                 val input = activity.contentResolver.openInputStream(uri) ?: error("Could not open that file.")
                 input.use { install(activity, it) }
-            }.exceptionOrNull()?.let { it.message ?: it.toString() }
+            }
             activity.runOnUiThread {
                 if (activity.isFinishing) return@runOnUiThread
-                if (error != null) {
+                val installedDriver = result.getOrNull()
+                if (installedDriver == null) {
+                    val error = result.exceptionOrNull()?.let { it.message ?: it.toString() } ?: "Unknown error."
                     AlertDialog.Builder(activity)
                         .setTitle("Driver Not Installed")
                         .setMessage(error)
                         .setPositiveButton("OK", null)
                         .show()
                 } else {
-                    show(activity, onChanged)
+                    promptActivateInstalledDriver(activity, installedDriver, onChanged)
                 }
             }
         }.start()
@@ -389,7 +489,7 @@ internal object KartPadGpuDriverSettings {
 
     private const val MAX_PACKAGE_BYTES = 512L * 1024 * 1024
 
-    private fun install(context: Context, input: InputStream) {
+    private fun install(context: Context, input: InputStream): Driver {
         val staging = File(driversDir(context), ".staging")
         staging.deleteRecursively()
         staging.mkdirs()
@@ -429,6 +529,7 @@ internal object KartPadGpuDriverSettings {
             val target = File(driversDir(context), folder)
             target.deleteRecursively()
             if (!staging.renameTo(target)) error("Could not store the driver.")
+            return readDriver(target) ?: error("The driver package could not be verified after install.")
         } finally {
             staging.deleteRecursively()
         }

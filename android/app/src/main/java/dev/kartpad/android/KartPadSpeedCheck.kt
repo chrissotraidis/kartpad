@@ -260,6 +260,9 @@ internal object KartPadSpeedCheck {
             driverLabel,
         )
         detailLines += "Suggested Speed: ${recommendation.label}"
+        if ((thermalStatus != null && thermalStatus >= 2) || (batteryC != null && batteryC >= 40.0)) {
+            detailLines += "Thermal tip: Turn on Vulkan & Driver Options → Thermal Resolution Scaling for long sessions."
+        }
 
         val clipParts = mutableListOf<String>()
         clipParts += "KartPad $appVersion"

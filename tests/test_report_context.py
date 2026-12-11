@@ -98,6 +98,9 @@ object KartPadTouchSettings {
  fun frameInterpolationFps(context: android.content.Context) = 0
  fun activeFrameInterpolationFps(context: android.content.Context) = 0
  fun precompileShadersAtLaunch(context: android.content.Context) = false
+ fun matchDisplayRefresh(context: android.content.Context) = true
+ fun sustainedPerformance(context: android.content.Context) = true
+ fun thermalAutoScale(context: android.content.Context) = false
 }
 object KartPadRendererDiagnostics { fun enabled(context: android.content.Context) = true }
 object KartPadNativeRuntime { fun engine(filesDir: java.io.File) = "classic" }
@@ -116,6 +119,16 @@ object KartPadGameState {
 }
 object KartPadSurfaceFrameRate {
  fun reportState() = "60Hz"
+}
+object KartPadDisplayRefresh {
+ fun reportState() = "60Hz(mode=1) sustained=on"
+}
+object KartPadThermalScaler {
+ fun reportState(savedEnabled: Boolean) = if (savedEnabled) "on(factor=100%)" else "off"
+}
+object KartPadVulkanOptions {
+ fun skipUnreadyPipelines(filesDir: java.io.File) = true
+ fun disableCopyFilter(filesDir: java.io.File) = true
 }
 ''',
             "Test.kt": r'''package dev.kartpad.android

@@ -1,0 +1,166 @@
+package dev.kartpad.android
+
+import java.io.File
+import java.nio.file.Files
+import kotlin.math.abs
+
+private fun assertEq(expected: Any?, actual: Any?, label: String) {
+    if (expected != actual) {
+        error("$label: expected=$expected actual=$actual")
+    }
+}
+
+private fun assertNear(expected: Float, actual: Float, label: String, eps: Float = 0.001f) {
+    if (abs(expected - actual) > eps) {
+        error("$label: expected=$expected actual=$actual")
+    }
+}
+
+fun main() {
+    // 1. KartPadDisplayRefresh: slowest same-resolution mode covering targetFps.
+    val modes = listOf(
+        KartPadDisplayRefresh.ModeInfo(1, 1080, 2340, 60f),
+        KartPadDisplayRefresh.ModeInfo(2, 1080, 2340, 90f),
+        KartPadDisplayRefresh.ModeInfo(3, 1080, 2340, 120f),
+        KartPadDisplayRefresh.ModeInfo(4, 1440, 3120, 60f),
+    )
+    assertEq(60, KartPadDisplayRefresh.targetFps(0), "default targetFps")
+    assertEq(120, KartPadDisplayRefresh.targetFps(120), "beta 120 targetFps")
+    assertEq(1, KartPadDisplayRefresh.pickMode(1080, 2340, 60, modes)?.modeId, "picks 60Hz over 120Hz for 60 FPS")
+    assertEq(3, KartPadDisplayRefresh.pickMode(1080, 2340, 120, modes)?.modeId, "picks 120Hz for 120 FPS")
+    assertEq(4, KartPadDisplayRefresh.pickMode(1440, 3120, 120, modes)?.modeId, "falls back to fastest same-res on 60Hz panel")
+    assertEq(null, KartPadDisplayRefresh.pickMode(720, 1280, 60, modes), "null when no same-res mode")
+
+    // 2. KartPadThermalScaler: hysteresis, non-destructive scaling, and disable reset.
+    KartPadThermalScaler.resetForTest()
+    assertNear(2.0f, KartPadThermalScaler.effectiveScale(2.0f), "disabled preserves user scale")
+    assertEq(false, KartPadThermalScaler.recordHeadroom(1.05f), "disabled ignores hot headroom")
+
+    KartPadThermalScaler.setEnabled(true)
+    assertEq(false, KartPadThermalScaler.recordHeadroom(Float.NaN), "NaN headroom ignored")
+    assertEq(false, KartPadThermalScaler.recordHeadroom(0f), "zero headroom ignored")
+    assertEq(false, KartPadThermalScaler.recordHeadroom(0.90f), "hold band stays at 1.0")
+    assertNear(2.0f, KartPadThermalScaler.effectiveScale(2.0f), "still 2.0x in hold band")
+
+    assertEq(true, KartPadThermalScaler.recordHeadroom(0.96f), "step 1 at >=0.95")
+    assertNear(0.85f, KartPadThermalScaler.currentFactor(), "step 1 factor")
+    assertNear(1.70f, KartPadThermalScaler.effectiveScale(2.0f), "effectiveScale 2.0 * 0.85")
+
+    assertEq(true, KartPadThermalScaler.recordHeadroom(1.02f), "step 2")
+    assertNear(0.70f, KartPadThermalScaler.currentFactor(), "step 2 factor")
+    assertEq(true, KartPadThermalScaler.recordHeadroom(1.10f), "step 3")
+    assertNear(0.55f, KartPadThermalScaler.currentFactor(), "step 3 factor")
+    assertEq(false, KartPadThermalScaler.recordHeadroom(1.20f), "already at min step")
+    assertNear(0.55f, KartPadThermalScaler.effectiveScale(1.0f), "1.0x scaled to 0.55x")
+    assertNear(0.50f, KartPadThermalScaler.effectiveScale(0.75f), "clamps at 0.50 floor")
+
+    // Recovery requires 3 consecutive cool samples <= 0.85.
+    assertEq(false, KartPadThermalScaler.recordHeadroom(0.80f), "cool sample 1")
+    assertEq(false, KartPadThermalScaler.recordHeadroom(0.82f), "cool sample 2")
+    assertEq(false, KartPadThermalScaler.recordHeadroom(0.90f), "hold band resets cool counter")
+    assertEq(false, KartPadThermalScaler.recordHeadroom(0.75f), "cool sample 1 after reset")
+    assertEq(false, KartPadThermalScaler.recordHeadroom(0.75f), "cool sample 2 after reset")
+    assertEq(true, KartPadThermalScaler.recordHeadroom(0.75f), "cool sample 3 steps back up")
+    assertNear(0.70f, KartPadThermalScaler.currentFactor(), "recovered to step 2")
+
+    // Disabling snaps back to 1.0 immediately.
+    assertEq(true, KartPadThermalScaler.setEnabled(false), "disable triggers restore")
+    assertNear(1.0f, KartPadThermalScaler.currentFactor(), "factor restored on disable")
+    assertNear(2.0f, KartPadThermalScaler.effectiveScale(2.0f), "user scale restored on disable")
+    assertEq("Needs Android 12 or newer (this device is API 30).", KartPadThermalScaler.menuDetail(false, 30), "API 30 message")
+
+    // 3. KartPadVulkanOptions: Config.toml [video] booleans & shader cache cleanup.
+    val root = Files.createTempDirectory("kartpad-vulkan-opts-").toFile()
+    try {
+        val filesDir = File(root, "files").apply { mkdirs() }
+        val cacheDir = File(root, "cache").apply { mkdirs() }
+
+        // Defaults when Config.toml does not exist yet.
+        assertEq(true, KartPadVulkanOptions.skipUnreadyPipelines(filesDir), "default skip_unready_pipelines")
+        assertEq(true, KartPadVulkanOptions.disableCopyFilter(filesDir), "default disable_copy_filter")
+
+        // Write into a pre-existing Config.toml with multiple sections.
+        val config = File(filesDir, "KartPad/Config.toml").apply { parentFile.mkdirs() }
+        config.writeText(
+            """
+            [audio]
+            skip_unready_pipelines = false
+            volume = 0.8
+
+            [video]
+            widescreen = true
+            skip_unready_pipelines = true
+
+            [paths]
+            retro_rewind_root = "RetroRewind/RetroRewind6"
+            """.trimIndent() + "\n"
+        )
+        assertEq(true, KartPadVulkanOptions.setSkipUnreadyPipelines(filesDir, false), "write skip=false")
+        assertEq(false, KartPadVulkanOptions.skipUnreadyPipelines(filesDir), "read skip=false")
+        assertEq(true, KartPadVulkanOptions.setDisableCopyFilter(filesDir, false), "insert disable_copy_filter=false")
+        assertEq(false, KartPadVulkanOptions.disableCopyFilter(filesDir), "read disable_copy_filter=false")
+        val text = config.readText()
+        assertEq(true, text.contains("retro_rewind_root = \"RetroRewind/RetroRewind6\""), "paths section preserved")
+        assertEq(true, text.contains("volume = 0.8"), "audio section preserved")
+
+        // Cache inspection and selective vs full clearing.
+        val kpCache = File(cacheDir, "KartPad").apply { mkdirs() }
+        File(kpCache, "dawn_cache.db").writeBytes(ByteArray(2048))
+        File(kpCache, "dawn_cache.db-wal").writeBytes(ByteArray(1024))
+        File(kpCache, "pipeline_cache.db").writeBytes(ByteArray(4096))
+        val activeMarker = File(filesDir, "KartPad/precompile_batches.active").apply { writeText("active") }
+
+        val stats = KartPadVulkanOptions.inspectCaches(cacheDir)
+        assertEq(3072L, stats.vulkanBytes, "vulkanBytes")
+        assertEq(4096L, stats.shaderListBytes, "shaderListBytes")
+        assertEq("3 KB", KartPadVulkanOptions.formatBytes(stats.vulkanBytes), "formatBytes KB")
+
+        val clearedVulkan = KartPadVulkanOptions.clearVulkanDriverCache(cacheDir)
+        assertEq(2, clearedVulkan, "cleared 2 dawn files")
+        assertEq(true, File(kpCache, "pipeline_cache.db").isFile, "pipeline_cache.db preserved")
+        assertEq(true, activeMarker.isFile, "marker preserved")
+
+        val clearedAll = KartPadVulkanOptions.clearAllShaderCaches(cacheDir, filesDir)
+        assertEq(2, clearedAll, "cleared pipeline_cache.db + active marker")
+        assertEq(0L, KartPadVulkanOptions.inspectCaches(cacheDir).totalBytes, "all caches cleared")
+    } finally {
+        root.deleteRecursively()
+    }
+
+    // 4. KartPadGpuDriverCatalog: Adreno 750 / 619 / 8xx smart curation.
+    val adreno750 = KartPadPhoneAdvice.Gpu("Adreno (TM) 750", "OpenGL ES 3.2 V@0762.36 (GIT@abc)")
+    val sources750 = KartPadGpuDriverCatalog.curateSources(adreno750)
+    assertEq(KartPadGpuDriverCatalog.SOURCE_MR_PURPLE, sources750.first().source.id, "Adreno 750 recommends Mr. Purple first")
+    assertEq(true, sources750.first().recommended, "Adreno 750 recommended flag")
+
+    val assets750 = KartPadGpuDriverCatalog.curateAssets(
+        adreno750,
+        KartPadGpuDriverCatalog.SOURCE_MR_PURPLE,
+        listOf(
+            KartPadGpuDriverCatalog.ReleaseAsset("Turnip-T29.zip", "T29", "2026-09-01", "https://example/t29.zip"),
+            KartPadGpuDriverCatalog.ReleaseAsset("Turnip-T30.adpkg.zip", "T30", "2026-10-01", "https://example/t30.zip"),
+        ),
+    )
+    assertEq("Turnip-T30.adpkg.zip", assets750.first().asset.name, "T30 sorted to top for Adreno 750")
+    assertEq(true, assets750.first().badge?.contains("S24 Ultra") == true, "T30 S24 Ultra badge")
+
+    val warnV32 = KartPadGpuDriverCatalog.curateAssets(
+        adreno750,
+        KartPadGpuDriverCatalog.SOURCE_WHITEBELYASH,
+        listOf(
+            KartPadGpuDriverCatalog.ReleaseAsset("turnip_v32.zip", "Mainline v32", "2026-10-02", "https://example/v32.zip"),
+            KartPadGpuDriverCatalog.ReleaseAsset("turnip_v31.zip", "Mainline v31", "2026-09-15", "https://example/v31.zip"),
+        ),
+    )
+    assertEq("turnip_v31.zip", warnV32.first().asset.name, "v32 deprioritized behind v31 on Adreno 750")
+    assertEq(true, warnV32.last().warning?.contains("froze") == true, "v32 freeze warning")
+
+    val adreno619 = KartPadPhoneAdvice.Gpu("Adreno (TM) 619", "OpenGL ES 3.2 V@0762.0")
+    val sources619 = KartPadGpuDriverCatalog.curateSources(adreno619)
+    assertEq(KartPadGpuDriverCatalog.SOURCE_K11MCH1, sources619.first().source.id, "Adreno 619 recommends K11MCH1 first")
+
+    val header = KartPadGpuDriverCatalog.headerSummary(adreno750, "Turnip T30", null)
+    assertEq(true, header.contains("Adreno 750") && header.contains("Active: Turnip T30"), "header summary")
+
+    println("VulkanDriverOptionsTests OK")
+}

@@ -76,3 +76,11 @@ Java_dev_kartpad_android_KartPadActivity_nativeGetShaderPrecompileProgress(
 extern "C" JNIEXPORT void JNICALL
 Java_dev_kartpad_android_KartPadActivity_nativeTriggerShaderPrecompileScene(
     JNIEnv*, jobject, jlong) {}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_kartpad_android_KartPadActivity_nativeApplySkipUnreadyPipelines(
+    JNIEnv*, jobject, jboolean) {}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_kartpad_android_KartPadActivity_nativeApplyDisableCopyFilter(
+    JNIEnv*, jobject, jboolean) {}

@@ -60,6 +60,7 @@ class KartPadActivity : SDLActivity() {
     private var kartPadMenu: PopupWindow? = null
     private var activityResumed = false
     private var activityHasFocus = false
+    private var thermalMonitor: KartPadThermalMonitor? = null
     private var shaderPrecompilePlan: KartPadShaderPrecompile.LaunchPlan? = null
     private var shaderPrecompileController: KartPadShaderPrecompileController? = null
     private var shaderPrecompileOverlay: View? = null
@@ -243,6 +244,9 @@ class KartPadActivity : SDLActivity() {
                 }
             }, 8_000)
         nativeEnableActivityRecreation()
+        KartPadThermalScaler.setEnabled(KartPadTouchSettings.thermalAutoScale(this))
+        thermalMonitor = KartPadThermalMonitor(this) { applyDisplaySettings() }
+        applyDisplayRefreshMode()
         inputManager = getSystemService(InputManager::class.java)
         runDebugRetroRewindExtractionFixture()
         runDebugRetroRewindWorkerFixture()
@@ -512,12 +516,16 @@ class KartPadActivity : SDLActivity() {
             window.decorView.postDelayed(shaderPrecompilePoll, KartPadShaderPrecompile.POLL_INTERVAL_MS)
         }
         activityResumed = true
+        KartPadThermalScaler.setEnabled(KartPadTouchSettings.thermalAutoScale(this))
+        if (KartPadTouchSettings.thermalAutoScale(this)) thermalMonitor?.start() else thermalMonitor?.stop()
+        applyDisplayRefreshMode()
         syncGameState()
         hideGameSystemBars()
     }
 
     override fun onPause() {
         activityResumed = false
+        thermalMonitor?.stop()
         syncGameState()
         routedControllerButtons = 0
         KartPadDeviceRumble.setPaused(true)
@@ -929,6 +937,10 @@ class KartPadActivity : SDLActivity() {
                     closeKartPadMenu(::showGpuDriverSettings)
                 }
             } else null,
+            MenuRow("Vulkan & Driver Options", R.drawable.ic_kartpad_display, submenu = true,
+                detail = vulkanOptionsMenuDetail()) {
+                closeKartPadMenu(::showVulkanOptionsMenu)
+            },
             MenuRow("HD Textures…", R.drawable.ic_kartpad_display,
                 detail = KartPadTextureReplacements.menuDetail(filesDir)) {
                 closeKartPadMenu(::showTextureReplacements)
@@ -977,6 +989,7 @@ class KartPadActivity : SDLActivity() {
         title: String,
         rows: List<MenuRow>,
         showBack: Boolean = false,
+        onBack: () -> Unit = ::showKartPadMenu,
     ) {
         kartPadMenu?.dismiss()
         val card = LinearLayout(this).apply {
@@ -997,7 +1010,7 @@ class KartPadActivity : SDLActivity() {
             setPadding(dp(18), 0, dp(18), 0)
             isClickable = showBack
             isFocusable = showBack
-            if (showBack) setOnClickListener { showKartPadMenu() }
+            if (showBack) setOnClickListener { onBack() }
         }
         card.addView(heading, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1247,16 +1260,125 @@ class KartPadActivity : SDLActivity() {
         )
     }
 
+    private fun vulkanOptionsMenuDetail(): String {
+        val parts = mutableListOf<String>()
+        if (KartPadVulkanOptions.skipUnreadyPipelines(filesDir)) parts += "Async shaders"
+        if (KartPadTouchSettings.matchDisplayRefresh(this)) {
+            val hz = KartPadDisplayRefresh.targetFps(KartPadTouchSettings.activeFrameInterpolationFps(this))
+            parts += "${hz} Hz lock"
+        }
+        if (KartPadTouchSettings.thermalAutoScale(this)) parts += "Auto-cool"
+        return if (parts.isEmpty()) "Vulkan pipelines, display refresh, thermal scaling and shader cache"
+        else parts.joinToString(" · ")
+    }
+
+    /** Android-only Vulkan, display pacing, thermal scaling and shader cache options. */
+    private fun showVulkanOptionsMenu(): Unit = showKartPadMenuPage(
+        "Vulkan & Driver Options", listOfNotNull(
+            MenuRow("Skip Unready Shaders", R.drawable.ic_kartpad_speedometer,
+                switchOn = KartPadVulkanOptions.skipUnreadyPipelines(filesDir),
+                detail = "Avoids Vulkan shader stutter by compiling new objects in the background. Turn off if objects pop in.") {
+                val next = !KartPadVulkanOptions.skipUnreadyPipelines(filesDir)
+                KartPadVulkanOptions.setSkipUnreadyPipelines(filesDir, next)
+                if (BuildConfig.GAME_RUNTIME) nativeApplySkipUnreadyPipelines(next)
+                showVulkanOptionsMenu()
+            },
+            MenuRow("Disable Wii Copy Filter", R.drawable.ic_kartpad_display,
+                switchOn = KartPadVulkanOptions.disableCopyFilter(filesDir),
+                detail = "Sharper picture without the Wii's vertical blur filter. Turn off for softer original output.") {
+                val next = !KartPadVulkanOptions.disableCopyFilter(filesDir)
+                KartPadVulkanOptions.setDisableCopyFilter(filesDir, next)
+                if (BuildConfig.GAME_RUNTIME) nativeApplyDisableCopyFilter(next)
+                showVulkanOptionsMenu()
+            },
+            MenuRow("Match Display Refresh Rate", R.drawable.ic_kartpad_display,
+                switchOn = KartPadTouchSettings.matchDisplayRefresh(this),
+                detail = "Locks 120 Hz screens to 60 Hz (or 120 Hz on 120 FPS Races) to reduce heat and pacing jitter.") {
+                KartPadTouchSettings.setMatchDisplayRefresh(this, !KartPadTouchSettings.matchDisplayRefresh(this))
+                applyDisplayRefreshMode()
+                showVulkanOptionsMenu()
+            },
+            MenuRow("Sustained Performance", R.drawable.ic_kartpad_speedometer,
+                switchOn = KartPadTouchSettings.sustainedPerformance(this),
+                detail = "Asks Android for steady clocks over long sessions instead of burst-then-throttle.") {
+                KartPadTouchSettings.setSustainedPerformance(this, !KartPadTouchSettings.sustainedPerformance(this))
+                applyDisplayRefreshMode()
+                showVulkanOptionsMenu()
+            },
+            MenuRow("Thermal Resolution Scaling", R.drawable.ic_kartpad_speedometer,
+                switchOn = KartPadTouchSettings.thermalAutoScale(this),
+                detail = KartPadThermalScaler.menuDetail(KartPadTouchSettings.thermalAutoScale(this))) {
+                val next = !KartPadTouchSettings.thermalAutoScale(this)
+                KartPadTouchSettings.setThermalAutoScale(this, next)
+                val factorChanged = KartPadThermalScaler.setEnabled(next)
+                if (next) thermalMonitor?.start() else thermalMonitor?.stop()
+                if (factorChanged) applyDisplaySettings()
+                showVulkanOptionsMenu()
+            },
+            MenuRow("Vulkan Shader Cache…", R.drawable.ic_kartpad_trash,
+                detail = KartPadVulkanOptions.cacheMenuDetail(cacheDir)) {
+                closeKartPadMenu(::showClearShaderCacheDialog)
+            },
+            if (KartPadNativeRuntime.isLikelyAdreno() || KartPadGpuDriverSettings.selectedName(this) != null) {
+                MenuRow("GPU Driver…", R.drawable.ic_kartpad_display,
+                    detail = KartPadGpuDriverSettings.menuDetail(this)) {
+                    closeKartPadMenu(::showGpuDriverSettings)
+                }
+            } else null,
+            MenuRow("Character Graphics Test…", R.drawable.ic_kartpad_display,
+                detail = KartPadCharacterGraphicsTest.mode(this).label) {
+                closeKartPadMenu { KartPadCharacterGraphicsTestDialog.show(this) }
+            },
+        ), showBack = true, onBack = ::showGraphicsMenu,
+    )
+
+    private fun showClearShaderCacheDialog() {
+        val stats = KartPadVulkanOptions.inspectCaches(cacheDir)
+        val message = "Vulkan driver cache: ${KartPadVulkanOptions.formatBytes(stats.vulkanBytes)}\n" +
+            "Recorded shader list: ${KartPadVulkanOptions.formatBytes(stats.shaderListBytes)}\n\n" +
+            "Clearing only the Vulkan driver cache forces clean shader recompilation for your current driver while keeping your list of discovered shaders."
+        AlertDialog.Builder(this)
+            .setTitle("Clear Vulkan Shader Cache")
+            .setMessage(message)
+            .setPositiveButton("Clear Vulkan Cache") { _, _ ->
+                val count = KartPadVulkanOptions.clearVulkanDriverCache(cacheDir)
+                val note = if (count > 0) "Cleared Vulkan driver cache ($count files). Restart to rebuild cleanly."
+                else "Vulkan driver cache is already empty."
+                android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show()
+            }
+            .setNeutralButton("Clear All Caches") { _, _ ->
+                val count = KartPadVulkanOptions.clearAllShaderCaches(cacheDir, filesDir)
+                val note = if (count > 0) "Cleared all shader caches ($count files). Restart to rebuild cleanly."
+                else "All shader caches are already empty."
+                android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun applyDisplayRefreshMode() {
+        KartPadDisplayRefresh.apply(
+            activity = this,
+            matchDisplayRefresh = KartPadTouchSettings.matchDisplayRefresh(this),
+            activeFrameInterpolationFps = KartPadTouchSettings.activeFrameInterpolationFps(this),
+            sustainedPerformance = KartPadTouchSettings.sustainedPerformance(this),
+        )
+    }
+
     private fun applyDisplaySettings() {
+        val effectiveScale = KartPadThermalScaler.effectiveScale(KartPadTouchSettings.resolutionScale(this))
         nativeApplyDisplaySettings(
             KartPadTouchSettings.showFps(this),
             KartPadTouchSettings.fpsSize(this),
             KartPadTouchSettings.aspectMode(this),
-            KartPadTouchSettings.resolutionScale(this),
+            effectiveScale,
         )
         if (BuildConfig.GAME_RUNTIME) nativeApplyThirtyFpsRaces(KartPadTouchSettings.thirtyFpsRaces(this))
         if (BuildConfig.GAME_RUNTIME) nativeApplySimplerComputerKarts(KartPadTouchSettings.simplerComputerKarts(this))
         if (BuildConfig.GAME_RUNTIME) nativeApplyFrameInterpolation(KartPadTouchSettings.activeFrameInterpolationFps(this))
+        if (BuildConfig.GAME_RUNTIME) nativeApplySkipUnreadyPipelines(KartPadVulkanOptions.skipUnreadyPipelines(filesDir))
+        if (BuildConfig.GAME_RUNTIME) nativeApplyDisableCopyFilter(KartPadVulkanOptions.disableCopyFilter(filesDir))
+        applyDisplayRefreshMode()
         (mSurface as? KartPadSurface)?.refreshFrameRate()
     }
 
@@ -3959,6 +4081,8 @@ class KartPadActivity : SDLActivity() {
     private external fun nativeApplySoundLevels(music: Float, sounds: Float)
     private external fun nativeIsBloomDisabled(): Boolean
     private external fun nativeApplyFrameInterpolation(fps: Int)
+    private external fun nativeApplySkipUnreadyPipelines(enabled: Boolean)
+    private external fun nativeApplyDisableCopyFilter(disabled: Boolean)
     private external fun nativeSetBloomDisabled(disabled: Boolean): Boolean
     private external fun nativeApplyThirtyFpsRaces(enabled: Boolean)
     private external fun nativeApplySimplerComputerKarts(enabled: Boolean)

@@ -109,5 +109,10 @@ internal object KartPadReportContext {
             .put("precompile_shaders_at_launch", KartPadTouchSettings.precompileShadersAtLaunch(context))
             .put("game_state", KartPadGameState.reportState())
             .put("surface_frame_rate_hz", KartPadSurfaceFrameRate.reportState())
+            .put("display_refresh_mode", KartPadDisplayRefresh.reportState())
+            .put("sustained_performance_mode", KartPadTouchSettings.sustainedPerformance(context))
+            .put("thermal_auto_scale", KartPadThermalScaler.reportState(KartPadTouchSettings.thermalAutoScale(context)))
+            .put("skip_unready_pipelines", KartPadVulkanOptions.skipUnreadyPipelines(context.filesDir))
+            .put("disable_copy_filter", KartPadVulkanOptions.disableCopyFilter(context.filesDir))
     }
 }
