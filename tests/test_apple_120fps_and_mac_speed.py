@@ -114,6 +114,121 @@ class Apple120FpsAndMacSpeedTests(unittest.TestCase):
                     str(driver),
                 ], check=True)
 
+            # Also compile and execute KartPadDsuController end-to-end against a real
+            # localhost UDP loopback server on macOS to verify background polling, Classic
+            # Controller button + tilt merge, physical-stick priority, and stop clearing.
+            run_src = Path(tmp) / "dsu_loopback_test.mm"
+            run_exe = Path(tmp) / "dsu_loopback_test"
+            run_src.write_text(
+                r'''#import <Foundation/Foundation.h>
+static NSNotificationName const UIApplicationWillResignActiveNotification = @"UIApplicationWillResignActiveNotification";
+static NSNotificationName const UIApplicationDidBecomeActiveNotification = @"UIApplicationDidBecomeActiveNotification";
+#define UIKIT_STUBBED 1
+#include "KartPadClassicInput.h"
+#include "kartpad/input/dsu_client.h"
+#include <arpa/inet.h>
+#include <cassert>
+#include <chrono>
+#include <cstring>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
+''' + (ROOT / "apple/mobile/KartPadDsuController.inc.mm").read_text().replace("#import <UIKit/UIKit.h>", "// UIKit stubbed for macOS host test").replace("#pragma once", "") + r'''
+int main() { @autoreleasepool {
+  int srv = ::socket(AF_INET, SOCK_DGRAM, 0);
+  assert(srv >= 0);
+  sockaddr_in addr{};
+  addr.sin_family = AF_INET;
+  addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  addr.sin_port = 0;
+  assert(::bind(srv, reinterpret_cast<const sockaddr *>(&addr), sizeof(addr)) == 0);
+  socklen_t len = sizeof(addr);
+  assert(::getsockname(srv, reinterpret_cast<sockaddr *>(&addr), &len) == 0);
+  const uint16_t port = ntohs(addr.sin_port);
+
+  KartPadDsuController *ctrl = [[KartPadDsuController alloc] init];
+  ctrl.serverHost = @"127.0.0.1";
+  ctrl.serverPort = port;
+  ctrl.padSlot = 0;
+  ctrl.inverted = NO;
+  ctrl.sensitivity = 1.0f;
+  ctrl.enabled = YES;
+  [ctrl start];
+
+  // Wait for the background thread's DSUC subscribe packet.
+  pollfd pfd{srv, POLLIN, 0};
+  assert(::poll(&pfd, 1, 1500) > 0);
+  uint8_t req[64]{};
+  sockaddr_in clientAddr{};
+  socklen_t clientLen = sizeof(clientAddr);
+  ssize_t got = ::recvfrom(srv, req, sizeof(req), 0, reinterpret_cast<sockaddr *>(&clientAddr), &clientLen);
+  assert(got == 28 && req[0] == 'D' && req[1] == 'S' && req[2] == 'U' && req[3] == 'C');
+
+  // Send a valid DSUS pad packet with Cross (accelerate), R1 (drift), and rightward tilt.
+  std::array<uint8_t, 100> pkt{};
+  pkt[0] = 'D'; pkt[1] = 'S'; pkt[2] = 'U'; pkt[3] = 'S';
+  kartpad::input::dsu::WriteLE16(pkt.data() + 4, kartpad::input::dsu::kProtocolVersion);
+  kartpad::input::dsu::WriteLE16(pkt.data() + 6, 84);
+  kartpad::input::dsu::WriteLE32(pkt.data() + 12, 0x11223344u);
+  kartpad::input::dsu::WriteLE32(pkt.data() + 16, kartpad::input::dsu::kMsgPadData);
+  pkt[20] = 0; // slot 0
+  pkt[21] = kartpad::input::dsu::kSlotConnected;
+  pkt[31] = 1; // connected
+  kartpad::input::dsu::WriteLE32(pkt.data() + 32, 1); // packetNumber
+  pkt[37] = 0x40u | 0x08u; // Cross (bit 6) + R1 (bit 3)
+  kartpad::input::dsu::WriteLE64(pkt.data() + 68, 1000000ULL);
+  kartpad::input::dsu::WriteLEFloat(pkt.data() + 76, 0.0f);
+  kartpad::input::dsu::WriteLEFloat(pkt.data() + 80, 0.55f); // tilt right
+  kartpad::input::dsu::WriteLEFloat(pkt.data() + 84, -0.83f);
+  kartpad::input::dsu::WriteLE32(pkt.data() + 8, kartpad::input::dsu::Crc32(pkt.data(), pkt.size()));
+  assert(::sendto(srv, pkt.data(), pkt.size(), 0, reinterpret_cast<const sockaddr *>(&clientAddr), clientLen) == 100);
+
+  // Wait up to 500 ms for the background worker to ingest the packet.
+  bool merged = false;
+  KartPadClassicInputState state{};
+  for (int i = 0; i < 50; ++i) {
+    state = {};
+    if ([ctrl mergeIntoClassicInput:state]) {
+      merged = true;
+      break;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  assert(merged);
+  assert(state.connected);
+  assert((state.buttons & kartpad::mobile::kClassicButtonA) != 0);
+  assert((state.buttons & kartpad::mobile::kClassicButtonR) != 0);
+  assert(state.leftStickX > 20);
+
+  // Physical stick deflection must not be overridden by DSU tilt.
+  KartPadClassicInputState phys{};
+  phys.leftStickX = -90;
+  assert([ctrl mergeIntoClassicInput:phys]);
+  assert(phys.leftStickX == -90);
+
+  // Stop clears state immediately.
+  [ctrl stop];
+  KartPadClassicInputState afterStop{};
+  assert(![ctrl mergeIntoClassicInput:afterStop]);
+  assert(!ctrl.isConnected);
+  ctrl.enabled = NO;
+  ::close(srv);
+  return 0;
+} }
+'''
+            )
+            subprocess.run([
+                "xcrun", "clang++", "-std=c++20", "-fobjc-arc", "-Wall", "-Wextra", "-Werror",
+                "-framework", "Foundation",
+                "-I", str(ROOT / "apple/mobile"),
+                "-I", str(ROOT / "apple/third_party/sunpad"),
+                "-I", str(ROOT / "runtime/include"),
+                str(run_src), "-o", str(run_exe),
+            ], check=True)
+            subprocess.run([str(run_exe)], check=True)
+
 
 if __name__ == "__main__":
     unittest.main()
