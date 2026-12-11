@@ -45,7 +45,7 @@ body:
     id: performance-profile
     attributes:
       label: Display and performance settings
-      description: Render resolution, aspect mode, Renderer Validation On/Off on Android, FPS before/during the problem, cold or repeat race, battery/game mode, and charging state if relevant.
+      description: On Android, you can paste the one-line summary from ⋯ → Speed & Graphics → Check This Phone's Speed → Copy Result. Otherwise include render resolution, aspect mode, Speed preset, graphics engine/driver, FPS before/during the problem, and charging/game mode if relevant.
   - type: input
     id: report-id
     attributes:

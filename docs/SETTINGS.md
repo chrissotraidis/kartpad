@@ -7,9 +7,9 @@ Android and iPhone/iPad use the same hierarchy for shared controls. The table de
 | Main | Show Touch Controls (iPhone/iPad, only while a controller has hidden them); Return to KartPad Menu; Multiplayer; Controls; Speed & Graphics; Display; Sound; Game Data & Saves; Report a Problem; Test Native Crash (diagnostic builds only) |
 | Multiplayer | Local Split-Screen; Controller Setup; Retro WFC Friend Rooms (Retro Rewind only); Country; Experimental Server Settings |
 | Controls | Controller Button Mapping; Touch Control Settings; Auto-hide Touch Controls with Controller (iPhone/iPad); Controller Player Setup; Shake to Trick; Motion Steering; Experimental Wii Remote + Nunchuk |
-| Speed & Graphics | Speed; Recommended for This Phone (Android); 30 FPS Races; Simpler Computer Karts; Graphics Engine (Android); 120 FPS Races (Experimental, Android, Beta engine only); GPU Driver (Android, Snapdragon); HD Textures; Precompile Shaders at Launch (Android); Graphics Diagnostics (Android) |
+| Speed & Graphics | Speed; Recommended for This Phone (Android); Check This Phone's Speed (Android); 30 FPS Races; Simpler Computer Karts; Graphics Engine (Android); 120 FPS Races (Experimental, Android, Beta engine only); GPU Driver (Android, Snapdragon); HD Textures; Precompile Shaders at Launch (Android); Graphics Diagnostics (Android) |
 | Display | Show FPS Counter; FPS Counter Size; Aspect Ratio; Render Resolution; Disable Bloom; App Icon |
-| Game Data & Saves | Player Identity; Time Trial Ghosts; Manage Saves; Manage Retro Rewind; Retro Rewind Music; Retro Rewind Mods (Android); Import from Extracted Folder; Import or Reimport Wii Disc Image; Remove Stored Game Data |
+| Game Data & Saves | Player Identity; Time Trial Ghosts; Manage Saves; Transfer Full Profile; Manage Retro Rewind; Retro Rewind Music; Retro Rewind Mods; Import from Extracted Folder; Import or Reimport Wii Disc Image; Remove Stored Game Data |
 
 ## Speed
 
@@ -58,11 +58,11 @@ Retro Rewind soundtrack packs work from 0.8.4. Each track is a `.brstm` file nam
 - **Android and iPhone/iPad:** **Game Data & Saves → Retro Rewind Music… → Add Music…**, then choose `.brstm` files or a pack's `.zip`. **Remove All** goes back to Retro Rewind's music.
 - **Mac:** put the files in the `MyStuff` folder inside the `RetroRewind6` folder you chose for KartPad, as you would for Dolphin.
 
-## Retro Rewind mods (Android)
+## Retro Rewind mods
 
-**Game Data & Saves → Retro Rewind Mods…** (Android-only) imports Retro Rewind asset-override mods (characters, karts, HUD/menus, tracks, textures, sounds, and music from folders or `.zip` packs such as `My Stuff` or `CT-MKWii/Mods` overrides) into KartPad's app-private `KartPad/RetroRewindMods/` folder. You can enable or disable all mods or individual packs, and remove individual mods or all mods without affecting existing Retro Rewind music (`RetroRewind6/MyStuff`), game data, or saves. Changes apply on the next Retro Rewind launch; Original Mario Kart Wii never loads these overlays.
+**Game Data & Saves → Retro Rewind Mods…** (Android, iPhone, and iPad) imports Retro Rewind asset-override mods (characters, karts, HUD/menus, tracks, textures, sounds, and music from folders or `.zip` packs such as `My Stuff` or `CT-MKWii/Mods` overrides) into KartPad's app-private `KartPad/RetroRewindMods/` folder. You can enable or disable all mods or individual packs, and remove individual mods or all mods without affecting existing Retro Rewind music (`RetroRewind6/MyStuff`), game data, or saves. Changes apply on the next Retro Rewind launch; Original Mario Kart Wii never loads these overlays. On Mac, open `RetroRewindMods/` from **KartPad → Settings… → Game & Data → Open Retro Rewind Mods Folder**.
 
-Because KartPad runs ahead-of-time translated code, executable code patches (`.pul`, `.dol`, `.rel`, `.gct`, or Riivolution XML `<memory>` patches) cannot be loaded at runtime and are refused during import with an explanation. iPhone/iPad and Mac do not have this in-app mod manager yet. [#617](https://github.com/chrissotraidis/kartpad/issues/617)
+Because KartPad runs ahead-of-time translated code, executable code patches (`.pul`, `.dol`, `.rel`, `.gct`, or Riivolution XML `<memory>` patches) cannot be loaded at runtime and are refused during import with an explanation. [#617](https://github.com/chrissotraidis/kartpad/issues/617)
 
 ## Controls and display
 
@@ -84,7 +84,9 @@ FPS Counter Size offers Small, Medium and Large on both platforms. Render Resolu
 
 ## Saves and reports
 
-Player Identity contains license rename and Mii selection/repair. Save restore validates size/checksums, stages changes and preserves backups. Export first before destructive data management. Keep the existing app and signing identity when updating.
+Player Identity contains license rename and Mii selection/repair. Save restore validates size/checksums, stages changes and preserves backups. **Game Data & Saves → Transfer Full Profile…** (Android, iPhone, and iPad) exports or imports a single private `.zip` containing your managed console identity (`setting.txt`), Mii database (`RFL_DB.dat`), Original and Retro Rewind saves (`rksys.dat`), Retro Rewind ratings (`RRRating.pul`), and country code so you can move between KartPad devices without triggering the different-serial or country-changed screens. Imports are validated, staged, and applied on the next cold launch with automatic pre-import backups; never share your profile `.zip` publicly. [#234](https://github.com/chrissotraidis/kartpad/issues/234) Export first before destructive data management. Keep the existing app and signing identity when updating.
+
+**Speed & Graphics → Check This Phone's Speed** (Android) summarizes recent frame rate, game-thread CPU ms/frame, CPU clock range, thermal state, memory, and recommended Speed preset, with a one-tap **Copy Result** button for GitHub reports and Discord. [#339](https://github.com/chrissotraidis/kartpad/issues/339)
 
 Report a Problem offers a reviewable diagnostic flow. The iPhone/iPad form scrolls and adapts to the keyboard. Android private diagnostic ZIPs may include bounded retained system crash/ANR traces; these are excluded from public issue metadata. Apple reports add lifecycle, thermal, memory and display context. More diagnostics help investigations; they do not establish that a crash or performance problem is fixed.
 

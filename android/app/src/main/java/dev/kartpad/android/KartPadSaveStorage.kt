@@ -31,7 +31,15 @@ internal object KartPadSaveStorage {
 
     fun hasPendingRetroGhost(filesDir: File): Boolean = File(filesDir, "KartPad/PendingRetroGhost.bin").isFile
 
-    fun hasPending(filesDir: File): Boolean = hasPendingGhost(filesDir) || hasPendingRetroGhost(filesDir) || KartPadRatingStorage.hasPending(filesDir) || profiles.any { hasPending(filesDir, it) }
+    fun hasPendingProfileTransfer(filesDir: File): Boolean =
+        File(filesDir, "KartPad/PendingProfileTransfer/manifest.json").isFile
+
+    fun hasPending(filesDir: File): Boolean =
+        hasPendingGhost(filesDir) ||
+            hasPendingRetroGhost(filesDir) ||
+            hasPendingProfileTransfer(filesDir) ||
+            KartPadRatingStorage.hasPending(filesDir) ||
+            profiles.any { hasPending(filesDir, it) }
 
     fun hasPending(filesDir: File, profile: String): Boolean = pending(filesDir, profile).isFile
 

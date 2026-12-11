@@ -93,9 +93,11 @@ extern "C" float KartPadMobileFpsOverlayScale(){return gKartPadFpsScale.load(std
 @property(nonatomic, copy) void (^miiManagerRequested)(void);
 @property(nonatomic, copy) void (^ghostManagerRequested)(void);
 @property(nonatomic, copy) void (^saveManagerRequested)(void);
+@property(nonatomic, copy) void (^profileTransferRequested)(void);
 @property(nonatomic, copy) void (^buttonMappingRequested)(void);
 @property(nonatomic, copy) void (^retroManagerRequested)(void);
 @property(nonatomic, copy) void (^retroMusicRequested)(void);
+@property(nonatomic, copy) void (^retroModsRequested)(void);
 @property(nonatomic, copy) void (^textureReplacementsRequested)(void);
 @property(nonatomic, copy) void (^wiimoteRequested)(void);
 @property(nonatomic, weak) UIButton *kartPadGasButton;
@@ -2889,8 +2891,12 @@ static void KartPadApplySoundLevels(BOOL persist) {
         if (weakSelf.ghostManagerRequested) weakSelf.ghostManagerRequested();
       }] atIndex:1];
       [dataItems insertObject:[UIAction actionWithTitle:@"Manage Saves…" image:[UIImage systemImageNamed:@"externaldrive"] identifier:nil handler:^(__kindof UIAction *action) { if (weakSelf.saveManagerRequested) weakSelf.saveManagerRequested(); }] atIndex:2];
-      [dataItems insertObject:[UIAction actionWithTitle:@"Manage Retro Rewind…" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(__kindof UIAction *action) { if (weakSelf.retroManagerRequested) weakSelf.retroManagerRequested(); }] atIndex:3];
-      [dataItems insertObject:[UIAction actionWithTitle:@"Retro Rewind Music…" image:[UIImage systemImageNamed:@"music.note.list"] identifier:nil handler:^(__kindof UIAction *action) { if (weakSelf.retroMusicRequested) weakSelf.retroMusicRequested(); }] atIndex:4];
+      [dataItems insertObject:[UIAction actionWithTitle:@"Transfer Full Profile…" image:[UIImage systemImageNamed:@"person.crop.circle.badge.checkmark"] identifier:@"dev.kartpad.profile-transfer" handler:^(__kindof UIAction *action) { (void)action; if (weakSelf.profileTransferRequested) weakSelf.profileTransferRequested(); }] atIndex:3];
+      [dataItems insertObject:[UIAction actionWithTitle:@"Manage Retro Rewind…" image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil handler:^(__kindof UIAction *action) { if (weakSelf.retroManagerRequested) weakSelf.retroManagerRequested(); }] atIndex:4];
+      [dataItems insertObject:[UIAction actionWithTitle:@"Retro Rewind Music…" image:[UIImage systemImageNamed:@"music.note.list"] identifier:nil handler:^(__kindof UIAction *action) { if (weakSelf.retroMusicRequested) weakSelf.retroMusicRequested(); }] atIndex:5];
+      UIAction *retroModsAction = [UIAction actionWithTitle:@"Retro Rewind Mods…" image:[UIImage systemImageNamed:@"puzzlepiece.extension"] identifier:@"dev.kartpad.retro-mods" handler:^(__kindof UIAction *action) { (void)action; if (weakSelf.retroModsRequested) weakSelf.retroModsRequested(); }];
+      retroModsAction.subtitle = KartPadRetroRewindInstaller.retroRewindModsMenuDetail;
+      [dataItems insertObject:retroModsAction atIndex:6];
       gameData = [UIMenu menuWithTitle:dataMenu.title
                                  image:[UIImage systemImageNamed:@"externaldrive"]
                             identifier:dataMenu.identifier
@@ -3542,6 +3548,9 @@ static void KartPadApplySoundLevels(BOOL persist) {
   BOOL _choosingMusicImport;
   BOOL _choosingTextureImport;
   BOOL _choosingTextureFolderImport;
+  BOOL _choosingProfileImport;
+  BOOL _choosingRetroModImport;
+  BOOL _choosingRetroModFolderImport;
   NSString *_saveImportProfile;
   NSUInteger _ghostLicense;
   NSDictionary *_retroGhostSelection;
@@ -3584,9 +3593,11 @@ static void KartPadApplySoundLevels(BOOL persist) {
   };
   overlay.ghostManagerRequested = ^{ [weakSelf showGhostManager]; };
   overlay.saveManagerRequested = ^{ [weakSelf showSaveManager]; };
+  overlay.profileTransferRequested = ^{ [weakSelf showProfileTransferManager]; };
   overlay.buttonMappingRequested = ^{ [weakSelf showControllerButtonMapping]; };
   overlay.retroManagerRequested = ^{ [weakSelf showRetroManager]; };
   overlay.retroMusicRequested = ^{ [weakSelf showRetroMusic]; };
+  overlay.retroModsRequested = ^{ [weakSelf showRetroRewindModsManager]; };
   overlay.textureReplacementsRequested = ^{ [weakSelf showTextureReplacements]; };
   overlay.miiManagerRequested = ^{
     [weakSelf showMiiManager];
@@ -4566,7 +4577,19 @@ static void KartPadApplySoundLevels(BOOL persist) {
     if (urls.count > 0) [self importTextureReplacementsFromURLs:urls deleteCopies:deleteCopies];
     return;
   }
+  if (_choosingRetroModImport || _choosingRetroModFolderImport) {
+    BOOL deleteCopies = _choosingRetroModImport;
+    _choosingRetroModImport = NO;
+    _choosingRetroModFolderImport = NO;
+    if (urls.count > 0) [self importRetroRewindModsFromURLs:urls deleteCopies:deleteCopies];
+    return;
+  }
   NSURL *url = urls.firstObject;
+  if (_choosingProfileImport) {
+    _choosingProfileImport = NO;
+    if (url != nil) [self importProfileTransferFromURL:url];
+    return;
+  }
   if (_saveImportProfile) {
     NSString *profile=_saveImportProfile;_saveImportProfile=nil;NSError *error=nil;
     NSNumber *size=nil;[url getResourceValue:&size forKey:NSURLFileSizeKey error:&error];
@@ -4628,6 +4651,9 @@ static void KartPadApplySoundLevels(BOOL persist) {
   _choosingMusicImport = NO;
   _choosingTextureImport = NO;
   _choosingTextureFolderImport = NO;
+  _choosingProfileImport = NO;
+  _choosingRetroModImport = NO;
+  _choosingRetroModFolderImport = NO;
   _saveImportProfile = nil;
 }
 
@@ -4967,6 +4993,268 @@ static void KartPadApplySoundLevels(BOOL persist) {
     });
   });
 }
+
+- (void)showProfileTransferManager {
+  BOOL hasPending = KartPadRetroRewindInstaller.hasPendingProfileTransfer;
+  NSString *message = hasPending
+      ? @"A validated profile backup is staged and will apply on your next full restart. Existing saves and console identity will be backed up first."
+      : @"Export or import a private .zip containing your console identity (serial), Mii database, Original and Retro Rewind saves, Retro ratings, and country. Compatible between Android, iPhone, and iPad.";
+  UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Transfer Full Profile"
+                                                                 message:message
+                                                          preferredStyle:UIAlertControllerStyleActionSheet];
+  __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Export Full Profile (.zip)…"
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *action) {
+    (void)action;
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Export Full Profile"
+        message:@"This .zip contains your console serial and saves so you can move to another KartPad device without the different-serial or country-changed screens. Keep this file private."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Export…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *selected) {
+      (void)selected;
+      KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+      if (!strongSelf) return;
+      NSDateFormatter *fmt = [NSDateFormatter new];
+      fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+      fmt.dateFormat = @"yyyyMMdd";
+      NSString *name = [NSString stringWithFormat:@"KartPad-profile-%@.zip", [fmt stringFromDate:NSDate.date]];
+      NSURL *dir = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
+      [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+      NSURL *dest = [dir URLByAppendingPathComponent:name];
+      NSString *country = [NSUserDefaults.standardUserDefaults stringForKey:@"KartPadCountry"]
+          ?: [NSLocale.currentLocale objectForKey:NSLocaleCountryCode];
+      NSError *error = nil;
+      NSDictionary *summary = [KartPadRetroRewindInstaller exportFullProfileToURL:dest countryCode:country error:&error];
+      if (summary == nil) {
+        [strongSelf showIntegrationAlert:@"Profile Export Failed"
+            message:error.localizedDescription ?: @"No profile data could be exported."];
+        return;
+      }
+      UIDocumentPickerViewController *picker =
+          [[UIDocumentPickerViewController alloc] initForExportingURLs:@[dest] asCopy:YES];
+      [strongSelf presentGhostPicker:picker importing:NO];
+    }]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [weakSelf presentOverlayAlert:confirm];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Import Full Profile (.zip)…"
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *action) {
+    (void)action;
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:@"Import Full Profile"
+        message:@"Choose a KartPad profile .zip from another device. Your current saves, Miis, ratings, and console identity will be backed up automatically and replaced on the next full restart."
+        preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Choose .zip…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *selected) {
+      (void)selected;
+      KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+      if (!strongSelf) return;
+      UIViewController *presenter = KartPadVisibleViewController(strongSelf->_window);
+      if (presenter == nil) return;
+      strongSelf->_choosingProfileImport = YES;
+      UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+          initForOpeningContentTypes:@[UTTypeZIP, UTTypeData] asCopy:YES];
+      picker.delegate = strongSelf;
+      picker.allowsMultipleSelection = NO;
+      [presenter presentViewController:picker animated:YES completion:nil];
+    }]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    [weakSelf presentOverlayAlert:confirm];
+  }]];
+  if (hasPending) {
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel Pending Profile Import"
+                                              style:UIAlertActionStyleDestructive
+                                            handler:^(UIAlertAction *action) {
+      (void)action;
+      NSError *error = nil;
+      if ([KartPadRetroRewindInstaller cancelPendingProfileTransfer:&error]) {
+        [weakSelf showIntegrationAlert:@"Profile Import Cancelled"
+            message:@"The staged profile import was removed. Existing saves and console identity stay unchanged."];
+      } else {
+        [weakSelf showIntegrationAlert:@"Cancel Failed"
+            message:error.localizedDescription ?: @"The staged profile import could not be cancelled."];
+      }
+    }]];
+  }
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+  [self presentOverlayAlert:sheet];
+}
+
+- (void)importProfileTransferFromURL:(NSURL *)url {
+  __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSError *error = nil;
+    BOOL conflicting = KartPadHasPendingSaveRestore() || KartPadHasPendingRetroGhost();
+    NSDictionary *summary = [KartPadRetroRewindInstaller stageFullProfileImportFromURL:url
+                                                                 hasConflictingPending:conflicting
+                                                                                 error:&error];
+    [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    dispatch_async(dispatch_get_main_queue(), ^{
+      KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+      if (!strongSelf) return;
+      if (summary == nil) {
+        [strongSelf showIntegrationAlert:@"Profile Import Failed"
+            message:error.localizedDescription ?: @"No files were changed."];
+      } else {
+        NSArray *components = summary[@"components"];
+        [strongSelf showIntegrationAlert:@"Profile Ready to Apply"
+            message:[NSString stringWithFormat:
+                @"Validated and staged %lu profile %@. Fully close and reopen KartPad now to apply. Your current saves and console identity will be backed up automatically.",
+                (unsigned long)components.count, components.count == 1 ? @"item" : @"items"]];
+      }
+    });
+  });
+}
+
+- (void)showRetroRewindModsManager {
+  NSDictionary *state = KartPadRetroRewindInstaller.retroRewindModsState;
+  BOOL enabled = [state[@"enabled"] boolValue];
+  NSArray<NSDictionary *> *mods = state[@"mods"];
+  NSString *message = [NSString stringWithFormat:
+      @"Status: %@\nAsset override mods only (characters, karts, HUD/menus, tracks, sounds, music). Executable code patches (.pul/.dol/.rel/.gct/<memory>) are not supported. Changes apply on next Retro Rewind launch.",
+      KartPadRetroRewindInstaller.retroRewindModsMenuDetail];
+  UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Retro Rewind Mods"
+                                                                 message:message
+                                                          preferredStyle:UIAlertControllerStyleActionSheet];
+  __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  [sheet addAction:[UIAlertAction actionWithTitle:enabled ? @"Disable Retro Rewind Mods" : @"Enable Retro Rewind Mods"
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *action) {
+    (void)action;
+    NSError *error = nil;
+    BOOL next = !enabled;
+    if ([KartPadRetroRewindInstaller setRetroRewindModsEnabled:next error:&error]) {
+      KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+      if (!strongSelf) return;
+      [strongSelf->_overlay refreshMenuButton];
+      [strongSelf showIntegrationAlert:next ? @"Retro Rewind Mods Enabled" : @"Retro Rewind Mods Disabled"
+          message:@"Quit and reopen KartPad into Retro Rewind for mod changes to take effect."];
+    } else {
+      [weakSelf showIntegrationAlert:@"Could Not Update Mods" message:error.localizedDescription ?: @"Try again."];
+    }
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Add Mod Folder…"
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *action) {
+    (void)action;
+    KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+    if (!strongSelf) return;
+    UIViewController *presenter = KartPadVisibleViewController(strongSelf->_window);
+    if (presenter == nil) return;
+    strongSelf->_choosingRetroModFolderImport = YES;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+    picker.delegate = strongSelf;
+    picker.allowsMultipleSelection = NO;
+    [presenter presentViewController:picker animated:YES completion:nil];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Add Mod ZIP or Asset Files…"
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *action) {
+    (void)action;
+    KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+    if (!strongSelf) return;
+    UIViewController *presenter = KartPadVisibleViewController(strongSelf->_window);
+    if (presenter == nil) return;
+    strongSelf->_choosingRetroModImport = YES;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+        initForOpeningContentTypes:@[UTTypeZIP, UTTypeData] asCopy:YES];
+    picker.delegate = strongSelf;
+    picker.allowsMultipleSelection = YES;
+    [presenter presentViewController:picker animated:YES completion:nil];
+  }]];
+  for (NSDictionary *mod in mods) {
+    NSString *modId = mod[@"id"];
+    NSString *modName = mod[@"name"];
+    BOOL modOn = [mod[@"enabled"] boolValue];
+    NSUInteger fileCount = [mod[@"files"] unsignedIntegerValue];
+    NSString *rowTitle = [NSString stringWithFormat:@"%@ %@ (%lu %@)",
+        modOn ? @"✓" : @"○", modName, (unsigned long)fileCount, fileCount == 1 ? @"file" : @"files"];
+    [sheet addAction:[UIAlertAction actionWithTitle:rowTitle
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *action) {
+      (void)action;
+      UIAlertController *modSheet = [UIAlertController alertControllerWithTitle:modName
+          message:modOn ? @"Enabled for Retro Rewind." : @"Disabled."
+          preferredStyle:UIAlertControllerStyleActionSheet];
+      [modSheet addAction:[UIAlertAction actionWithTitle:modOn ? @"Disable Mod" : @"Enable Mod"
+                                                   style:UIAlertActionStyleDefault
+                                                 handler:^(UIAlertAction *toggle) {
+        (void)toggle;
+        NSError *error = nil;
+        if ([KartPadRetroRewindInstaller setRetroRewindModId:modId enabled:!modOn error:&error]) {
+          KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+          if (!strongSelf) return;
+          [strongSelf->_overlay refreshMenuButton];
+          [strongSelf showRetroRewindModsManager];
+        }
+      }]];
+      [modSheet addAction:[UIAlertAction actionWithTitle:@"Remove Mod"
+                                                   style:UIAlertActionStyleDestructive
+                                                 handler:^(UIAlertAction *rem) {
+        (void)rem;
+        [KartPadRetroRewindInstaller removeRetroRewindModId:modId error:nil];
+        KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        [strongSelf->_overlay refreshMenuButton];
+        [strongSelf showRetroRewindModsManager];
+      }]];
+      [modSheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+      [weakSelf presentOverlayAlert:modSheet];
+    }]];
+  }
+  if (mods.count > 0) {
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Remove All Mods…"
+                                              style:UIAlertActionStyleDestructive
+                                            handler:^(UIAlertAction *action) {
+      (void)action;
+      NSUInteger removed = [KartPadRetroRewindInstaller removeAllRetroRewindMods:nil];
+      KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+      if (!strongSelf) return;
+      [strongSelf->_overlay refreshMenuButton];
+      [strongSelf showIntegrationAlert:@"Retro Rewind Mods Removed"
+          message:[NSString stringWithFormat:@"Removed %lu %@. Game data, saves, and Retro Rewind music were not touched.",
+              (unsigned long)removed, removed == 1 ? @"mod" : @"mods"]];
+    }]];
+  }
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
+  [self presentOverlayAlert:sheet];
+}
+
+- (void)importRetroRewindModsFromURLs:(NSArray<NSURL *> *)urls deleteCopies:(BOOL)deleteCopies {
+  __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    NSUInteger importedMods = 0;
+    NSUInteger importedFiles = 0;
+    NSString *failure = nil;
+    for (NSURL *url in urls) {
+      NSError *error = nil;
+      NSDictionary *res = [KartPadRetroRewindInstaller importRetroRewindModFromURL:url error:&error];
+      if (res != nil) {
+        importedMods += 1;
+        importedFiles += [res[@"mod"][@"files"] unsignedIntegerValue];
+      } else if (failure == nil) {
+        failure = error.localizedDescription;
+      }
+      if (deleteCopies) [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+      KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+      if (!strongSelf) return;
+      [strongSelf->_overlay refreshMenuButton];
+      if (importedMods == 0) {
+        [strongSelf showIntegrationAlert:@"Mod Not Added"
+            message:failure ?: @"No supported Retro Rewind asset overrides were found."];
+      } else {
+        [strongSelf showIntegrationAlert:@"Retro Rewind Mod Added"
+            message:[NSString stringWithFormat:
+                @"Imported %lu %@ (%lu %@). Quit and reopen KartPad into Retro Rewind to load %@.",
+                (unsigned long)importedMods, importedMods == 1 ? @"mod" : @"mods",
+                (unsigned long)importedFiles, importedFiles == 1 ? @"file" : @"files",
+                importedMods == 1 ? @"it" : @"them"]];
+      }
+    });
+  });
+}
 - (void)showSaveManager {
   UIAlertController *sheet=[UIAlertController alertControllerWithTitle:@"Choose Save Profile" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
   NSArray *names=@[@"Original Mario Kart Wii",@"Retro Rewind",@"Retro Rewind (Separate Save)"];
@@ -5152,6 +5440,16 @@ static void KartPadApplySoundLevels(BOOL persist) {
 extern "C" bool KartPadMobileEnsureGameDataAvailable() {
   KartPadSystemDiagnosticsStart();
   KartPadApplyPrivateServerAtLaunch();
+  NSString *restoredCountry = nil;
+  NSError *profileError = nil;
+  if ([KartPadRetroRewindInstaller applyPendingProfileTransferRestoredCountry:&restoredCountry error:&profileError]) {
+    if (restoredCountry.length == 2) {
+      [NSUserDefaults.standardUserDefaults setObject:restoredCountry forKey:@"KartPadCountry"];
+      [NSUserDefaults.standardUserDefaults synchronize];
+    }
+  } else {
+    NSLog(@"[KartPad] pending profile transfer retained: %@", profileError.localizedDescription);
+  }
   KartPadApplyCountryAtLaunch();
   NSError *miiError = nil;
   if (!KartPadApplyPendingMiiDatabase(&miiError)) {
@@ -5161,14 +5459,24 @@ extern "C" bool KartPadMobileEnsureGameDataAvailable() {
   NSError *retroGhostError=nil;
   if(!KartPadApplyPendingRetroGhost(&retroGhostError))
     NSLog(@"[KartPad] pending Retro ghost retained: %@",retroGhostError.localizedDescription);
+  BOOL available = NO;
   if (!NSThread.isMainThread) {
-    __block BOOL available = NO;
+    __block BOOL result = NO;
     dispatch_sync(dispatch_get_main_queue(), ^{
-      available = [[[KartPadFirstLaunchHost alloc] init] run];
+      result = [[[KartPadFirstLaunchHost alloc] init] run];
     });
-    return available;
+    available = result;
+  } else {
+    available = [[[KartPadFirstLaunchHost alloc] init] run];
   }
-  return [[[KartPadFirstLaunchHost alloc] init] run];
+  if (available) {
+    NSError *modsError = nil;
+    if (![KartPadRetroRewindInstaller syncRetroRewindModsForRetroRewindSelected:gKartPadRetroRewindSelected
+                                                                         error:&modsError]) {
+      NSLog(@"[KartPad] Retro Rewind mods sync warning: %@", modsError.localizedDescription);
+    }
+  }
+  return available;
 }
 
 extern "C" const char *KartPadMobileSelectedRuntimeProfile() {

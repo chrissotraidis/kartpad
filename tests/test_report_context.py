@@ -114,6 +114,9 @@ object KartPadRetroRewindMods {
 object KartPadGameState {
  fun reportState() = "gameplay_uninterruptible"
 }
+object KartPadSurfaceFrameRate {
+ fun reportState() = "60Hz"
+}
 ''',
             "Test.kt": r'''package dev.kartpad.android
 import java.nio.file.Files

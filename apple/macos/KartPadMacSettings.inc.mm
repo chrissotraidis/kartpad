@@ -189,8 +189,9 @@
     [self settingsButton:@"Mii Appearance…" action:@selector(showMiiAppearanceManager:) page:data y:350];
     [self settingsButton:@"Open Application Support" action:@selector(showApplicationSupport:) page:data y:270];
     [self settingsButton:@"Open HD Textures Folder" action:@selector(showTextureReplacements:) page:data y:225];
-    [self settingsButton:@"Open Cache Folder" action:@selector(showCache:) page:data y:180];
-    [self settingsButton:@"Control Reference…" action:@selector(showControls:) page:data y:120];
+    [self settingsButton:@"Open Retro Rewind Mods Folder" action:@selector(showRetroRewindModsFolder:) page:data y:180];
+    [self settingsButton:@"Open Cache Folder" action:@selector(showCache:) page:data y:135];
+    [self settingsButton:@"Control Reference…" action:@selector(showControls:) page:data y:80];
 
     NSView *advanced=[self settingsPage:@"Advanced"];
     [self settingsLabel:@"Advanced & Diagnostics" page:advanced y:680].font=[NSFont boldSystemFontOfSize:19];

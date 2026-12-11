@@ -49,6 +49,36 @@ typedef void (^KartPadRetroRewindInstallProgress)(NSString *status,
                                    error:(NSError **)error;
 + (NSUInteger)removeAllTextureReplacements;
 
+// Full cross-device KartPad profile transfer (#234, #203):
+// Exports/imports console identity (setting.txt), Mii database (RFL_DB.dat),
+// Original & Retro saves (rksys.dat), Retro ratings (RRRating.pul), and
+// country code as a validated ZIP compatible with Android KartPad.
++ (BOOL)hasPendingProfileTransfer;
++ (BOOL)cancelPendingProfileTransfer:(NSError **)error;
++ (nullable NSDictionary *)exportFullProfileToURL:(NSURL *)url
+                                      countryCode:(nullable NSString *)countryCode
+                                            error:(NSError **)error;
++ (nullable NSDictionary *)stageFullProfileImportFromURL:(NSURL *)url
+                                   hasConflictingPending:(BOOL)hasConflicting
+                                                   error:(NSError **)error;
++ (BOOL)applyPendingProfileTransferRestoredCountry:(NSString * _Nullable * _Nullable)restoredCountry
+                                             error:(NSError **)error;
+
+// Retro Rewind asset-override mods ("patches") (#617):
+// Rejects executable code patches (.pul/.dol/.rel/.gct or Riivolution <memory>),
+// stores validated asset packs in KartPad/RetroRewindMods/, generates
+// riivolution/kartpad-mods.xml, and mounts via [paths] overlay_roots when
+// launching Retro Rewind.
++ (NSString *)retroRewindModsRootPath;
++ (NSDictionary *)retroRewindModsState;
++ (NSString *)retroRewindModsMenuDetail;
++ (BOOL)setRetroRewindModsEnabled:(BOOL)enabled error:(NSError **)error;
++ (BOOL)setRetroRewindModId:(NSString *)modId enabled:(BOOL)enabled error:(NSError **)error;
++ (BOOL)removeRetroRewindModId:(NSString *)modId error:(NSError **)error;
++ (NSUInteger)removeAllRetroRewindMods:(NSError **)error;
++ (nullable NSDictionary *)importRetroRewindModFromURL:(NSURL *)url error:(NSError **)error;
++ (BOOL)syncRetroRewindModsForRetroRewindSelected:(BOOL)retroRewind error:(NSError **)error;
+
 @end
 
 NS_ASSUME_NONNULL_END

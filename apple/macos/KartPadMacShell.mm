@@ -1032,6 +1032,17 @@ static bool KPFullscreenAcrossNotch() {
   [NSWorkspace.sharedWorkspace openURL:url];
 }
 
+- (void)showRetroRewindModsFolder:(id)sender {
+  (void)sender;
+  NSURL *url = [ApplicationSupportURL() URLByAppendingPathComponent:@"RetroRewindMods"
+                                                        isDirectory:YES];
+  [NSFileManager.defaultManager createDirectoryAtURL:url
+                         withIntermediateDirectories:YES
+                                          attributes:nil
+                                               error:nil];
+  [NSWorkspace.sharedWorkspace openURL:url];
+}
+
 - (void)showCache:(id)sender {
   (void)sender;
   NSURL *url = CacheURL();

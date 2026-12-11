@@ -244,7 +244,7 @@ the [archive](archive/known-issues-through-2026-09.md).
   carriers block the direct player-to-player connections the game uses; use
   Wi-Fi or a VPN. [#405](https://github.com/chrissotraidis/kartpad/issues/405)
 - **An online race can drop with "You were disconnected from the other players."** Seen twice in 0.7.15 Android emulator tests on Retro WFC, each partway through a race; KartPad returned to the menu and signed in again. Not yet confirmed on a phone, where the network differs.
-- **Moving an online identity or rating** between devices doesn't fully work.
+- **Moving an online identity or rating** between devices: raw `rksys.dat` save restore alone does not carry console identity or Miis. For the next build after 0.8.13, **Game Data & Saves → Transfer Full Profile…** on Android, iPhone, and iPad exports/imports console identity (`setting.txt`), Miis, saves, Retro ratings, and country together as one validated private `.zip` between KartPad installs (still awaiting player confirmation on physical devices; importing a third-party Dolphin/Wheel Witch NAND directly remains separate).
   [#234](https://github.com/chrissotraidis/kartpad/issues/234) More in [online status](ONLINE.md).
 
 ## Confirmations

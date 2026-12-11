@@ -122,11 +122,12 @@ int main(int argc, char **argv) {
             (stub_inc / "mz.h").write_text(
                 '#pragma once\n#include <stdint.h>\n'
                 '#define MZ_OK 0\n#define MZ_END_OF_LIST -100\n#define MZ_ZIP_FLAG_ENCRYPTED 1\n'
+                '#define MZ_COMPRESS_METHOD_DEFLATE 8\n'
             )
             (stub_inc / "mz_strm.h").write_text('#pragma once\n')
             (stub_inc / "mz_zip.h").write_text(
                 '#pragma once\n#include "mz.h"\n'
-                'typedef struct { const char *filename; uint16_t filename_size; uint64_t uncompressed_size; uint16_t flag; uint32_t external_fa; uint16_t version_madeby; } mz_zip_file;\n'
+                'typedef struct { const char *filename; uint16_t filename_size; uint16_t compression_method; int64_t uncompressed_size; uint16_t flag; uint32_t external_fa; uint16_t version_madeby; } mz_zip_file;\n'
                 'static inline int32_t mz_zip_attrib_is_dir(uint32_t a, uint16_t b) { (void)a; (void)b; return -1; }\n'
                 'static inline int32_t mz_zip_attrib_is_symlink(uint32_t a, uint16_t b) { (void)a; (void)b; return -1; }\n'
             )
@@ -142,6 +143,12 @@ int main(int argc, char **argv) {
                 'static inline int32_t mz_zip_reader_entry_is_dir(void *h) { (void)h; return -1; }\n'
                 'static inline int32_t mz_zip_reader_entry_save_buffer(void *h, void *b, int32_t l) { (void)h; (void)b; (void)l; return -1; }\n'
                 'static inline int32_t mz_zip_reader_entry_save_file(void *h, const char *p) { (void)h; (void)p; return -1; }\n'
+                'static inline void *mz_zip_writer_create(void) { return nullptr; }\n'
+                'static inline void mz_zip_writer_delete(void **h) { (void)h; }\n'
+                'static inline int32_t mz_zip_writer_open_file(void *h, const char *p, int64_t d, uint8_t a) { (void)h; (void)p; (void)d; (void)a; return -1; }\n'
+                'static inline int32_t mz_zip_writer_close(void *h) { (void)h; return 0; }\n'
+                'static inline void mz_zip_writer_set_compress_method(void *h, uint16_t m) { (void)h; (void)m; }\n'
+                'static inline int32_t mz_zip_writer_add_buffer(void *h, void *b, int32_t l, mz_zip_file *i) { (void)h; (void)b; (void)l; (void)i; return -1; }\n'
             )
 
             test_mm = temp_path / "test_textures.mm"

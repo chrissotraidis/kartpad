@@ -141,7 +141,7 @@ int main(int argc, char** argv) {
         self.assertIn("KartPadRetroRewindMods.setMasterEnabled(filesDir", activity)
         self.assertIn("KartPadRetroRewindMods.removeAll(filesDir)", activity)
         self.assertIn("retro_rewind_mods_enabled", report)
-        self.assertIn("Retro Rewind Mods (Android)", settings_doc)
+        self.assertIn("Retro Rewind Mods", settings_doc)
 
 
 if __name__ == "__main__":

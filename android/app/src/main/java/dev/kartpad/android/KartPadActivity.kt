@@ -178,7 +178,10 @@ class KartPadActivity : SDLActivity() {
         if (BuildConfig.GAME_RUNTIME) {
             RetroRewindInstallStorage.recoverForLaunch(filesDir, requestedRuntimeProfile())
             if (!identityStartupChecked) {
-                saveRestoreStartupError = KartPadSaveStorage.applyPending(filesDir)
+                saveRestoreStartupError = KartPadProfileTransfer.applyPending(filesDir) { code ->
+                    KartPadCountrySetting.setSavedCountry(this, code)
+                }
+                saveRestoreStartupError = saveRestoreStartupError ?: KartPadSaveStorage.applyPending(filesDir)
                 saveRestoreStartupError = saveRestoreStartupError ?: KartPadMiiStorage.applyPending(filesDir)
             }
             KartPadRuntimeResources.install(this)
@@ -886,6 +889,10 @@ class KartPadActivity : SDLActivity() {
                 detail = KartPadPhoneAdviceDialog.menuDetail(this)) {
                 closeKartPadMenu { KartPadPhoneAdviceDialog.show(this) { showGpuDriverSettings() } }
             },
+            MenuRow("Check This Phone's Speed", R.drawable.ic_kartpad_speedometer,
+                detail = "Measure frame time, clocks and thermal state, with one-tap copy for reports") {
+                closeKartPadMenu(::showSpeedCheckDialog)
+            },
             MenuRow("30 FPS Races", R.drawable.ic_kartpad_speedometer,
                 switchOn = KartPadTouchSettings.thirtyFpsRaces(this),
                 detail = "Races at normal speed, drawn at 30 FPS. For devices that slow down. From the next race.") {
@@ -952,6 +959,10 @@ class KartPadActivity : SDLActivity() {
             MenuRow("Player Identity…", R.drawable.ic_kartpad_mii) { closeKartPadMenu(::showPlayerIdentity) },
             MenuRow("Time Trial Ghosts (.rkg)…", R.drawable.ic_kartpad_folder) { closeKartPadMenu(::showGhostManager) },
             MenuRow("Manage Saves…", R.drawable.ic_kartpad_folder) { closeKartPadMenu(::showSaveManager) },
+            MenuRow("Transfer Full Profile…", R.drawable.ic_kartpad_folder,
+                detail = if (KartPadProfileTransfer.hasPending(filesDir)) "Pending import on restart" else "Saves, Miis, ratings and console identity") {
+                closeKartPadMenu(::showProfileTransfer)
+            },
             MenuRow("Manage Retro Rewind…", R.drawable.ic_kartpad_gobackward) { closeKartPadMenu { startActivity(Intent(this, RetroRewindInstallActivity::class.java)) } },
             MenuRow("Retro Rewind Music…", R.drawable.ic_kartpad_speaker) { closeKartPadMenu(::showRetroMusic) },
             MenuRow("Retro Rewind Mods…", R.drawable.ic_kartpad_folder,
@@ -1246,6 +1257,51 @@ class KartPadActivity : SDLActivity() {
         if (BuildConfig.GAME_RUNTIME) nativeApplyThirtyFpsRaces(KartPadTouchSettings.thirtyFpsRaces(this))
         if (BuildConfig.GAME_RUNTIME) nativeApplySimplerComputerKarts(KartPadTouchSettings.simplerComputerKarts(this))
         if (BuildConfig.GAME_RUNTIME) nativeApplyFrameInterpolation(KartPadTouchSettings.activeFrameInterpolationFps(this))
+        (mSurface as? KartPadSurface)?.refreshFrameRate()
+    }
+
+    /** One-tap speed summary from live/recent telemetry (#339, #576, #609, #566). */
+    private fun showSpeedCheckDialog() {
+        val liveFps = if (BuildConfig.GAME_RUNTIME) runCatching { nativeRaceFramesPerSecond() }.getOrNull()?.takeIf { it > 0f } else null
+        val snapshot = KartPadSpeedCheck.evaluate(
+            filesDir = filesDir,
+            deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}",
+            appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            speedPresetLabel = KartPadTouchSettings.speedPreset(this)?.label ?: KartPadSpeedPreset.CUSTOM_LABEL,
+            engineLabel = KartPadNativeRuntime.label(filesDir),
+            driverLabel = KartPadGpuDriverSettings.menuDetail(this),
+            resolutionScale = KartPadTouchSettings.resolutionScale(this),
+            thirtyFpsRaces = KartPadTouchSettings.thirtyFpsRaces(this),
+            simplerKarts = KartPadTouchSettings.simplerComputerKarts(this),
+            liveRaceFps = liveFps,
+        )
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Phone Speed Check")
+            .setMessage(snapshot.detail)
+            .setPositiveButton("Copy Result") { _, _ ->
+                val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(
+                    android.content.ClipData.newPlainText("KartPad Speed Check", snapshot.clipboardLine),
+                )
+                android.widget.Toast.makeText(this, "Speed check result copied.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Done", null)
+        if (snapshot.recommendation == KartPadSpeedCheck.Recommendation.SMOOTHEST &&
+            KartPadTouchSettings.speedPreset(this) != KartPadSpeedPreset.SMOOTHEST) {
+            builder.setNeutralButton("Use Smoothest") { _, _ ->
+                KartPadTouchSettings.setSpeedPreset(this, KartPadSpeedPreset.SMOOTHEST)
+                applyDisplaySettings()
+                android.widget.Toast.makeText(this, "Speed set to Smoothest.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        } else if (snapshot.recommendation == KartPadSpeedCheck.Recommendation.BALANCED &&
+            KartPadTouchSettings.speedPreset(this) == KartPadSpeedPreset.BEST_QUALITY) {
+            builder.setNeutralButton("Use Balanced") { _, _ ->
+                KartPadTouchSettings.setSpeedPreset(this, KartPadSpeedPreset.BALANCED)
+                applyDisplaySettings()
+                android.widget.Toast.makeText(this, "Speed set to Balanced.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        builder.show()
     }
 
     /** Shown once, after a race that ran mostly below 50 FPS; see KartPadSlowRaceOffer. */
@@ -2771,8 +2827,108 @@ class KartPadActivity : SDLActivity() {
             .show()
     }
 
+    private fun showProfileTransfer() {
+        val hasPending = KartPadProfileTransfer.hasPending(filesDir)
+        val actions = mutableListOf(
+            "Export Full Profile (.zip)…",
+            "Import Full Profile (.zip)…",
+        )
+        if (hasPending) actions += "Cancel Pending Profile Import"
+        AlertDialog.Builder(this)
+            .setTitle("Transfer Full Profile")
+            .setItems(actions.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> AlertDialog.Builder(this)
+                        .setTitle("Export Full Profile")
+                        .setMessage("Exports your console identity (serial), Mii database, Original and Retro Rewind saves, Retro ratings, and country into one private .zip so you can move to another KartPad device without the different-serial or country-changed screens. Never share this file publicly.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Export…") { _, _ ->
+                            val stamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+                            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "application/zip"
+                                putExtra(Intent.EXTRA_TITLE, "KartPad-profile-$stamp.zip")
+                            }, REQUEST_EXPORT_PROFILE)
+                        }.show()
+                    1 -> AlertDialog.Builder(this)
+                        .setTitle("Import Full Profile")
+                        .setMessage("Choose a KartPad profile .zip exported from another KartPad device (Android, iPhone, or iPad). Existing saves, Miis, ratings, and console identity will be backed up automatically and replaced on the next full restart.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Choose .zip…") { _, _ ->
+                            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                            }, REQUEST_IMPORT_PROFILE)
+                        }.show()
+                    else -> runCatching { KartPadProfileTransfer.cancelPending(filesDir) }
+                        .onSuccess {
+                            showParityBoundary("Profile Import Cancelled", "The staged profile import was removed. Existing saves and console identity stay unchanged.")
+                        }
+                        .onFailure { error ->
+                            showParityBoundary("Cancel Failed", error.message ?: "The staged profile import could not be cancelled.")
+                        }
+                }
+            }
+            .setNegativeButton("Done", null)
+            .show()
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_EXPORT_PROFILE || requestCode == REQUEST_IMPORT_PROFILE) {
+            if (resultCode != RESULT_OK) return
+            val uri = data?.data ?: return
+            val exporting = requestCode == REQUEST_EXPORT_PROFILE
+            val progress = AlertDialog.Builder(this)
+                .setTitle(if (exporting) "Exporting Profile…" else "Validating Profile…")
+                .setMessage(if (exporting) "Packaging saves, Miis and console identity…" else "Checking checksums and staging profile backup…")
+                .setCancelable(false)
+                .show()
+            Thread {
+                val result = runCatching {
+                    if (exporting) {
+                        val country = KartPadCountrySetting.savedCode(this) ?: KartPadCountrySetting.current(this)
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            KartPadProfileTransfer.exportToStream(filesDir, out, countryCode = country)
+                        } ?: error("The destination file could not be opened.")
+                    } else {
+                        val conflicting = KartPadSaveStorage.hasPending(filesDir) ||
+                            KartPadIdentityStorage.hasPending(filesDir) ||
+                            KartPadMiiStorage.hasPending(filesDir)
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            KartPadProfileTransfer.stageImportFromStream(filesDir, input, hasConflictingPending = conflicting)
+                        } ?: error("The selected profile backup could not be opened.")
+                    }
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    progress.dismiss()
+                    result.onSuccess { summary ->
+                        if (summary is KartPadProfileTransfer.ExportSummary) {
+                            val included = summary.components.mapNotNull { KartPadProfileTransfer.COMPONENT_LABELS[it] }.joinToString("\n• ", prefix = "• ")
+                            showParityBoundary(
+                                "Profile Exported",
+                                "Saved your KartPad profile backup (${summary.components.size} items):\n$included\n\nKeep this file private.",
+                            )
+                        } else if (summary is KartPadProfileTransfer.StagedSummary) {
+                            val included = summary.components.mapNotNull { KartPadProfileTransfer.COMPONENT_LABELS[it] }.joinToString("\n• ", prefix = "• ")
+                            AlertDialog.Builder(this)
+                                .setTitle("Profile Ready to Apply")
+                                .setMessage("Validated and staged:\n$included\n\nFully close and reopen KartPad now to apply. Your current saves and console identity will be backed up automatically.")
+                                .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                                .setNegativeButton("Later", null)
+                                .show()
+                        }
+                    }.onFailure { error ->
+                        showParityBoundary(
+                            if (exporting) "Profile Export Failed" else "Profile Import Failed",
+                            error.message ?: "No files were changed.",
+                        )
+                    }
+                }
+            }.start()
+            return
+        }
         if (requestCode == REQUEST_IMPORT_RETRO_GHOST || requestCode == REQUEST_EXPORT_RETRO_GHOST) {
             val selected = retroGhostSelection
             retroGhostSelection = null
@@ -3847,6 +4003,8 @@ class KartPadActivity : SDLActivity() {
         private const val REQUEST_IMPORT_RETRO_MOD_FILES = 4_326
         private const val REQUEST_EXPORT_RETRO_GHOST = 4_327
         private const val REQUEST_IMPORT_RETRO_GHOST = 4_328
+        private const val REQUEST_EXPORT_PROFILE = 4_329
+        private const val REQUEST_IMPORT_PROFILE = 4_330
         private val FPS_SIZE_LABELS = arrayOf("Small", "Medium", "Large")
         private val ASPECT_LABELS = arrayOf("Original 4:3", "16:9 (Experimental)", "Fill Screen (Experimental)")
         private val RESOLUTION_LABELS =

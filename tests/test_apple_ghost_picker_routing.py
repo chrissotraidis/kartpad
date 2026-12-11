@@ -53,8 +53,8 @@ static UIDocumentPickerViewController *activePicker;
 static UIViewController *presenter;
 static UIViewController *KartPadVisibleViewController(id) { return presenter; }
 static NSString *UTTypeData=@"data";
-static unsigned saveCalls, retroCalls, originalCalls, musicCalls, textureCalls, gameDataCalls;
-static BOOL lastTextureDeleteCopies;
+static unsigned saveCalls, retroCalls, originalCalls, musicCalls, textureCalls, retroModCalls, profileCalls, gameDataCalls;
+static BOOL lastTextureDeleteCopies, lastRetroModDeleteCopies;
 static unsigned miiCalls, documentReads;
 static NSString *lastMessage;
 @interface NSData (PickerReadProbe)
@@ -73,7 +73,7 @@ static BOOL KartPadStageMiiImport(NSData *, NSString **, NSError **) { ++miiCall
 @interface KartPadRuntimeOverlayHost : NSObject <PickerDelegate> {
 @public
   id _window;
-  BOOL _choosingMusicImport, _choosingTextureImport, _choosingTextureFolderImport, _choosingGhostImport, _choosingMiiImport;
+  BOOL _choosingMusicImport, _choosingTextureImport, _choosingTextureFolderImport, _choosingProfileImport, _choosingRetroModImport, _choosingRetroModFolderImport, _choosingGhostImport, _choosingMiiImport;
   NSString *_saveImportProfile;
   NSDictionary *_retroGhostSelection;
   NSUInteger _ghostLicense;
@@ -83,6 +83,8 @@ static BOOL KartPadStageMiiImport(NSData *, NSString **, NSError **) { ++miiCall
 - (void)showIntegrationAlert:(NSString *)title message:(NSString *)message;
 - (void)importRetroMusicFromURLs:(NSArray<NSURL *> *)urls;
 - (void)importTextureReplacementsFromURLs:(NSArray<NSURL *> *)urls deleteCopies:(BOOL)deleteCopies;
+- (void)importRetroRewindModsFromURLs:(NSArray<NSURL *> *)urls deleteCopies:(BOOL)deleteCopies;
+- (void)importProfileTransferFromURL:(NSURL *)url;
 - (void)importExtractedGameDataFromURL:(NSURL *)url deleteAfterwards:(BOOL)remove;
 @end
 @implementation KartPadRuntimeOverlayHost
@@ -91,6 +93,10 @@ static BOOL KartPadStageMiiImport(NSData *, NSString **, NSError **) { ++miiCall
 - (void)importTextureReplacementsFromURLs:(NSArray<NSURL *> *)urls deleteCopies:(BOOL)deleteCopies {
   (void)urls; ++textureCalls; lastTextureDeleteCopies = deleteCopies;
 }
+- (void)importRetroRewindModsFromURLs:(NSArray<NSURL *> *)urls deleteCopies:(BOOL)deleteCopies {
+  (void)urls; ++retroModCalls; lastRetroModDeleteCopies = deleteCopies;
+}
+- (void)importProfileTransferFromURL:(NSURL *)url { (void)url; ++profileCalls; }
 - (void)importExtractedGameDataFromURL:(NSURL *)url deleteAfterwards:(BOOL)remove {
   (void)url; (void)remove; ++gameDataCalls;
 }
@@ -166,6 +172,25 @@ int main(int argc, char **argv) { @autoreleasepool {
     host->_choosingTextureFolderImport = YES;
     [host documentPickerWasCancelled:[UIDocumentPickerViewController new]];
     assert(!host->_choosingTextureImport && !host->_choosingTextureFolderImport);
+  }
+  // Retro Rewind Mods and Full Profile Transfer picker routing and cancel cleanup.
+  {
+    KartPadRuntimeOverlayHost *host = [KartPadRuntimeOverlayHost new];
+    retroModCalls = profileCalls = gameDataCalls = 0;
+    host->_choosingRetroModImport = YES;
+    [host documentPicker:[UIDocumentPickerViewController new] didPickDocumentsAtURLs:@[save]];
+    assert(retroModCalls == 1 && lastRetroModDeleteCopies == YES && !host->_choosingRetroModImport && gameDataCalls == 0);
+    host->_choosingRetroModFolderImport = YES;
+    [host documentPicker:[UIDocumentPickerViewController new] didPickDocumentsAtURLs:@[directory]];
+    assert(retroModCalls == 2 && lastRetroModDeleteCopies == NO && !host->_choosingRetroModFolderImport && gameDataCalls == 0);
+    host->_choosingProfileImport = YES;
+    [host documentPicker:[UIDocumentPickerViewController new] didPickDocumentsAtURLs:@[save]];
+    assert(profileCalls == 1 && !host->_choosingProfileImport && gameDataCalls == 0);
+    host->_choosingRetroModImport = YES;
+    host->_choosingRetroModFolderImport = YES;
+    host->_choosingProfileImport = YES;
+    [host documentPickerWasCancelled:[UIDocumentPickerViewController new]];
+    assert(!host->_choosingRetroModImport && !host->_choosingRetroModFolderImport && !host->_choosingProfileImport);
   }
 } }
 '''

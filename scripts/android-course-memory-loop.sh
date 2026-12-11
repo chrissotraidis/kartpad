@@ -17,13 +17,37 @@ set -euo pipefail
 out=${1:?usage: $0 OUTPUT_DIR [ROUNDS]}; rounds=${2:-8}
 mkdir -p "$out"
 tap_a=${KARTPAD_TAP_A:-2197 580}; tap_start=${KARTPAD_TAP_START:-2203 280}
-k(){ adb shell input keyevent "$1"; sleep 0.7; }
-A(){ adb shell input tap $tap_a; sleep "${1:-3}"; }
+hold_ms=${KARTPAD_HOLD_MS:-180}
+wait_timeout=${KARTPAD_TITLE_WAIT_S:-60}
+wait_for_title(){
+  local deadline=$(( $(date +%s) + wait_timeout ))
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    if adb shell pidof dev.kartpad.android >/dev/null 2>&1 && \
+       adb logcat -d -s KartPadPerf | grep -q "frames="; then
+      sleep 2
+      return 0
+    fi
+    sleep 1
+  done
+  echo "ERROR: timed out waiting ${wait_timeout}s for KartPad title screen (KartPadPerf)." >&2
+  return 1
+}
+press(){
+  local coords=$1 delay=${2:-3}
+  local x y
+  read -r x y <<< "$coords"
+  adb shell input swipe "$x" "$y" "$x" "$y" "$hold_ms"
+  sleep "$delay"
+}
+k(){ adb shell input keyevent "$1"; sleep "${KARTPAD_DPAD_DELAY:-0.9}"; }
+A(){ press "$tap_a" "${1:-3}"; }
+START(){ press "$tap_start" "${1:-1.5}"; }
 measure(){
   m=$(adb logcat -d | grep KartPadGpuResources | tail -1 | grep -o "live_textures.*" || true)
   p=$(adb shell dumpsys meminfo dev.kartpad.android | awk '/TOTAL PSS/{print $3} /Native Heap:/{nh=$3} /Graphics:/{g=$2} END{print "native="nh" graphics="g}' | paste -s -d' ' -)
   echo "$(date +%T) round=$1 cup=$2 pss_kib=$p $m" | tee -a "$out/results.txt"
 }
+wait_for_title
 moves=("" "KEYCODE_DPAD_RIGHT" "KEYCODE_DPAD_DOWN KEYCODE_DPAD_LEFT" "KEYCODE_DPAD_RIGHT" "KEYCODE_DPAD_UP KEYCODE_DPAD_LEFT")
 names=(mushroom flower shell banana)
 for i in $(seq 1 "$rounds"); do
@@ -33,6 +57,6 @@ for i in $(seq 1 "$rounds"); do
   A 2; A 35
   adb exec-out screencap -p > "$out/race-$i.png"
   measure "$i" "${names[$c]}"
-  adb shell input tap $tap_start; sleep 1.5; k KEYCODE_DPAD_DOWN; A 1.5; k KEYCODE_DPAD_UP; A 10
+  START 1.5; k KEYCODE_DPAD_DOWN; A 1.5; k KEYCODE_DPAD_UP; A 10
 done
 echo LOOP_DONE | tee -a "$out/results.txt"
