@@ -150,17 +150,27 @@ extern "C" float KartPadMobileFpsOverlayScale(){return gKartPadFpsScale.load(std
                       upstream:(BOOL)upstream;
 @end
 
-static NSInteger KartPadScreenMaxFramesPerSecond() {
-  NSInteger maxFps = UIScreen.mainScreen.maximumFramesPerSecond;
+static UIWindowScene *KartPadPrimaryApplicationWindowScene() {
+  UIWindowScene *fallbackApplicationScene = nil;
+  UIWindowScene *fallbackAnyScene = nil;
   for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-    if ([scene isKindOfClass:UIWindowScene.class]) {
-      UIWindowScene *windowScene = (UIWindowScene *)scene;
-      if (windowScene.activationState == UISceneActivationStateForegroundActive &&
-          windowScene.screen.maximumFramesPerSecond > maxFps) {
-        maxFps = windowScene.screen.maximumFramesPerSecond;
+    if (![scene isKindOfClass:UIWindowScene.class]) continue;
+    UIWindowScene *windowScene = (UIWindowScene *)scene;
+    if (fallbackAnyScene == nil) fallbackAnyScene = windowScene;
+    if ([windowScene.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) {
+      if (windowScene.activationState == UISceneActivationStateForegroundActive) {
+        return windowScene;
       }
+      if (fallbackApplicationScene == nil) fallbackApplicationScene = windowScene;
     }
   }
+  return fallbackApplicationScene ?: fallbackAnyScene;
+}
+
+static NSInteger KartPadScreenMaxFramesPerSecond() {
+  UIWindowScene *primaryScene = KartPadPrimaryApplicationWindowScene();
+  NSInteger maxFps = primaryScene != nil ? primaryScene.screen.maximumFramesPerSecond
+                                         : UIScreen.mainScreen.maximumFramesPerSecond;
   return maxFps;
 }
 
@@ -1441,12 +1451,7 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
 @implementation KartPadFirstLaunchHost
 
 - (UIWindowScene *)availableWindowScene {
-  for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-    if ([scene isKindOfClass:UIWindowScene.class]) {
-      return (UIWindowScene *)scene;
-    }
-  }
-  return nil;
+  return KartPadPrimaryApplicationWindowScene();
 }
 
 - (void)showMessage:(NSString *)title
@@ -5748,13 +5753,7 @@ extern "C" void KartPadMobileRuntimeStopped() {
   text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
   if (text.length == 0) text = @"The game closed because of an error.";
   if (text.length > 1500) text = [text substringToIndex:1500];
-  UIWindowScene *scene = nil;
-  for (UIScene *candidate in UIApplication.sharedApplication.connectedScenes) {
-    if ([candidate isKindOfClass:UIWindowScene.class]) {
-      scene = (UIWindowScene *)candidate;
-      break;
-    }
-  }
+  UIWindowScene *scene = KartPadPrimaryApplicationWindowScene();
   if (scene == nil) return;
   static UIWindow *stoppedWindow;
   stoppedWindow = [[UIWindow alloc] initWithWindowScene:scene];

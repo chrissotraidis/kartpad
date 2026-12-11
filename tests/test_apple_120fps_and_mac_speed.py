@@ -26,6 +26,8 @@ class Apple120FpsAndMacSpeedTests(unittest.TestCase):
             "CAFrameRateRangeMake(80.0f, 120.0f, 120.0f)",
             "KartPadSupports120HzDisplay",
             "KartPadReconcile120FpsStartupGuard",
+            "KartPadPrimaryApplicationWindowScene",
+            "UIWindowSceneSessionRoleApplication",
             'actionWithTitle:@"120 FPS Races (Experimental)"',
             'identifier:@"dev.kartpad.120fps-races"',
         ):
@@ -38,7 +40,7 @@ class Apple120FpsAndMacSpeedTests(unittest.TestCase):
         host = (ROOT / "apple/ios/KartPadRuntimeOverlayHost.mm").read_text()
         decl_start = host.index('extern "C" void RuntimeSetThirtyFpsRaces')
         decl_end = host.index('static NSString *const kKartPadAutoAccelerateKey', decl_start)
-        impl_start = host.index('static NSInteger KartPadScreenMaxFramesPerSecond()')
+        impl_start = host.index('static UIWindowScene *KartPadPrimaryApplicationWindowScene()')
         impl_end = host.index('namespace {', impl_start)
         with tempfile.TemporaryDirectory(prefix="kartpad-ios120-") as tmp:
             src = Path(tmp) / "ios120.mm"

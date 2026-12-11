@@ -91,6 +91,11 @@ INSTALL_ANDROID, RELEASING_ANDROID, release notes. When touching a doc, check it
 
 Newest first.
 
+- **11 December (Wave 6 — Background shader worker priority/checkpointing across all 4 runtimes + iOS external-display scene guard + issue updates):**
+  - **Shader worker CPU throttling & prewarm checkpoints (`wiicompiled#49`–`#52`):** lowered background `ShaderWorker` priority (`nice +10` on Android, `QOS_CLASS_UTILITY` on Apple Efficiency cores) while keeping first-use priority compiles at normal/`QOS_CLASS_USER_INITIATED` priority, named the thread `ShaderWorker`, and added 1,000-pipeline Vulkan prewarm checkpoints on Android (`aurora-main/lib/gfx/pipeline_cache.cpp`) so interrupted shader precompiles keep progress across restarts (`#614`, `#576`, `#609`, `#339`).
+  - **#100 (iOS external-display scene selection hardening):** added `KartPadPrimaryApplicationWindowScene()` in `apple/ios/KartPadRuntimeOverlayHost.mm` so the game chooser, ProMotion refresh detection, and fatal-error alert always target the active `UIWindowSceneSessionRoleApplication` scene rather than an external display scene returned first from `connectedScenes`.
+  - Posted concise progress updates on `#304`, `#609`, `#576`, and `#91`.
+
 - **11 December (Wave 5 — iOS 120 FPS ProMotion, Mac Speed parity, and live DSU UDP client `#91`):**
   - **Native 120 FPS Races on iPhone & iPad ProMotion:** added `CADisableMinimumFrameDurationOnPhone = true` to `apple/ios/Info.plist` and `apple/ios/RuntimeInfo.plist`, implemented `KartPadProMotionPacer` (120 Hz `CADisplayLink` pinned via `CAFrameRateRangeMake(80, 120, 120)` only while active in foreground), startup crash-guard auto-reset, mutual exclusion with `30 FPS Races` / `Smoothest`, and **⋯ → Speed & Graphics → 120 FPS Races (Experimental)** calling `aurora_set_frame_interpolation_fps(120)` live.
   - **Mac Speed & Graphics parity (`docs/TODO.md`):** opened [wiicompiled#53](https://github.com/chrissotraidis/wiicompiled/pull/53) porting `frame_rate_lock.cpp` and `low_detail_karts.cpp` to `kartpad-macos`, and added **Speed** preset, **30 FPS Races**, and **Simpler Computer Karts** to **KartPad Settings → Speed & Graphics** (`apple/macos/KartPadMacSettings.inc.mm`, persisted in `Config.toml` and live-applied via `dlsym`).
