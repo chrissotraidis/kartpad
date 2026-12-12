@@ -1585,7 +1585,7 @@ static void InstallMenu() {
   discord.toolTip = @"Open the KartPad Discord invite";
   NSImage *mark = [[NSImage alloc] initWithContentsOfFile:
       [NSBundle.mainBundle pathForResource:@"DiscordMark" ofType:@"svg"]];
-  mark.template = YES;
+  [mark setTemplate:YES];
   discord.image = mark;
   [NSUserDefaults.standardUserDefaults registerDefaults:@{@"KartPadLauncherDarkMode": @YES}];
   gameMenu.appearance = [NSAppearance appearanceNamed:
