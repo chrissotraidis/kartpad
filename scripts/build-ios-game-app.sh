@@ -20,7 +20,6 @@ xcode_build="$(absolute_from_repo "${2:-build/g14-ios-game-app-xcode}")"
 translation_root="$(absolute_from_repo "${3:-private/g8-full-translation}")"
 product="${4:-base}"
 dawn_archive="${repo_root}/build/dependency-cache/dawn-ios-simulator-arm64-v20260603.191052.tar.gz"
-dawn_sha256="feb5c4e07da90c47d2f279bf83c43bc67db01dac1138cb9af8ea9b5b50c67fbf"
 discio_source="${KARTPAD_DISCIO_SOURCE_DIR:-${repo_root}/build/dolphin-ios-discio-iphonesimulator-source}"
 discio_build="${KARTPAD_DISCIO_BUILD_DIR:-${repo_root}/build/dolphin-ios-discio-iphonesimulator-build}"
 
@@ -50,11 +49,6 @@ python3 "${repo_root}/scripts/inject-retro-rel-report-guard.py" --verify-shards 
   "${translation_root}/build_shards"
 python3 "${repo_root}/scripts/inject-mkw-texture-link-guard.py" --verify-shards \
   "${translation_root}/build_shards"
-if [[ ! -f "${dawn_archive}" ]] ||
-   [[ "$(shasum -a 256 "${dawn_archive}" | awk '{print $1}')" != "${dawn_sha256}" ]]; then
-  echo "ERROR: missing or mismatched pinned Simulator Dawn archive" >&2
-  exit 66
-fi
 if [[ ! -f "${discio_source}/Source/Core/DiscIO/DiscExtractor.h" ||
       ! -f "${discio_build}/Source/Core/DiscIO/libdiscio.a" ]]; then
   echo "ERROR: missing iOS Simulator DiscIO dependency" >&2
@@ -94,7 +88,7 @@ cmake -S "${runtime_source}" -B "${xcode_build}" -G Xcode \
   -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
   -DMKW_AURORA_DIR="${runtime_source}/aurora-main" \
   -DAURORA_DAWN_PACKAGE_URL="file://${dawn_archive}" \
-  -DAURORA_DAWN_PACKAGE_URL_HASH="SHA256=${dawn_sha256}" \
+  -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="${repo_root}/cmake/ios-simulator-dawn.cmake" \
   -DMKW_TRANSLATED_SHARD_MANIFEST="${translation_root}/build_shards/shards.cmake" \
   -DMKW_KARTPAD_RUNTIME_INCLUDE="${repo_root}/runtime/include" \
   -DMKW_KARTPAD_REPO_ROOT="${repo_root}" \

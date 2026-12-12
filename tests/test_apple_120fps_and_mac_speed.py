@@ -84,6 +84,13 @@ class Apple120FpsAndMacSpeedTests(unittest.TestCase):
         ):
             self.assertIn(expected, shell)
 
+    def test_mac_startup_applies_saved_race_settings(self) -> None:
+        shell = (ROOT / "apple/macos/KartPadMacShell.mm").read_text()
+        prepare = shell.split("bool KartPadMacShellPrepareGameData(void) {", 1)[1]
+        before_launch = prepare.split("return true;", 1)[0]
+        self.assertIn('KPApplyMacSpeedSettings(KPReadVideoBoolSetting("thirty_fps_races", false),', before_launch)
+        self.assertIn('KPReadVideoBoolSetting("simpler_computer_karts", false)', before_launch)
+
     def test_dsu_motion_controller_compiles_for_ios_and_tvos(self) -> None:
         if not shutil.which("xcrun"):
             self.skipTest("Apple SDK unavailable")

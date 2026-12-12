@@ -1716,6 +1716,8 @@ bool KartPadMacShellPrepareGameData(void) {
     }
     KartPadApplyExperimentalWiimotePreference();
     RuntimeConfigFile::EnsureConfigFile();
+    KPApplyMacSpeedSettings(KPReadVideoBoolSetting("thirty_fps_races", false),
+                            KPReadVideoBoolSetting("simpler_computer_karts", false));
     const RuntimeUserConfig initialConfig = RuntimeConfigFile::LoadConfigFile();
     const bool unconfigured = !initialConfig.dvdRoot && !initialConfig.retroRewindRoot;
     if (!hadConfig || unconfigured) {
