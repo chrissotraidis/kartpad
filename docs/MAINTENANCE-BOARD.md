@@ -5,16 +5,18 @@
 Track the results for each target in the [0.8.14 check table](releases/v0.8.14.md#not-checked).
 The Android fresh-install and 0.8.13 update races, both game modes for fresh
 Android PGO training, a production Retro WFC race through results, eight-course memory,
-startup frames, race/menu rates, mobile menus and post-race diagnostic export
+Android startup frames, Android race/menu rates, mobile menu parity and Android post-race diagnostic export
 need results on build 280. Driver load, touch-idle clocks and thermal behavior
 need suitable Android hardware. Also check physical ProMotion, external display,
 DSU steering, and transfers between two devices. Keep publication on hold.
 
-Mac sign-in, worldwide matchmaking, live races and reconnect worked on 6.14.0.
-Two production races disconnected before results. The release log showed no
-failed disc read or missing translated target. A cause is still needed. Capture
-the disconnect reason from a controlled room with a second client before
-changing the network code.
+Mac and iPad Simulator signed in and reconnected to production Retro WFC.
+Two worldwide races disconnected before results. The final Mac and iPad
+Simulator also joined a private room and started SNES Mario Circuit 1 twice.
+The iPad displayed 83337 with 30 FPS Races enabled. The race also disconnected
+at the default 60 FPS. Next, compare two actively driven clients on separate
+hosts and capture the disconnect reason alongside both client timestamps.
+The physical iPad Pro installed build 280 over 279 with its NAND intact.
 
 ## 28 November: 0.8.13 released (Latest)
 

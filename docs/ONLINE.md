@@ -13,6 +13,14 @@ matchmaking and live racing are recorded in the
 Complete public-service results/reconnect and broad physical-device coverage
 remain open; the historical service outage below is not a current blocker.
 
+## 0.8.14 candidate on production Retro WFC
+
+Retro Rewind 6.14.0 signed in on Mac and iPad Simulator. The Mac joined two
+worldwide races. Both clients also registered each other, joined a friend room,
+voted and started the same course at 30 and 60 FPS. All four races disconnected
+before results. The iPad displayed 83337 during the 30 FPS private race.
+Both clients could sign back in. See the [candidate checks](releases/v0.8.14.md).
+
 ## Mobile data
 
 On some mobile networks, signing in works but finding a room fails with error

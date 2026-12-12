@@ -100,6 +100,8 @@ python3 "${repo_root}/scripts/write-build-provenance.py" --repo "${repo_root}" \
   --output "${xcode_build}/kartpad-build.json"
 cmake --build "${xcode_build}" --config Release --target "${product_target}" -- \
   -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO \
+  MARKETING_VERSION="$(plutil -extract version raw "${repo_root}/version.json")" \
+  CURRENT_PROJECT_VERSION="$(plutil -extract build raw "${repo_root}/version.json")" \
   KARTPAD_DIAGNOSTIC_CANDIDATE="${KARTPAD_DIAGNOSTIC_CANDIDATE}"
 
 app="${xcode_build}/Release-iphonesimulator/KartPad.app"
