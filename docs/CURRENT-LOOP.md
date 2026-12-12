@@ -3,7 +3,7 @@
 **Android speed:** the [DriftDroid parity loop](DRIFTDROID-PARITY-LOOP.md) (from 23 November) decides what
 performance work comes next.
 
-**Now:** **0.8.14 (build 280)** candidate PR [#623](https://github.com/chrissotraidis/kartpad/pull/623) (with merged `wiicompiled#49`–`#53`) is CI-green and has all six candidate assets built, audited, and verified via PadMint player checks (`android`, `macos`, `ios`); live Android emulator acceptance checks remain pending before merge/publication. Latest published release remains **0.8.13 (build 279)** until 0.8.14 passes its remaining release checks and Chris publishes it. See [after-0.8.13 loop](POST-0.8.13-LOOP.md) and [v0.8.14 release notes](releases/v0.8.14.md).
+**Now:** The **0.8.14 (build 280)** candidate in [#623](https://github.com/chrissotraidis/kartpad/pull/623) includes Retro Rewind 6.14.0. The previous 6.13.5 candidate files are superseded. Follow the [candidate notes](releases/v0.8.14.md) for checks on the replacement build. The latest published release is **0.8.13 (build 279)**.
 
 **Next week:** make the Mac menus match Android, iPhone and iPad ([to-do](TODO.md#next-week-mac-menus-match-android-iphone-and-ipad)). 0.8.13 left the Mac unchanged.
 

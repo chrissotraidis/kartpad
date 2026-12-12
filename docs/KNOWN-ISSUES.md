@@ -233,13 +233,11 @@ the [archive](archive/known-issues-through-2026-09.md).
 - **Retro Rewind online says "Invalid pack version! Please update or reinstall
   your pack to log in. Error Code: 22010".** Retro WFC accepts only the current
   Retro Rewind, and KartPad compiles Retro Rewind's game code into the app, so
-  every platform needs a matching KartPad: 0.8.8 for Retro Rewind 6.13.5. On
-  Android, install the update over your current app; KartPad then downloads the
-  new pack. On iPhone, iPad and Mac, build 0.8.8 with the latest PadMint.
-  KartPad 0.8.7 and earlier can't sign in or install Retro Rewind since 6.13.5
-  came out ([#547](https://github.com/chrissotraidis/kartpad/issues/547)).
-  Retro Rewind updates almost always change its game code, so this repeats
-  with each one.
+  every platform needs a matching build. KartPad 0.8.13 uses 6.13.5. The
+  0.8.14 candidate includes 6.14.0. On Android, update the app in place, then
+  install the pack from its card. On Apple devices, build the matching version
+  with PadMint. See the [0.8.14 candidate checks](releases/v0.8.14.md) for the
+  status of live online play.
 - **Finding a room fails on mobile data** (error 86420) while Wi-Fi works. Many
   carriers block the direct player-to-player connections the game uses; use
   Wi-Fi or a VPN. [#405](https://github.com/chrissotraidis/kartpad/issues/405)

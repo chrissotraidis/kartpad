@@ -1,5 +1,21 @@
 # Maintenance work and test board
 
+## 12 December · 0.8.14 candidate with Retro Rewind 6.14.0
+
+Track the results for each target in the [0.8.14 check table](releases/v0.8.14.md#not-checked).
+The Android fresh-install and 0.8.13 update races, both game modes for fresh
+Android PGO training, a production Retro WFC race through results, eight-course memory,
+startup frames, race/menu rates, mobile menus and post-race diagnostic export
+need results on build 280. Driver load, touch-idle clocks and thermal behavior
+need suitable Android hardware. Also check physical ProMotion, external display,
+DSU steering, and transfers between two devices. Keep publication on hold.
+
+Mac sign-in, worldwide matchmaking, live races and reconnect worked on 6.14.0.
+Two production races disconnected before results. The release log showed no
+failed disc read or missing translated target. A cause is still needed. Capture
+the disconnect reason from a controlled room with a second client before
+changing the network code.
+
 ## 28 November: 0.8.13 released (Latest)
 
 Built from `e4fbf135` (#603) and published on Chris's instruction as the normal Latest release. Results by

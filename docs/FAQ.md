@@ -96,8 +96,8 @@ Use KartPad for app/platform problems or when the cause is unclear.
 [Frequently asked questions](#frequently-asked-questions) · [Controls](MULTIPLAYER.md) · [Save transfer and troubleshooting](SUPPORT.md)
 
 - Choose **Mario Kart Wii** or **Retro Rewind** when KartPad opens. Retro
-  Rewind 6.13.5 content installs separately; KartPad requires a matching native
-  profile when the mod updates. Follow your platform's setup guide above.
+  Rewind content installs separately. KartPad 0.8.14 uses 6.14.0 and
+  0.8.13 uses 6.13.5. Follow your platform's setup guide above.
 - Touch controls, motion steering and controllers are available on mobile;
   Mac also supports keyboard input. Touch layouts can be moved, resized and
   hidden. See [controls and multiplayer](MULTIPLAYER.md).
@@ -279,7 +279,9 @@ Android targets ARM64/Vulkan on Android 9+. Device-specific graphics corruption,
 <details>
 <summary>Does online multiplayer work?</summary>
 
-Retro WFC works with Retro Rewind 6.13.1. KartPad 0.8.0 signed in on a Pixel 9
+The 0.8.14 candidate includes the game code for the 6.14.0 update. See
+[its check results](releases/v0.8.14.md) for online testing on this version.
+Earlier, KartPad 0.8.0 signed in with Retro Rewind 6.13.1 on a Pixel 9
 Pro XL. On the Android emulator, 0.7.15 signed in, joined a worldwide room and
 raced against other players; the room disconnected twice during a race, and
 each time the app returned to the menu and could sign in again. It isn't verified on every device
@@ -296,7 +298,7 @@ VPN ([#405](https://github.com/chrissotraidis/kartpad/issues/405)).
 <details>
 <summary>Does KartPad support Retro Rewind, and what if it updates?</summary>
 
-Yes, with the separately installed **6.13.5** content and matching app build.
+Yes. KartPad 0.8.14 uses **Retro Rewind 6.14.0**. Version 0.8.13 uses 6.13.5.
 Retro Rewind updates often change the mod's game code (`Code.pul`), as well as
 its data. KartPad translates and compiles that code into native code when the
 app is built. When the mod's code changes, it needs a new KartPad build;
