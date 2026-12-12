@@ -16,8 +16,7 @@ Simulator also joined a private room and started SNES Mario Circuit 1 twice.
 The iPad displayed 83337 with 30 FPS Races enabled. The race also disconnected
 at the default 60 FPS. With the iPad hosting a third race at 60 FPS, both players
 drove and exchanged positions before the iPad again reported 83337. The Mac login connection disappeared first in a follow-up race. The iPad also
-showed 83337 when the Mac quit before joining a race. Capture the first client’s
-log, course and lap in a normally driven race on separate hosts. See the
+showed 83337 when the Mac quit before joining a race. Controlled exits matched the 1,801-frame unchanged-input check. Record advancing laps on both clients, the results screen and return to the room. If a normally driven race drops, capture the first client’s log, course and lap. See the
 [disconnect investigation](ONLINE.md#what-error-83337-establishes).
 The physical iPad Pro installed build 280 over 279 with its NAND intact.
 The chooser detected the older Retro pack. Both Retro save files survived a

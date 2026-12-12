@@ -46,9 +46,19 @@ error category and code still zero. The Mac logged no matching removal order
 before that transition. In one run both karts moved but neither completed a
 lap. In the other the Mac stayed on the starting grid while the iPad drove.
 The Mac showed “You were disconnected from the other players” in both runs.
-Limited race progress can reproduce the symptom. The trigger during a
-normally driven race and the cause of the two worldwide drops remain open.
-For the next such incident, capture the **first** player's post-race diagnostic,
+The compiled 6.14.0 input check returned false at 1,799 and 1,800 identical-input
+frames and true at 1,801. At 60 FPS that is about 30 seconds. The parked race
+reinitialized its connection around frame 9,000 after loading around 7,200.
+Two limited-driving runs did so around frames 10,200 and 17,700, following the
+last logged button samples around frames 8,400 and 15,900. Frame telemetry
+was sampled every 300 frames. These timings and the zero-error local shutdown
+support an inactivity exit in the controlled runs. They do not identify the
+first trigger in each worldwide race.
+
+For a meaningful acceptance run, both players must steer and advance through
+the course. Record lap progress on both clients and continue through results
+and the return to the room. A parked kart, a held accelerator, or a forced
+finish cannot establish this. For the next such incident, capture the **first** player's post-race diagnostic,
 the time and time zone, course, lap, and whether the other player stayed
 connected. Keep profile IDs and raw logs private.
 
