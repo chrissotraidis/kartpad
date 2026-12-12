@@ -47,8 +47,8 @@
     {
       "name": "Retro Rewind Pulsar",
       "repository": "https://github.com/Retro-Rewind-Team/rr-pulsar.git",
-      "commit": "93ba8c8a486bd771c97ffc8b68fd504f47f742b5",
-      "tree": "320825ec78da1eed8f82cc1abb0335c3d806d9fe",
+      "commit": "d9428cd2c91d137795db29f6889148ff9245979e",
+      "tree": "238ccf6c43d8a655e1af8bf971db64f7ff83e63b",
       "path": "ref/upstream/rr-pulsar",
       "license": "GPL-3.0 with documented MIT-origin components",
       "role": "Retro Rewind product/profile and online client reference",

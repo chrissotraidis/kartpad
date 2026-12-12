@@ -42,8 +42,8 @@ check_reference() {
 }
 
 check_reference ref/upstream/WiiCompiled \
-  1912292c804ff9b1b79938de89369ec4496f9fff \
-  34f9deda094915e12f47316059911b28c6812964
+  ac99413d45b8a02b22c8b1e510eb9cdbe9804a54 \
+  3497067ae986a969dd390c68939ca4446c224dfb
 check_reference ref/sunpad \
   e43f0ea6b797e5110787171957c9dc3c6213269c \
   9166b0109bc549c0ba3199ac0c42f5226ff4ed04
@@ -51,8 +51,8 @@ check_reference ref/upstream/WheelWizard \
   945ba734c60c492f97e2921f1284dbfd00a79132 \
   e51fe2fc48fbf67ccd64c350cc5e9a50f13fcdb2
 check_reference ref/upstream/rr-pulsar \
-  93ba8c8a486bd771c97ffc8b68fd504f47f742b5 \
-  320825ec78da1eed8f82cc1abb0335c3d806d9fe
+  d9428cd2c91d137795db29f6889148ff9245979e \
+  238ccf6c43d8a655e1af8bf971db64f7ff83e63b
 check_reference ref/upstream/wfc-server \
   fbd30fa41a35fe8a407e3a49bc83fe4ff91fd35b \
   a36a2ae07e9e86f8f199aa275caede19a118731f
