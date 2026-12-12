@@ -1332,6 +1332,20 @@ static bool KPFullscreenAcrossNotch() {
   if (draft.URL != nil) [NSWorkspace.sharedWorkspace openURL:draft.URL];
 }
 
+- (void)openKartPadDiscord:(id)sender {
+  NSURL *url = [NSURL URLWithString:@"https://discord.gg/xwHfUD2bxW"];
+  if (![NSWorkspace.sharedWorkspace openURL:url]) {
+    [self showSimpleAlert:@"Could Not Open Discord" message:url.absoluteString];
+  }
+}
+
+- (void)changeGameMenuTheme:(NSButton *)sender {
+  BOOL dark = sender.state == NSControlStateValueOn;
+  [NSUserDefaults.standardUserDefaults setBool:dark forKey:@"KartPadLauncherDarkMode"];
+  [NSApp.mainMenu itemWithTitle:@"Game"].submenu.appearance =
+      [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+}
+
 - (void)showReportingGuide:(id)sender {
   (void)sender;
   [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
@@ -1564,6 +1578,18 @@ static void InstallMenu() {
       keyEquivalent:@""];
   settings.target = Controller();
   [gameMenu addItem:settings];
+  [gameMenu addItem:NSMenuItem.separatorItem];
+  NSMenuItem *discord = [gameMenu addItemWithTitle:@"KartPad Discord"
+      action:@selector(openKartPadDiscord:) keyEquivalent:@""];
+  discord.target = Controller();
+  discord.toolTip = @"Open the KartPad Discord invite";
+  NSImage *mark = [[NSImage alloc] initWithContentsOfFile:
+      [NSBundle.mainBundle pathForResource:@"DiscordMark" ofType:@"svg"]];
+  mark.template = YES;
+  discord.image = mark;
+  [NSUserDefaults.standardUserDefaults registerDefaults:@{@"KartPadLauncherDarkMode": @YES}];
+  gameMenu.appearance = [NSAppearance appearanceNamed:
+      [NSUserDefaults.standardUserDefaults boolForKey:@"KartPadLauncherDarkMode"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
   gameMenuItem.submenu = gameMenu;
   [mainMenu insertItem:gameMenuItem atIndex:productMenuIndex++];
 

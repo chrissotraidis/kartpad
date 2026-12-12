@@ -66,6 +66,7 @@ cp "${runtime_build}/dsp_coef.bin" "${runtime_resources}/dsp_coef.bin"
 cp "${runtime_build}/initial_pipeline_cache.db" "${resources}/initial_pipeline_cache.db"
 cp -R "${runtime_build}/wii_bootstrap" "${runtime_resources}/wii_bootstrap"
 cp "${icon_file}" "${resources}/KartPad.icns"
+cp "${repo_root}/apple/ios/Assets.xcassets/DiscordMark.imageset/DiscordMark.svg" "${resources}/DiscordMark.svg"
 ln -s ../Resources/Runtime/dsp_coef.bin "${macos}/dsp_coef.bin"
 ln -s ../Resources/Runtime/wii_bootstrap "${macos}/wii_bootstrap"
 

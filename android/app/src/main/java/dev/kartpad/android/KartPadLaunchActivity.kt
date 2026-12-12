@@ -342,8 +342,8 @@ open class KartPadChooserActivity : Activity() {
         runCatching {
             startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(url)))
         }.onFailure {
-            AlertDialog.Builder(this).setTitle("Could Not Open GitHub")
-                .setMessage("Please try again when a browser is available. Setup and troubleshooting guides are in the chrissotraidis/kartpad repository on GitHub.")
+            AlertDialog.Builder(this).setTitle("Could Not Open Link")
+                .setMessage("Open this link in a browser: $url")
                 .setPositiveButton("OK", null).show()
         }
     }
@@ -539,8 +539,9 @@ open class KartPadChooserActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(12), 0, dp(12))
         }
+        val stackedHeader = largeText || config.screenWidthDp < 640
         val header = LinearLayout(this).apply {
-            orientation = if (largeText) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+            orientation = if (stackedHeader) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
         val brand = LinearLayout(this).apply {
@@ -553,7 +554,19 @@ open class KartPadChooserActivity : Activity() {
             }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginEnd = dp(12) })
             addView(label("KartPad", 30f).apply { setTypeface(typeface, Typeface.BOLD) })
         }
-        header.addView(brand, LinearLayout.LayoutParams(if (largeText) -1 else 0, -2, if (largeText) 0f else 1f))
+        header.addView(brand, LinearLayout.LayoutParams(if (stackedHeader) -1 else 0, -2, if (stackedHeader) 0f else 1f))
+        val discord = link("Discord") { openWeb("https://discord.gg/xwHfUD2bxW") }.apply {
+            contentDescription = "Open KartPad Discord"
+            setTextColor(primaryTextColor)
+            setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_kartpad_discord, 0, 0, 0)
+            compoundDrawableTintList = ColorStateList.valueOf(if (darkMode) Color.rgb(188, 190, 255) else Color.rgb(81, 89, 171))
+            compoundDrawablePadding = dp(6)
+        }
+        header.addView(discord)
+        if (!stackedHeader) {
+            header.addView(View(this).apply { setBackgroundColor(secondaryForeground); alpha = 0.35f },
+                LinearLayout.LayoutParams(dp(1), dp(18)).apply { marginEnd = dp(12) })
+        }
         val theme = ImageButton(this).apply {
             setImageResource(if (darkMode) R.drawable.ic_kartpad_moon else R.drawable.ic_kartpad_sun)
             imageTintList = ColorStateList.valueOf(primaryTextColor)

@@ -1000,13 +1000,15 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
 }
 
 - (void)openGuide:(NSString *)path {
-  NSURL *url = [NSURL URLWithString:[@"https://github.com/chrissotraidis/kartpad/"
-      stringByAppendingString:path]];
+  [self openLink:[NSURL URLWithString:[@"https://github.com/chrissotraidis/kartpad/" stringByAppendingString:path]]];
+}
+
+- (void)openLink:(NSURL *)url {
   __weak KartPadFirstLaunchViewController *weakSelf = self;
   [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL opened) {
     if (opened) return;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Could Not Open GitHub"
-        message:@"Please try again when a browser is available. Setup and troubleshooting guides are in the chrissotraidis/kartpad repository on GitHub."
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Could Not Open Link"
+        message:[@"Open this link in a browser: " stringByAppendingString:url.absoluteString]
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
     [weakSelf presentViewController:alert animated:YES completion:nil];
@@ -1319,7 +1321,30 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
     weakSelf.updateButton.hidden = update == nil;
   });
   [identity setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-  self.header = [[UIStackView alloc] initWithArrangedSubviews:@[identity, [UIView new], self.updateButton, self.themeButton, help]];
+  UIButton *discord = [self link:@"Discord" symbol:nil action:^{
+    [weakSelf openLink:[NSURL URLWithString:@"https://discord.gg/xwHfUD2bxW"]];
+  }];
+  UIButtonConfiguration *discordStyle = discord.configuration;
+  discordStyle.baseForegroundColor = UIColor.labelColor;
+  discordStyle.image = [UIImage imageNamed:@"DiscordMark"];
+  discordStyle.imageColorTransformer = ^UIColor *(UIColor *color) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+      return traits.userInterfaceStyle == UIUserInterfaceStyleDark
+          ? [UIColor colorWithRed:0.74 green:0.75 blue:1 alpha:1]
+          : [UIColor colorWithRed:0.32 green:0.35 blue:0.67 alpha:1];
+    }];
+  };
+  discord.configuration = discordStyle;
+  discord.accessibilityLabel = @"Open KartPad Discord";
+  discord.accessibilityIdentifier = @"kartpad.discord";
+  UIView *separator = [UIView new];
+  separator.backgroundColor = UIColor.separatorColor;
+  [NSLayoutConstraint activateConstraints:@[[separator.widthAnchor constraintEqualToConstant:1],
+      [separator.heightAnchor constraintEqualToConstant:18]]];
+  UIStackView *discordLink = [[UIStackView alloc] initWithArrangedSubviews:@[discord, separator]];
+  discordLink.alignment = UIStackViewAlignmentCenter;
+  discordLink.spacing = 12;
+  self.header = [[UIStackView alloc] initWithArrangedSubviews:@[identity, [UIView new], self.updateButton, discordLink, self.themeButton, help]];
   self.header.axis = UILayoutConstraintAxisHorizontal;
   self.header.alignment = UIStackViewAlignmentCenter;
   self.header.spacing = 20;
@@ -1410,7 +1435,7 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
     row.axis = stacked ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
     row.alignment = stacked ? UIStackViewAlignmentFill : UIStackViewAlignmentCenter;
   }
-  self.header.axis = largeText ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+  self.header.axis = (largeText || available < 600) ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
   self.footer.axis = stacked ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
   for (UILabel *title in self.cardTitles) {
     title.font = [UIFontMetrics.defaultMetrics scaledFontForFont:

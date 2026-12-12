@@ -266,6 +266,11 @@ static void KPApplyMacSpeedSettings(bool thirtyFps, bool simplerKarts) {
     [controllers addSubview:KPControllers().content];
 
     NSView *data=[self settingsPage:@"Game & Data"];
+    NSButton *darkMenu = [NSButton checkboxWithTitle:@"Dark Game menu" target:self action:@selector(changeGameMenuTheme:)];
+    darkMenu.state = [NSUserDefaults.standardUserDefaults boolForKey:@"KartPadLauncherDarkMode"]
+        ? NSControlStateValueOn : NSControlStateValueOff;
+    darkMenu.frame = NSMakeRect(410, 715, 250, 26);
+    [data addSubview:darkMenu];
     [data setFrameSize:NSMakeSize(780,840)];
     [self settingsLabel:@"Game, Player & Data" page:data y:780].font=[NSFont boldSystemFontOfSize:19];
     [self settingsButton:@"Choose Mario Kart Wii Data…" action:@selector(chooseGameData:) page:data y:715];
