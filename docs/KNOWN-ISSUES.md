@@ -241,7 +241,7 @@ the [archive](archive/known-issues-through-2026-09.md).
 - **Finding a room fails on mobile data** (error 86420) while Wi-Fi works. Many
   carriers block the direct player-to-player connections the game uses; use
   Wi-Fi or a VPN. [#405](https://github.com/chrissotraidis/kartpad/issues/405)
-- **An online race can drop with "You were disconnected from the other players."** The 0.8.14 candidate signs in to Retro WFC with Retro Rewind 6.14.0. Two Mac worldwide races disconnected before results. A private Mac–iPad Simulator race also disconnected at both 30 and 60 FPS. Reconnect worked. The iPad showed 83337 in the 30 FPS run. See the [candidate checks](releases/v0.8.14.md).
+- **An online race can drop with "You were disconnected from the other players."** The 0.8.14 candidate signs in to Retro WFC with Retro Rewind 6.14.0. Two Mac worldwide races disconnected before results. All three private Mac–iPad Simulator races disconnected. The iPad showed 83337 with the Mac hosting at 30 FPS and with the iPad hosting at 60 FPS. Both clients could reconnect. See the [candidate checks](releases/v0.8.14.md).
 - **Moving an online identity or rating** between devices: raw `rksys.dat` save restore alone does not carry console identity or Miis. For the next build after 0.8.13, **Game Data & Saves → Transfer Full Profile…** on Android, iPhone, and iPad exports/imports console identity (`setting.txt`), Miis, saves, Retro ratings, and country together as one validated private `.zip` between KartPad installs (still awaiting player confirmation on physical devices; importing a third-party Dolphin/Wheel Witch NAND directly remains separate).
   [#234](https://github.com/chrissotraidis/kartpad/issues/234) More in [online status](ONLINE.md).
 

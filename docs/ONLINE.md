@@ -3,8 +3,8 @@
 Online multiplayer is implemented and passes the local Apple-to-Apple
 development checkpoint. A native macOS client and the exact iPad Simulator
 client can log in to a compatible isolated WFC service, match, form a room,
-vote, exchange live race packets, finish through the retail online result path,
-apply ratings, and return to the shared lobby.
+vote and exchange live race packets. A test fixture then triggers the finish
+to exercise the retail results, ratings and lobby-return paths.
 
 The local checkpoint does not establish Wiimmfi compatibility or Wii
 interoperability. Later owner-reported Android Retro WFC login, worldwide
@@ -17,8 +17,10 @@ remain open; the historical service outage below is not a current blocker.
 
 Retro Rewind 6.14.0 signed in on Mac and iPad Simulator. The Mac joined two
 worldwide races. Both clients also registered each other, joined a friend room,
-voted and started the same course at 30 and 60 FPS. All four races disconnected
-before results. The iPad displayed 83337 during the 30 FPS private race.
+voted and started SNES Mario Circuit 1 with the Mac hosting at 30 and 60 FPS.
+The iPad hosted a third private race at 60 FPS. Both players drove and exchanged
+positions. All five races disconnected before results. The iPad displayed
+83337 in the 30 FPS Mac-hosted race and the 60 FPS iPad-hosted race.
 Both clients could sign back in. See the [candidate checks](releases/v0.8.14.md).
 
 ## Mobile data

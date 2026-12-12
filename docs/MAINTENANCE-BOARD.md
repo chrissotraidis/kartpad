@@ -14,12 +14,14 @@ Mac and iPad Simulator signed in and reconnected to production Retro WFC.
 Two worldwide races disconnected before results. The final Mac and iPad
 Simulator also joined a private room and started SNES Mario Circuit 1 twice.
 The iPad displayed 83337 with 30 FPS Races enabled. The race also disconnected
-at the default 60 FPS. Next, compare two actively driven clients on separate
+at the default 60 FPS. With the iPad hosting a third race at 60 FPS, both players
+drove and exchanged positions before the iPad again reported 83337. Next, compare two actively driven clients on separate
 hosts and capture the disconnect reason alongside both client timestamps.
 The physical iPad Pro installed build 280 over 279 with its NAND intact.
 The chooser detected the older Retro pack. Both Retro save files survived a
-host-side migration test. Run the hardware pack update, race and online checks
-after XCTest is authorized on the iPad.
+host-side migration test. The iPad Simulator upgraded a full 6.13.5 pack through
+the chooser and preserved the test save, banner and ratings byte for byte.
+The physical iPad’s in-app pack upgrade and gameplay remain unverified.
 
 ## 28 November: 0.8.13 released (Latest)
 
