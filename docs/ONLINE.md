@@ -55,6 +55,16 @@ was sampled every 300 frames. These timings and the zero-error local shutdown
 support an inactivity exit in the controlled runs. They do not identify the
 first trigger in each worldwide race.
 
+On the Discord menu candidate, the iPad Simulator hosted the Mac on Wii U Mute City.
+The driving tool held accelerate on iPad but rejected its steering gestures. The
+iPad left on lap one and the Mac displayed 83337. After correcting the steering
+commands, both clients reconnected and raced on SNES Bowser Castle 1. They
+remained in the same race past 2:30. Both were still on lap one, the iPad repeatedly
+hit the barrier, and the Mac then displayed 83337. In both captures the iPad
+started DWC shutdown before leaving the race scene. The Mac left the scene
+before DWC shutdown. The second run exercised sustained racing traffic, but it
+did not establish a finish with both players advancing laps.
+
 For a meaningful acceptance run, both players must steer and advance through
 the course. Record lap progress on both clients and continue through results
 and the return to the room. A parked kart, a held accelerator, or a forced

@@ -3,7 +3,7 @@
 **Android speed:** the [DriftDroid parity loop](DRIFTDROID-PARITY-LOOP.md) (from 23 November) decides what
 performance work comes next.
 
-**Now:** The **0.8.14 (build 280)** candidate in [#623](https://github.com/chrissotraidis/kartpad/pull/623) includes Retro Rewind 6.14.0. The callback scheduler fix is in `f7848cd8`. All three fresh PadMint player builds passed. The controlled online exits matched the game’s inactivity timer. A two-player finish with both players driving and Android device acceptance remain open. Follow the [candidate notes](releases/v0.8.14.md) for checks on the replacement build. The latest published release is **0.8.13 (build 279)**.
+**Now:** The **0.8.14 (build 280)** candidate in [#623](https://github.com/chrissotraidis/kartpad/pull/623) includes Retro Rewind 6.14.0. The dark-by-default Discord menu and profile-guided Android build are in the candidate from `cff7a093`. The signed Android APK reached Luigi Circuit after both a clean install and an upgrade from 279. Fresh PadMint player builds passed on all three targets. The controlled online exits matched the game’s inactivity timer. A private race ran past 2:30 with steering on both clients. A two-player finish and Android hardware and performance checks remain open. Follow the [candidate notes](releases/v0.8.14.md) for checks on the replacement build. The latest published release is **0.8.13 (build 279)**.
 
 **Next week:** make the Mac menus match Android, iPhone and iPad ([to-do](TODO.md#next-week-mac-menus-match-android-iphone-and-ipad)). 0.8.13 left the Mac unchanged.
 

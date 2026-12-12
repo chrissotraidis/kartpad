@@ -3,12 +3,11 @@
 ## 12 December · 0.8.14 candidate with Retro Rewind 6.14.0
 
 Track the results for each target in the [0.8.14 check table](releases/v0.8.14.md#not-checked).
-The Android fresh-install and 0.8.13 update races, both game modes for fresh
-Android PGO training, a production Retro WFC race through results, eight-course memory,
-Android startup frames, Android race/menu rates, mobile menu parity and Android post-race diagnostic export
+The Android upgrade with an active custom GPU driver and other nondefault settings, performance comparison of the freshly trained Android pack, a production Retro WFC race through results, eight-course memory,
+Android Beta rendering and race/menu rates
 need results on build 280. Driver load, touch-idle clocks and thermal behavior
 need suitable Android hardware. Also check physical ProMotion, external display,
-DSU steering, and transfers between two devices. Keep publication on hold.
+DSU steering, and transfers involving physical devices. The iPad Simulator to Android emulator transfer and Android re-export preserved all four tested components. Keep publication on hold.
 
 Mac and iPad Simulator signed in and reconnected to production Retro WFC.
 Two worldwide races disconnected before results. The pre-scheduler Mac and iPad
@@ -19,7 +18,7 @@ drove and exchanged positions before the iPad again reported 83337. The Mac logi
 showed 83337 when the Mac quit before joining a race. Controlled exits matched the 1,801-frame unchanged-input check. Record advancing laps on both clients, the results screen and return to the room. If a normally driven race drops, capture the first client’s log, course and lap. See the
 [disconnect investigation](ONLINE.md#what-error-83337-establishes).
 
-The replacement iPad Simulator executable matched the audited build. The Mac opened the private room, but Xcode UI testing stalled before KartPad launched on the simulator. The replacement candidate still needs its first two-player race through results.
+The iPad Air simulator hosted the Mac on the Discord menu candidate. With steering input on both clients, SNES Bowser Castle 1 ran past 2:30. Both players remained on lap one and the iPad stopped making progress before disconnecting. The Android emulator retained its disc and license in an in-place update and reached Luigi Circuit. Automatic Retro launch also survived the update from 279. A separate 8 GB emulator completed first-launch disc import and drove on Luigi Circuit. Android and iPad menu group names and order match. The final Android post-race diagnostic export shows the Retro race rate, and both Classic profiles logged black frames only at startup. The Beta engine rejected the emulator’s llvmpipe CPU Vulkan adapter. Android Classic rendered a test title-screen texture pack and restored the original artwork after removal. Check textures on Apple and repeat the Beta race on a GPU-backed target.
 
 The physical iPad Pro installed build 280 over 279 with its NAND intact.
 The chooser detected the older Retro pack. Both Retro save files survived a
