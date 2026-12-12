@@ -17,6 +17,9 @@ The iPad displayed 83337 with 30 FPS Races enabled. The race also disconnected
 at the default 60 FPS. Next, compare two actively driven clients on separate
 hosts and capture the disconnect reason alongside both client timestamps.
 The physical iPad Pro installed build 280 over 279 with its NAND intact.
+The chooser detected the older Retro pack. Both Retro save files survived a
+host-side migration test. Run the hardware pack update, race and online checks
+after XCTest is authorized on the iPad.
 
 ## 28 November: 0.8.13 released (Latest)
 
