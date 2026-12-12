@@ -118,7 +118,13 @@ fun main(args: Array<String>) {
 
     val summary = KartPadTextureReplacements.summary(root)
     check(summary.textures == 2 && summary.sidecarMips == 1)
+    check(KartPadTextureReplacements.summaryCacheFile(root).isFile)
     check(KartPadTextureReplacements.menuDetail(root) == "Off · 2 textures")
+    // Cached summary stays accurate even if the cache file is deleted and rescanned.
+    check(KartPadTextureReplacements.summaryCacheFile(root).delete())
+    val rescanned = KartPadTextureReplacements.summary(root)
+    check(rescanned.textures == 2 && rescanned.sidecarMips == 1)
+    check(KartPadTextureReplacements.summaryCacheFile(root).isFile)
 
     // 5. Path traversal, corrupt ZIP, and empty ZIP fail cleanly without touching existing textures.
     val traversalZip = zipBytes(listOf("../evil/tex1_64x64_abcd_14.png" to VALID_PNG))
@@ -176,6 +182,7 @@ fun main(args: Array<String>) {
     val removed = KartPadTextureReplacements.removeAll(root)
     check(removed == 3)
     check(!KartPadTextureReplacements.isEnabled(root))
+    check(!KartPadTextureReplacements.summaryCacheFile(root).exists())
     check(KartPadTextureReplacements.summary(root).totalFiles == 0)
     check(gameDataSentinel.readText() == "dol-sentinel")
     check(saveSentinel.readText() == "save-sentinel")

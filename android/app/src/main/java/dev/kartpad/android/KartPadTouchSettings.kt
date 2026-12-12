@@ -28,6 +28,9 @@ internal object KartPadTouchSettings {
     private const val SIMPLER_COMPUTER_KARTS = "simpler_computer_karts"
     private const val FRAME_INTERPOLATION_FPS = "frame_interpolation_fps"
     private const val PRECOMPILE_SHADERS_AT_LAUNCH = "precompile_shaders_at_launch"
+    private const val MATCH_DISPLAY_REFRESH = "match_display_refresh"
+    private const val SUSTAINED_PERFORMANCE = "sustained_performance"
+    private const val THERMAL_AUTO_SCALE = "thermal_auto_scale"
     private const val FPS_SIZE = "fps_size"
     private const val ASPECT_MODE = "aspect_mode"
     private const val RESOLUTION_SCALE = "resolution_scale"
@@ -167,6 +170,30 @@ internal object KartPadTouchSettings {
 
     fun setPrecompileShadersAtLaunch(context: Context, value: Boolean) {
         preferences(context).edit().putBoolean(PRECOMPILE_SHADERS_AT_LAUNCH, value).apply()
+    }
+
+    /** Match window display mode (preferredDisplayModeId) to 60 Hz or 120 Hz (#566, #554). On by default. */
+    fun matchDisplayRefresh(context: Context): Boolean = preferences(context)
+        .getBoolean(MATCH_DISPLAY_REFRESH, true)
+
+    fun setMatchDisplayRefresh(context: Context, value: Boolean) {
+        preferences(context).edit().putBoolean(MATCH_DISPLAY_REFRESH, value).apply()
+    }
+
+    /** Request Android's sustained performance mode for steady clocks over long sessions (#566). On by default. */
+    fun sustainedPerformance(context: Context): Boolean = preferences(context)
+        .getBoolean(SUSTAINED_PERFORMANCE, true)
+
+    fun setSustainedPerformance(context: Context, value: Boolean) {
+        preferences(context).edit().putBoolean(SUSTAINED_PERFORMANCE, value).apply()
+    }
+
+    /** Opt-in thermal resolution scaling via PowerManager.getThermalHeadroom (API 31+, #566). Off by default. */
+    fun thermalAutoScale(context: Context): Boolean = preferences(context)
+        .getBoolean(THERMAL_AUTO_SCALE, false)
+
+    fun setThermalAutoScale(context: Context, value: Boolean) {
+        preferences(context).edit().putBoolean(THERMAL_AUTO_SCALE, value).apply()
     }
 
     fun fpsSize(context: Context): Int = preferences(context)

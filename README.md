@@ -12,7 +12,7 @@
   <img alt="Vulkan on Android, Metal on Apple platforms" src="https://img.shields.io/badge/renderer-Vulkan%20%2F%20Metal-5E5CE6">
   <img alt="Ahead-of-time static recompilation" src="https://img.shields.io/badge/PowerPC-static%20recompilation-FF9F0A">
   <img alt="tvOS experimental preview" src="https://img.shields.io/badge/tvOS-experimental%20preview-FFD60A">
-  <img alt="Retro Rewind 6.13.5" src="https://img.shields.io/badge/Retro%20Rewind-6.13.5-FF375F">
+  <img alt="Retro Rewind 6.14.0 candidate" src="https://img.shields.io/badge/Retro%20Rewind-6.14.0%20candidate-FF375F">
   <img alt="Game data not included" src="https://img.shields.io/badge/game%20data-not%20included-FF453A">
   <a href="https://github.com/chrissotraidis/padmint"><img alt="Build KartPad with PadMint" src="https://img.shields.io/badge/PadMint-build%20your%20own-3EB489"></a>
   <a href="https://discord.gg/xwHfUD2bxW"><img alt="Join the KartPad Discord" src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&amp;logoColor=white"></a>
@@ -182,7 +182,9 @@ holds all three. See the [full steps](docs/FAQ.md#game-data-import-failed).
 <details>
 <summary><strong>Does online multiplayer work?</strong></summary>
 
-Retro WFC works with Retro Rewind 6.13.1. KartPad 0.8.0 signed in on a Pixel 9
+Retro WFC requires matching Retro Rewind game code. See the
+[0.8.14 candidate checks](docs/releases/v0.8.14.md) for the 6.14.0 update.
+With the older 6.13.1 pack, KartPad 0.8.0 signed in on a Pixel 9
 Pro XL, and on the Android emulator 0.7.15 joined a worldwide room and raced
 against other players. It isn't verified on every device or network. If
 finding a room fails on mobile data but works on Wi-Fi, your carrier is
@@ -195,8 +197,8 @@ blocking the direct player-to-player connections the game uses
 <details>
 <summary><strong>Does KartPad support Retro Rewind, and what if it updates?</strong></summary>
 
-Yes, with the separately installed **6.13.5** content and the matching app
-build. Retro Rewind updates often change the mod's game code, which KartPad
+Yes. The **KartPad 0.8.14 candidate uses Retro Rewind 6.14.0**. The
+published 0.8.13 build uses 6.13.5. Retro Rewind updates often change the mod's game code, which KartPad
 compiles into the app, so a new Retro Rewind needs a new KartPad build.
 **Update KartPad first, then install the Retro Rewind version it supports.**
 On Mac, use the [Mac Retro Rewind guide](docs/INSTALL_MACOS.md#retro-rewind).

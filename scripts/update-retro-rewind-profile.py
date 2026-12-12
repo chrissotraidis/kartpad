@@ -167,6 +167,7 @@ def main() -> int:
     code_path = f"{root}/{config['codePul']['path']}"
     xml_path = f"{root}/{config['riivolutionXml']['path']}"
     with zipfile.ZipFile(archive) as bundle:
+        base_expanded = sum(info.file_size for info in bundle.infolist() if info.filename.startswith(root + "/"))
         version = bundle.read(version_path).decode("utf-8").strip()
         if not VERSION_PATTERN.fullmatch(version):
             parser.error("archive contains an invalid Retro Rewind version")
@@ -222,6 +223,7 @@ def main() -> int:
         url=args.archive_url,
         bytes=archive.stat().st_size,
         sha256=archive_hash.hexdigest(),
+        maximumExpandedBytes=base_expanded,
     )
     config["codePul"].update(bytes=code_bytes, sha256=code_hash)
     config["riivolutionXml"].update(bytes=xml_bytes, sha256=xml_hash)

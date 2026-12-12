@@ -88,7 +88,7 @@ class AtomicFile(val baseFile: java.io.File) {
         self.assertIn("KartPadTextureReplacements.setEnabled(filesDir", activity)
         self.assertIn("KartPadTextureReplacements.removeAll(filesDir)", activity)
         self.assertIn("texture_replacements_enabled", report)
-        self.assertIn("HD Textures (Android)", settings_doc)
+        self.assertIn("## HD Textures", settings_doc)
 
 
 if __name__ == "__main__":

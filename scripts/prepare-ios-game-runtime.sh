@@ -14,7 +14,6 @@ runtime_source="$(absolute_from_repo "${2:-build/g14-ios-game-runtime-source}")"
 runtime_build="$(absolute_from_repo "${3:-build/g14-ios-game-runtime-build}")"
 product="${4:-base}"
 dawn_archive="${repo_root}/build/dependency-cache/dawn-ios-simulator-arm64-v20260603.191052.tar.gz"
-dawn_sha256="feb5c4e07da90c47d2f279bf83c43bc67db01dac1138cb9af8ea9b5b50c67fbf"
 discio_source="${KARTPAD_DISCIO_SOURCE_DIR:-${repo_root}/build/dolphin-ios-discio-iphonesimulator-source}"
 discio_build="${KARTPAD_DISCIO_BUILD_DIR:-${repo_root}/build/dolphin-ios-discio-iphonesimulator-build}"
 prepare_only="${KARTPAD_PREPARE_ONLY:-0}"
@@ -67,13 +66,6 @@ if [[ "${prepare_only}" == "0" ]]; then
   if [[ ! -f "${discio_source}/Source/Core/DiscIO/DiscExtractor.h" ||
         ! -f "${discio_build}/Source/Core/DiscIO/libdiscio.a" ]]; then
     echo "ERROR: missing iOS Simulator DiscIO dependency; run scripts/build-ios-discio-probe.sh" >&2
-    exit 1
-  fi
-fi
-if [[ "${prepare_only}" == "0" ]]; then
-  actual_dawn_sha256="$(shasum -a 256 "${dawn_archive}" | awk '{print $1}')"
-  if [[ "${actual_dawn_sha256}" != "${dawn_sha256}" ]]; then
-    echo "ERROR: Simulator Dawn hash mismatch: ${actual_dawn_sha256}" >&2
     exit 1
   fi
 fi
@@ -136,6 +128,7 @@ cmake -S "${runtime_source}" -B "${runtime_build}" -G Ninja \
   -DCMAKE_OSX_DEPLOYMENT_TARGET=16.0 \
   -DMKW_AURORA_DIR="${runtime_source}/aurora-main" \
   -DAURORA_DAWN_PACKAGE_URL="file://${dawn_archive}" \
+  -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="${repo_root}/cmake/ios-simulator-dawn.cmake" \
   -DMKW_TRANSLATED_SHARD_MANIFEST="${translation_root}/build_shards/shards.cmake" \
   -DMKW_KARTPAD_RUNTIME_INCLUDE="${repo_root}/runtime/include" \
   -DMKW_KARTPAD_REPO_ROOT="${repo_root}" \

@@ -3,8 +3,8 @@
 Online multiplayer is implemented and passes the local Apple-to-Apple
 development checkpoint. A native macOS client and the exact iPad Simulator
 client can log in to a compatible isolated WFC service, match, form a room,
-vote, exchange live race packets, finish through the retail online result path,
-apply ratings, and return to the shared lobby.
+vote and exchange live race packets. A test fixture then triggers the finish
+to exercise the retail results, ratings and lobby-return paths.
 
 The local checkpoint does not establish Wiimmfi compatibility or Wii
 interoperability. Later owner-reported Android Retro WFC login, worldwide
@@ -12,6 +12,55 @@ matchmaking and live racing are recorded in the
 [first Android release evidence](artifacts/2026-09-07/android/first-release-verification.md).
 Complete public-service results/reconnect and broad physical-device coverage
 remain open; the historical service outage below is not a current blocker.
+
+## 0.8.14 candidate on production Retro WFC
+
+Retro Rewind 6.14.0 signed in on Mac and iPad Simulator. The Mac joined two
+worldwide races. Both clients also registered each other, joined a friend room,
+voted and started SNES Mario Circuit 1 with the Mac hosting at 30 and 60 FPS.
+The iPad hosted a third private race at 60 FPS. Both players drove and exchanged
+positions. All five races disconnected before results. The iPad displayed
+83337 in the 30 FPS Mac-hosted race and the 60 FPS iPad-hosted race.
+Both clients could sign back in. See the [candidate checks](releases/v0.8.14.md).
+
+### What error 83337 establishes
+
+The iPad host reproduced 83337 while waiting alone in a private room when the
+Mac quit from its friend menu on the same network. During a separate private
+VS race, both login sockets were established. The Mac socket disappeared
+first. The simulator socket disappeared 3.877 seconds later. These times come
+from host sampling and describe when the sockets stopped being visible.
+
+The published Retro WFC server schedules a room-removal notification three
+seconds after a login connection closes. The published game payload sets
+83337 when that notification matches the host or local player. In the saved
+private-race captures, the notification named the other test profile. The
+shared network is relevant to how the notification matched. This sequence
+explains why the remaining player saw 83337 after its peer left.
+[Server connection cleanup](https://github.com/Retro-Rewind-Team/wfc-server/blob/fbd30fa41a35fe8a407e3a49bc83fe4ff91fd35b/gpcm/main.go#L118-L146) ·
+[Client error handling](https://github.com/Retro-Rewind-Team/wfc-patcher-wii/blob/9ee5c2dfdcbe97408786184566ab50c9bee0d1eb/payload/wwfcQR2.cpp#L72-L92)
+
+Two follow-up runs used a private diagnostic Mac build and the candidate iPad
+Simulator. On the Mac the game went from room to shutdown with its network
+error category and code still zero. The Mac logged no matching removal order
+before that transition. In one run both karts moved but neither completed a
+lap. In the other the Mac stayed on the starting grid while the iPad drove.
+The Mac showed “You were disconnected from the other players” in both runs.
+The compiled 6.14.0 input check returned false at 1,799 and 1,800 identical-input
+frames and true at 1,801. At 60 FPS that is about 30 seconds. The parked race
+reinitialized its connection around frame 9,000 after loading around 7,200.
+Two limited-driving runs did so around frames 10,200 and 17,700, following the
+last logged button samples around frames 8,400 and 15,900. Frame telemetry
+was sampled every 300 frames. These timings and the zero-error local shutdown
+support an inactivity exit in the controlled runs. They do not identify the
+first trigger in each worldwide race.
+
+For a meaningful acceptance run, both players must steer and advance through
+the course. Record lap progress on both clients and continue through results
+and the return to the room. A parked kart, a held accelerator, or a forced
+finish cannot establish this. For the next such incident, capture the **first** player's post-race diagnostic,
+the time and time zone, course, lap, and whether the other player stayed
+connected. Keep profile IDs and raw logs private.
 
 ## Mobile data
 

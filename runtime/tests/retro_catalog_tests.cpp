@@ -84,17 +84,18 @@ static Bytes Read(const char* name) {
     return bytes;
 }
 static void Actual(const char* rt, const char* ct, const std::string& version) {
-    Check(version == "6.12.8" || version == "6.13.4" || version == "6.13.5", "Unknown pinned fixture version");
+    const bool is614 = version == "6.14.0";
+    Check(is614 || version == "6.12.8" || version == "6.13.4" || version == "6.13.5", "Unknown pinned fixture version");
     const bool current = version != "6.12.8";
     auto catalog = ParseCatalog(Read(rt), Read(ct));
-    Check(catalog.tracks.size() == (current ? 316u : 304u), "Pinned race track count differs");
+    Check(catalog.tracks.size() == (is614 ? 328u : current ? 316u : 304u), "Pinned race track count differs");
     size_t variants = 0; for (const auto& track : catalog.tracks) variants += track.variants.size();
-    Check(variants == (current ? 362u : 341u), "Pinned race variant count differs");
+    Check(variants == (is614 ? 374u : current ? 362u : 341u), "Pinned race variant count differs");
     auto lc = catalog.Select(0x158, 0, 0);
     Check(lc.label == "Wii Luigi Circuit" && lc.raceSlot == 0 &&
           lc.directory == "shared2/Pulsar/RetroRewind6/Ghosts/95ab4053/150" &&
           lc.expertPath == "Ghosts/ExpertsRT/88_150.rkg", "Pinned Wii course destination differs");
-    Check(catalog.Select(current ? 0x1b0 : 0x1ac, 0, 0).expertPath == "Ghosts/ExpertsCT/0_150.rkg", "Pinned CT concatenation differs");
+    Check(catalog.Select(is614 ? 0x1b4 : current ? 0x1b0 : 0x1ac, 0, 0).expertPath == "Ghosts/ExpertsCT/0_150.rkg", "Pinned CT concatenation differs");
     for (const auto& track : catalog.tracks) for (const auto& variant : track.variants) for (uint32_t mode = 0; mode < 4; ++mode) {
         auto d = catalog.Select(track.pulsarId, variant.index, mode);
         Check(d.raceSlot < 32 && !d.label.empty() && d.directory.ends_with("/" + std::string(Modes[mode])), "Invalid pinned destination");

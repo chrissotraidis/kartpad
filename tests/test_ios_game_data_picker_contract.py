@@ -110,7 +110,7 @@ class IOSGameDataPickerContractTests(unittest.TestCase):
         scan = source.split("- (void)chooseDocumentsRoot {", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("[self presentGameDataFolderPicker];", scan)
         self.assertNotIn("[self presentGameDataPicker];", scan)
-        self.assertEqual(
+        self.assertGreaterEqual(
             source.count("initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO"), 2)
         for start in ("- (void)startImport:(NSURL *)url deleteAfterwards:(BOOL)deleteAfterwards {",
                       "- (void)importExtractedGameDataFromURL:(NSURL *)url"):

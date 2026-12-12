@@ -1,5 +1,32 @@
 # Maintenance work and test board
 
+## 12 December · 0.8.14 candidate with Retro Rewind 6.14.0
+
+Track the results for each target in the [0.8.14 check table](releases/v0.8.14.md#not-checked).
+The Android fresh-install and 0.8.13 update races, both game modes for fresh
+Android PGO training, a production Retro WFC race through results, eight-course memory,
+Android startup frames, Android race/menu rates, mobile menu parity and Android post-race diagnostic export
+need results on build 280. Driver load, touch-idle clocks and thermal behavior
+need suitable Android hardware. Also check physical ProMotion, external display,
+DSU steering, and transfers between two devices. Keep publication on hold.
+
+Mac and iPad Simulator signed in and reconnected to production Retro WFC.
+Two worldwide races disconnected before results. The pre-scheduler Mac and iPad
+Simulator also joined a private room and started SNES Mario Circuit 1 twice.
+The iPad displayed 83337 with 30 FPS Races enabled. The race also disconnected
+at the default 60 FPS. With the iPad hosting a third race at 60 FPS, both players
+drove and exchanged positions before the iPad again reported 83337. The Mac login connection disappeared first in a follow-up race. The iPad also
+showed 83337 when the Mac quit before joining a race. Controlled exits matched the 1,801-frame unchanged-input check. Record advancing laps on both clients, the results screen and return to the room. If a normally driven race drops, capture the first client’s log, course and lap. See the
+[disconnect investigation](ONLINE.md#what-error-83337-establishes).
+
+The replacement iPad Simulator executable matched the audited build. The Mac opened the private room, but Xcode UI testing stalled before KartPad launched on the simulator. The replacement candidate still needs its first two-player race through results.
+
+The physical iPad Pro installed build 280 over 279 with its NAND intact.
+The chooser detected the older Retro pack. Both Retro save files survived a
+host-side migration test. The iPad Simulator upgraded a full 6.13.5 pack through
+the chooser and preserved the test save, banner and ratings byte for byte.
+The physical iPad’s in-app pack upgrade and gameplay remain unverified.
+
 ## 28 November: 0.8.13 released (Latest)
 
 Built from `e4fbf135` (#603) and published on Chris's instruction as the normal Latest release. Results by

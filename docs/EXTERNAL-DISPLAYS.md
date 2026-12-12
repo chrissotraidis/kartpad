@@ -78,3 +78,11 @@ now preserve one Metal view per window. macOS and iPhone/iPad simulator probes
 pass repeated descriptor recreation, presentation and teardown, with failing
 unpatched controls. tvOS probe compilation also passes. Full-game surface loss
 and physical external-output acceptance remain open; this does not close #100.
+
+## Application-scene filtering (11 December)
+
+`apple/ios/KartPadRuntimeOverlayHost.mm` now routes the chooser, ProMotion refresh-rate
+query, and stopped-game alert through `KartPadPrimaryApplicationWindowScene()`, preferring
+the active `UIWindowSceneSessionRoleApplication` scene over any external-display scene in
+`UIApplication.sharedApplication.connectedScenes`. Physical USB-C and AirPlay acceptance
+on iPhone/iPad remains open.

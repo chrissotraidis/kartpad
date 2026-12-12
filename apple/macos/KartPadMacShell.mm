@@ -830,6 +830,194 @@ static bool KPFullscreenAcrossNotch() {
   }
 }
 
+- (void)showGhostManager:(id)sender {
+  (void)sender;
+  while (true) {
+    NSPopUpButton *licenseChoices = [[NSPopUpButton alloc]
+        initWithFrame:NSMakeRect(0, 0, 260, 26) pullsDown:NO];
+    [licenseChoices addItemsWithTitles:@[
+      @"License 1", @"License 2", @"License 3", @"License 4"
+    ]];
+    NSAlert *manager = [NSAlert new];
+    manager.messageText = @"Time Trial Ghosts (.rkg)";
+    NSString *pendingNote = KartPadHasPendingGhost()
+        ? @"\n\nA staged .rkg ghost import is queued for the next launch." : @"";
+    manager.informativeText = [NSString stringWithFormat:
+        @"Export saved Time Trial ghosts as .rkg files or import a .rkg ghost into a license's downloaded slots (personal bests are preserved).%@",
+        pendingNote];
+    manager.accessoryView = licenseChoices;
+    [manager addButtonWithTitle:@"Import .rkg Ghost…"];
+    [manager addButtonWithTitle:@"Export .rkg Ghost…"];
+    if (KartPadHasPendingGhost()) {
+      [manager addButtonWithTitle:@"Cancel Pending Import"];
+    }
+    [manager addButtonWithTitle:@"Done"];
+    NSModalResponse response = [manager runModal];
+    const NSUInteger license = (NSUInteger)std::max<NSInteger>(0, licenseChoices.indexOfSelectedItem);
+    NSError *error = nil;
+    if (response == NSAlertFirstButtonReturn) {
+      NSOpenPanel *panel = NSOpenPanel.openPanel;
+      panel.title = @"Import .rkg Ghost";
+      panel.message = @"Choose a Mario Kart Wii .rkg ghost file.";
+      panel.prompt = @"Import";
+      panel.canChooseFiles = YES;
+      panel.canChooseDirectories = NO;
+      panel.allowsMultipleSelection = NO;
+      UTType *rkgType = [UTType typeWithFilenameExtension:@"rkg"
+                                         conformingToType:UTTypeData];
+      panel.allowedContentTypes = rkgType != nil ? @[rkgType] : @[UTTypeData];
+      if ([panel runModal] != NSModalResponseOK || panel.URL == nil) continue;
+      NSData *data = [NSData dataWithContentsOfURL:panel.URL options:0 error:&error];
+      if (data == nil || !KartPadStageOriginalGhost(data, license, &error)) {
+        [self showSimpleAlert:@"Ghost Import Failed"
+                      message:error.localizedDescription ?: @"The selected .rkg file could not be imported."];
+        continue;
+      }
+      [self showSimpleAlert:@"Ghost Import Scheduled"
+                    message:[NSString stringWithFormat:
+          @"The ghost will be added to License %lu's downloaded ghosts the next time KartPad launches. Personal bests are kept.",
+          (unsigned long)(license + 1)]];
+      continue;
+    }
+    if (response == NSAlertSecondButtonReturn) {
+      NSArray<NSDictionary<NSString *, id> *> *ghosts = KartPadOriginalGhosts(license, &error);
+      if (ghosts == nil) {
+        [self showSimpleAlert:@"Could Not Read Ghosts"
+                      message:error.localizedDescription ?: @"No readable Mario Kart Wii save was found for this license."];
+        continue;
+      }
+      if (ghosts.count == 0) {
+        [self showSimpleAlert:@"No Ghosts Found"
+                      message:[NSString stringWithFormat:@"License %lu has no saved Time Trial ghosts yet.",
+                               (unsigned long)(license + 1)]];
+        continue;
+      }
+      NSPopUpButton *ghostChoices = [[NSPopUpButton alloc]
+          initWithFrame:NSMakeRect(0, 0, 340, 26) pullsDown:NO];
+      for (NSDictionary<NSString *, id> *record in ghosts) {
+        [ghostChoices addItemWithTitle:record[@"name"] ?: @"Ghost"];
+      }
+      NSAlert *pick = [NSAlert new];
+      pick.messageText = @"Export .rkg Ghost";
+      pick.informativeText = @"Choose a ghost to save as a standard .rkg file.";
+      pick.accessoryView = ghostChoices;
+      [pick addButtonWithTitle:@"Export…"];
+      [pick addButtonWithTitle:@"Cancel"];
+      if ([pick runModal] != NSAlertFirstButtonReturn) continue;
+      NSInteger idx = ghostChoices.indexOfSelectedItem;
+      if (idx < 0 || (NSUInteger)idx >= ghosts.count) continue;
+      NSDictionary<NSString *, id> *chosen = ghosts[(NSUInteger)idx];
+      NSData *payload = chosen[@"data"];
+      NSSavePanel *savePanel = NSSavePanel.savePanel;
+      savePanel.title = @"Export .rkg Ghost";
+      NSString *safeName = [(chosen[@"name"] ?: @"ghost")
+          stringByReplacingOccurrencesOfString:@"/" withString:@"-"];
+      savePanel.nameFieldStringValue = [safeName stringByAppendingString:@".rkg"];
+      UTType *rkgType = [UTType typeWithFilenameExtension:@"rkg"
+                                         conformingToType:UTTypeData];
+      if (rkgType != nil) savePanel.allowedContentTypes = @[rkgType];
+      if ([savePanel runModal] != NSModalResponseOK || savePanel.URL == nil) continue;
+      if (![payload writeToURL:savePanel.URL options:NSDataWritingAtomic error:&error]) {
+        [self showSimpleAlert:@"Ghost Export Failed"
+                      message:error.localizedDescription ?: @"Could not write the .rkg file."];
+      } else {
+        [self showSimpleAlert:@"Ghost Exported"
+                      message:[NSString stringWithFormat:@"Saved %@.", savePanel.URL.lastPathComponent]];
+      }
+      continue;
+    }
+    if (KartPadHasPendingGhost() && response == NSAlertThirdButtonReturn) {
+      if (!KartPadCancelPendingGhost(&error)) {
+        [self showSimpleAlert:@"Could Not Cancel"
+                      message:error.localizedDescription ?: @"The pending ghost import could not be cleared."];
+      } else {
+        [self showSimpleAlert:@"Pending Ghost Cancelled"
+                      message:@"The staged .rkg import has been removed."];
+      }
+      continue;
+    }
+    return;
+  }
+}
+
+- (void)showSaveManager:(id)sender {
+  (void)sender;
+  while (true) {
+    NSPopUpButton *profileChoices = [[NSPopUpButton alloc]
+        initWithFrame:NSMakeRect(0, 0, 280, 26) pullsDown:NO];
+    [profileChoices addItemsWithTitles:@[ @"Original Mario Kart Wii", @"Retro Rewind" ]];
+    NSAlert *manager = [NSAlert new];
+    manager.messageText = @"Save Backup & Restore";
+    NSString *pendingNote = KartPadHasPendingSaveRestore()
+        ? @"\n\nA staged save restore is queued for the next launch." : @"";
+    manager.informativeText = [NSString stringWithFormat:
+        @"Export a backup of rksys.dat or stage a rksys.dat restore. Restores apply on the next launch with an automatic backup of your current save.%@",
+        pendingNote];
+    manager.accessoryView = profileChoices;
+    [manager addButtonWithTitle:@"Export Save…"];
+    [manager addButtonWithTitle:@"Restore Save…"];
+    if (KartPadHasPendingSaveRestore()) {
+      [manager addButtonWithTitle:@"Cancel Pending Restore"];
+    }
+    [manager addButtonWithTitle:@"Done"];
+    NSModalResponse response = [manager runModal];
+    NSString *profileId = profileChoices.indexOfSelectedItem == 1 ? @"retro_rewind" : @"original";
+    NSString *defaultFileName = profileChoices.indexOfSelectedItem == 1
+        ? @"KartPad-RetroRewind-rksys.dat" : @"KartPad-Original-rksys.dat";
+    NSError *error = nil;
+    if (response == NSAlertFirstButtonReturn) {
+      NSData *save = KartPadReadSave(profileId, &error);
+      if (save == nil) {
+        [self showSimpleAlert:@"Save Export Failed"
+                      message:error.localizedDescription ?: @"No rksys.dat save file was found for this game yet."];
+        continue;
+      }
+      NSSavePanel *savePanel = NSSavePanel.savePanel;
+      savePanel.title = @"Export Mario Kart Wii Save";
+      savePanel.nameFieldStringValue = defaultFileName;
+      if ([savePanel runModal] != NSModalResponseOK || savePanel.URL == nil) continue;
+      if (![save writeToURL:savePanel.URL options:NSDataWritingAtomic error:&error]) {
+        [self showSimpleAlert:@"Save Export Failed"
+                      message:error.localizedDescription ?: @"Could not write the save backup."];
+      } else {
+        [self showSimpleAlert:@"Save Exported"
+                      message:[NSString stringWithFormat:@"Saved %@.", savePanel.URL.lastPathComponent]];
+      }
+      continue;
+    }
+    if (response == NSAlertSecondButtonReturn) {
+      NSOpenPanel *panel = NSOpenPanel.openPanel;
+      panel.title = @"Restore Mario Kart Wii Save";
+      panel.message = @"Choose an rksys.dat save file.";
+      panel.prompt = @"Stage Restore";
+      panel.canChooseFiles = YES;
+      panel.canChooseDirectories = NO;
+      panel.allowsMultipleSelection = NO;
+      if ([panel runModal] != NSModalResponseOK || panel.URL == nil) continue;
+      NSData *data = [NSData dataWithContentsOfURL:panel.URL options:0 error:&error];
+      if (data == nil || !KartPadStageSaveRestore(profileId, data, &error)) {
+        [self showSimpleAlert:@"Save Restore Failed"
+                      message:error.localizedDescription ?: @"The selected file is not a valid rksys.dat save."];
+        continue;
+      }
+      [self showSimpleAlert:@"Save Restore Scheduled"
+                    message:@"Quit and reopen KartPad to apply this save. Your current rksys.dat will be backed up automatically first."];
+      continue;
+    }
+    if (KartPadHasPendingSaveRestore() && response == NSAlertThirdButtonReturn) {
+      if (!KartPadCancelSaveRestore(&error)) {
+        [self showSimpleAlert:@"Could Not Cancel"
+                      message:error.localizedDescription ?: @"The pending save restore could not be cleared."];
+      } else {
+        [self showSimpleAlert:@"Pending Restore Cancelled"
+                      message:@"The staged save restore has been removed."];
+      }
+      continue;
+    }
+    return;
+  }
+}
+
 - (void)toggleExperimentalWiimote:(NSMenuItem *)sender {
   NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
   const BOOL enabled = ![defaults boolForKey:KartPadExperimentalWiimoteDefaultsKey];
@@ -1021,6 +1209,28 @@ static bool KPFullscreenAcrossNotch() {
   [NSWorkspace.sharedWorkspace openURL:url];
 }
 
+- (void)showTextureReplacements:(id)sender {
+  (void)sender;
+  NSURL *url = [ApplicationSupportURL() URLByAppendingPathComponent:@"texture_replacements"
+                                                        isDirectory:YES];
+  [NSFileManager.defaultManager createDirectoryAtURL:url
+                         withIntermediateDirectories:YES
+                                          attributes:nil
+                                               error:nil];
+  [NSWorkspace.sharedWorkspace openURL:url];
+}
+
+- (void)showRetroRewindModsFolder:(id)sender {
+  (void)sender;
+  NSURL *url = [ApplicationSupportURL() URLByAppendingPathComponent:@"RetroRewindMods"
+                                                        isDirectory:YES];
+  [NSFileManager.defaultManager createDirectoryAtURL:url
+                         withIntermediateDirectories:YES
+                                          attributes:nil
+                                               error:nil];
+  [NSWorkspace.sharedWorkspace openURL:url];
+}
+
 - (void)showCache:(id)sender {
   (void)sender;
   NSURL *url = CacheURL();
@@ -1029,6 +1239,61 @@ static bool KPFullscreenAcrossNotch() {
                                           attributes:nil
                                                error:nil];
   [NSWorkspace.sharedWorkspace openURL:url];
+}
+
+- (void)clearShaderCache:(id)sender {
+  (void)sender;
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSString *root = CacheURL().path;
+  NSArray<NSString *> *driverBases = @[ @"dawn_cache.db", @"dawn_cache_wiicompiled.db" ];
+  NSArray<NSString *> *shaderBases = @[ @"pipeline_cache.db", @"pipeline_cache_wiicompiled.db" ];
+  NSArray<NSString *> *suffixes = @[ @"", @"-wal", @"-shm", @"-journal" ];
+  uint64_t (^measure)(NSArray<NSString *> *) = ^uint64_t(NSArray<NSString *> *bases) {
+    uint64_t total = 0;
+    for (NSString *base in bases) {
+      for (NSString *suffix in suffixes) {
+        NSDictionary *attrs = [fm attributesOfItemAtPath:[root stringByAppendingPathComponent:[base stringByAppendingString:suffix]] error:nil];
+        if (attrs != nil) total += [attrs fileSize];
+      }
+    }
+    return total;
+  };
+  NSString *(^formatBytes)(uint64_t) = ^NSString *(uint64_t bytes) {
+    if (bytes == 0) return @"Empty";
+    if (bytes < 1024ULL) return [NSString stringWithFormat:@"%llu B", (unsigned long long)bytes];
+    if (bytes < 1024ULL * 1024ULL) return [NSString stringWithFormat:@"%llu KB", (unsigned long long)((bytes + 512ULL) / 1024ULL)];
+    return [NSString stringWithFormat:@"%.1f MB", (double)bytes / (1024.0 * 1024.0)];
+  };
+  NSUInteger (^removeBases)(NSArray<NSString *> *) = ^NSUInteger(NSArray<NSString *> *bases) {
+    NSUInteger count = 0;
+    for (NSString *base in bases) {
+      for (NSString *suffix in suffixes) {
+        NSString *path = [root stringByAppendingPathComponent:[base stringByAppendingString:suffix]];
+        if ([fm fileExistsAtPath:path] && [fm removeItemAtPath:path error:nil]) count += 1;
+      }
+    }
+    return count;
+  };
+  NSAlert *alert = [[NSAlert alloc] init];
+  alert.messageText = @"Clear Shader Cache";
+  alert.informativeText = [NSString stringWithFormat:
+      @"Metal driver cache: %@\nRecorded shader list: %@\n\nClearing only the Metal driver cache forces clean shader recompilation while keeping your list of discovered shaders.",
+      formatBytes(measure(driverBases)), formatBytes(measure(shaderBases))];
+  [alert addButtonWithTitle:@"Clear Metal Cache"];
+  [alert addButtonWithTitle:@"Clear All Caches"];
+  [alert addButtonWithTitle:@"Cancel"];
+  NSModalResponse response = [alert runModal];
+  if (response == NSAlertFirstButtonReturn) {
+    NSUInteger removed = removeBases(driverBases);
+    self.settingsStatus.stringValue = removed > 0
+        ? [NSString stringWithFormat:@"Cleared Metal shader cache (%lu files). Quit and reopen KartPad to rebuild cleanly.", (unsigned long)removed]
+        : @"Metal shader cache is already empty.";
+  } else if (response == NSAlertSecondButtonReturn) {
+    NSUInteger removed = removeBases(driverBases) + removeBases(shaderBases);
+    self.settingsStatus.stringValue = removed > 0
+        ? [NSString stringWithFormat:@"Cleared all shader caches (%lu files). Quit and reopen KartPad to rebuild cleanly.", (unsigned long)removed]
+        : @"All shader caches are already empty.";
+  }
 }
 
 - (void)reportProblem:(id)sender {
@@ -1322,6 +1587,16 @@ static void InstallMenu() {
       keyEquivalent:@""];
   miis.target = Controller();
   [dataMenu addItem:miis];
+  NSMenuItem *ghosts = [[NSMenuItem alloc]
+      initWithTitle:@"Ghosts (.rkg)…" action:@selector(showGhostManager:)
+      keyEquivalent:@""];
+  ghosts.target = Controller();
+  [dataMenu addItem:ghosts];
+  NSMenuItem *saves = [[NSMenuItem alloc]
+      initWithTitle:@"Save Backup & Restore…" action:@selector(showSaveManager:)
+      keyEquivalent:@""];
+  saves.target = Controller();
+  [dataMenu addItem:saves];
   [dataMenu addItem:NSMenuItem.separatorItem];
   NSMenuItem *data = [[NSMenuItem alloc]
       initWithTitle:@"Show KartPad Data"
@@ -1434,8 +1709,15 @@ bool KartPadMacShellPrepareGameData(void) {
       NSLog(@"[KartPad] pending Mii changes were not applied: %@",
             miiError.localizedDescription);
     }
+    NSError *retroGhostError = nil;
+    if (!KartPadApplyPendingRetroGhost(&retroGhostError)) {
+      NSLog(@"[KartPad] pending Retro Rewind ghost changes were not applied: %@",
+            retroGhostError.localizedDescription);
+    }
     KartPadApplyExperimentalWiimotePreference();
     RuntimeConfigFile::EnsureConfigFile();
+    KPApplyMacSpeedSettings(KPReadVideoBoolSetting("thirty_fps_races", false),
+                            KPReadVideoBoolSetting("simpler_computer_karts", false));
     const RuntimeUserConfig initialConfig = RuntimeConfigFile::LoadConfigFile();
     const bool unconfigured = !initialConfig.dvdRoot && !initialConfig.retroRewindRoot;
     if (!hadConfig || unconfigured) {

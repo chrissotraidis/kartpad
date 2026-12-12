@@ -58,6 +58,9 @@ class KartPadActivity : SDLActivity() {
     private var touchSettingsDialog: AlertDialog? = null
     private var resetTouchLayoutDialog: AlertDialog? = null
     private var kartPadMenu: PopupWindow? = null
+    private var activityResumed = false
+    private var activityHasFocus = false
+    private var thermalMonitor: KartPadThermalMonitor? = null
     private var shaderPrecompilePlan: KartPadShaderPrecompile.LaunchPlan? = null
     private var shaderPrecompileController: KartPadShaderPrecompileController? = null
     private var shaderPrecompileOverlay: View? = null
@@ -176,7 +179,10 @@ class KartPadActivity : SDLActivity() {
         if (BuildConfig.GAME_RUNTIME) {
             RetroRewindInstallStorage.recoverForLaunch(filesDir, requestedRuntimeProfile())
             if (!identityStartupChecked) {
-                saveRestoreStartupError = KartPadSaveStorage.applyPending(filesDir)
+                saveRestoreStartupError = KartPadProfileTransfer.applyPending(filesDir) { code ->
+                    KartPadCountrySetting.setSavedCountry(this, code)
+                }
+                saveRestoreStartupError = saveRestoreStartupError ?: KartPadSaveStorage.applyPending(filesDir)
                 saveRestoreStartupError = saveRestoreStartupError ?: KartPadMiiStorage.applyPending(filesDir)
             }
             KartPadRuntimeResources.install(this)
@@ -238,6 +244,17 @@ class KartPadActivity : SDLActivity() {
                 }
             }, 8_000)
         nativeEnableActivityRecreation()
+        KartPadThermalScaler.setEnabled(KartPadTouchSettings.thermalAutoScale(this))
+        thermalMonitor = KartPadThermalMonitor(
+            context = this,
+            onFactorChanged = { applyDisplaySettings() },
+            onThermalNotice = { note ->
+                if (!isFinishing && activityResumed) {
+                    android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show()
+                }
+            },
+        )
+        applyDisplayRefreshMode()
         inputManager = getSystemService(InputManager::class.java)
         runDebugRetroRewindExtractionFixture()
         runDebugRetroRewindWorkerFixture()
@@ -506,10 +523,18 @@ class KartPadActivity : SDLActivity() {
             window.decorView.removeCallbacks(shaderPrecompilePoll)
             window.decorView.postDelayed(shaderPrecompilePoll, KartPadShaderPrecompile.POLL_INTERVAL_MS)
         }
+        activityResumed = true
+        KartPadThermalScaler.setEnabled(KartPadTouchSettings.thermalAutoScale(this))
+        thermalMonitor?.start()
+        applyDisplayRefreshMode()
+        syncGameState()
         hideGameSystemBars()
     }
 
     override fun onPause() {
+        activityResumed = false
+        thermalMonitor?.stop()
+        syncGameState()
         routedControllerButtons = 0
         KartPadDeviceRumble.setPaused(true)
         KartPadRuntimeHealth.stop()
@@ -558,6 +583,8 @@ class KartPadActivity : SDLActivity() {
         if (::motionSteering.isInitialized) {
             if (hasFocus) motionSteering.start() else motionSteering.stop()
         }
+        activityHasFocus = hasFocus
+        syncGameState()
         if (hasFocus) hideGameSystemBars()
     }
 
@@ -878,6 +905,10 @@ class KartPadActivity : SDLActivity() {
                 detail = KartPadPhoneAdviceDialog.menuDetail(this)) {
                 closeKartPadMenu { KartPadPhoneAdviceDialog.show(this) { showGpuDriverSettings() } }
             },
+            MenuRow("Check This Phone's Speed", R.drawable.ic_kartpad_speedometer,
+                detail = "Measure frame time, clocks and thermal state, with one-tap copy for reports") {
+                closeKartPadMenu(::showSpeedCheckDialog)
+            },
             MenuRow("30 FPS Races", R.drawable.ic_kartpad_speedometer,
                 switchOn = KartPadTouchSettings.thirtyFpsRaces(this),
                 detail = "Races at normal speed, drawn at 30 FPS. For devices that slow down. From the next race.") {
@@ -914,6 +945,10 @@ class KartPadActivity : SDLActivity() {
                     closeKartPadMenu(::showGpuDriverSettings)
                 }
             } else null,
+            MenuRow("Vulkan & Driver Options", R.drawable.ic_kartpad_display, submenu = true,
+                detail = vulkanOptionsMenuDetail()) {
+                closeKartPadMenu(::showVulkanOptionsMenu)
+            },
             MenuRow("HD Textures…", R.drawable.ic_kartpad_display,
                 detail = KartPadTextureReplacements.menuDetail(filesDir)) {
                 closeKartPadMenu(::showTextureReplacements)
@@ -944,6 +979,10 @@ class KartPadActivity : SDLActivity() {
             MenuRow("Player Identity…", R.drawable.ic_kartpad_mii) { closeKartPadMenu(::showPlayerIdentity) },
             MenuRow("Time Trial Ghosts (.rkg)…", R.drawable.ic_kartpad_folder) { closeKartPadMenu(::showGhostManager) },
             MenuRow("Manage Saves…", R.drawable.ic_kartpad_folder) { closeKartPadMenu(::showSaveManager) },
+            MenuRow("Transfer Full Profile…", R.drawable.ic_kartpad_folder,
+                detail = if (KartPadProfileTransfer.hasPending(filesDir)) "Pending import on restart" else "Saves, Miis, ratings and console identity") {
+                closeKartPadMenu(::showProfileTransfer)
+            },
             MenuRow("Manage Retro Rewind…", R.drawable.ic_kartpad_gobackward) { closeKartPadMenu { startActivity(Intent(this, RetroRewindInstallActivity::class.java)) } },
             MenuRow("Retro Rewind Music…", R.drawable.ic_kartpad_speaker) { closeKartPadMenu(::showRetroMusic) },
             MenuRow("Retro Rewind Mods…", R.drawable.ic_kartpad_folder,
@@ -958,6 +997,7 @@ class KartPadActivity : SDLActivity() {
         title: String,
         rows: List<MenuRow>,
         showBack: Boolean = false,
+        onBack: () -> Unit = ::showKartPadMenu,
     ) {
         kartPadMenu?.dismiss()
         val card = LinearLayout(this).apply {
@@ -978,7 +1018,7 @@ class KartPadActivity : SDLActivity() {
             setPadding(dp(18), 0, dp(18), 0)
             isClickable = showBack
             isFocusable = showBack
-            if (showBack) setOnClickListener { showKartPadMenu() }
+            if (showBack) setOnClickListener { onBack() }
         }
         card.addView(heading, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1017,9 +1057,15 @@ class KartPadActivity : SDLActivity() {
             isOutsideTouchable = true
             elevation = dp(12).toFloat()
             setBackgroundDrawable(GradientDrawable().apply { setColor(Color.TRANSPARENT) })
-            setOnDismissListener { if (kartPadMenu === this) kartPadMenu = null }
+            setOnDismissListener {
+                if (kartPadMenu === this) {
+                    kartPadMenu = null
+                    syncGameState()
+                }
+            }
             showAtLocation(mLayout, Gravity.TOP or Gravity.END, popupEnd, popupTop)
         }
+        syncGameState()
     }
 
     private fun kartPadMenuRow(row: MenuRow): View = LinearLayout(this).apply {
@@ -1204,6 +1250,7 @@ class KartPadActivity : SDLActivity() {
 
     private fun restartToGameSelector() {
         KartPadNativeRuntime.markStarted(filesDir)
+        KartPadGpuDriverSettings.markStarted(this)
         kartPadOverlay.clearTouchInput()
         val chooser = Intent(this, KartPadChooserActivity::class.java).apply {
             putExtra(KartPadChooserActivity.EXTRA_SKIP_PREFERRED_GAME, true)
@@ -1221,16 +1268,170 @@ class KartPadActivity : SDLActivity() {
         )
     }
 
+    private fun vulkanOptionsMenuDetail(): String {
+        val parts = mutableListOf<String>()
+        if (KartPadVulkanOptions.skipUnreadyPipelines(filesDir)) parts += "Async shaders"
+        if (KartPadTouchSettings.matchDisplayRefresh(this)) {
+            val hz = KartPadDisplayRefresh.targetFps(KartPadTouchSettings.activeFrameInterpolationFps(this))
+            parts += "${hz} Hz lock"
+        }
+        if (KartPadTouchSettings.thermalAutoScale(this)) parts += "Auto-cool"
+        return if (parts.isEmpty()) "Vulkan pipelines, display refresh, thermal scaling and shader cache"
+        else parts.joinToString(" · ")
+    }
+
+    /** Android-only Vulkan, display pacing, thermal scaling and shader cache options. */
+    private fun showVulkanOptionsMenu(): Unit = showKartPadMenuPage(
+        "Vulkan & Driver Options", listOfNotNull(
+            MenuRow("Skip Unready Shaders", R.drawable.ic_kartpad_speedometer,
+                switchOn = KartPadVulkanOptions.skipUnreadyPipelines(filesDir),
+                detail = "Avoids Vulkan shader stutter by compiling new objects in the background. Turn off if objects pop in.") {
+                val next = !KartPadVulkanOptions.skipUnreadyPipelines(filesDir)
+                KartPadVulkanOptions.setSkipUnreadyPipelines(filesDir, next)
+                if (BuildConfig.GAME_RUNTIME) nativeApplySkipUnreadyPipelines(next)
+                showVulkanOptionsMenu()
+            },
+            MenuRow("Disable Wii Copy Filter", R.drawable.ic_kartpad_display,
+                switchOn = KartPadVulkanOptions.disableCopyFilter(filesDir),
+                detail = "Sharper picture without the Wii's vertical blur filter. Turn off for softer original output.") {
+                val next = !KartPadVulkanOptions.disableCopyFilter(filesDir)
+                KartPadVulkanOptions.setDisableCopyFilter(filesDir, next)
+                if (BuildConfig.GAME_RUNTIME) nativeApplyDisableCopyFilter(next)
+                showVulkanOptionsMenu()
+            },
+            MenuRow("Match Display Refresh Rate", R.drawable.ic_kartpad_display,
+                switchOn = KartPadTouchSettings.matchDisplayRefresh(this),
+                detail = "Locks 120 Hz screens to 60 Hz (or 120 Hz on 120 FPS Races) to reduce heat and pacing jitter.") {
+                KartPadTouchSettings.setMatchDisplayRefresh(this, !KartPadTouchSettings.matchDisplayRefresh(this))
+                applyDisplayRefreshMode()
+                showVulkanOptionsMenu()
+            },
+            MenuRow("Sustained Performance", R.drawable.ic_kartpad_speedometer,
+                switchOn = KartPadTouchSettings.sustainedPerformance(this),
+                detail = "Asks Android for steady clocks over long sessions instead of burst-then-throttle.") {
+                KartPadTouchSettings.setSustainedPerformance(this, !KartPadTouchSettings.sustainedPerformance(this))
+                applyDisplayRefreshMode()
+                showVulkanOptionsMenu()
+            },
+            MenuRow("Thermal Resolution Scaling", R.drawable.ic_kartpad_speedometer,
+                switchOn = KartPadTouchSettings.thermalAutoScale(this),
+                detail = KartPadThermalScaler.menuDetail(KartPadTouchSettings.thermalAutoScale(this))) {
+                val next = !KartPadTouchSettings.thermalAutoScale(this)
+                KartPadTouchSettings.setThermalAutoScale(this, next)
+                val factorChanged = KartPadThermalScaler.setEnabled(next)
+                thermalMonitor?.refreshPolling()
+                if (factorChanged) applyDisplaySettings()
+                showVulkanOptionsMenu()
+            },
+            MenuRow("Vulkan Shader Cache…", R.drawable.ic_kartpad_trash,
+                detail = KartPadVulkanOptions.cacheMenuDetail(cacheDir)) {
+                closeKartPadMenu(::showClearShaderCacheDialog)
+            },
+            if (KartPadNativeRuntime.isLikelyAdreno() || KartPadGpuDriverSettings.selectedName(this) != null) {
+                MenuRow("GPU Driver…", R.drawable.ic_kartpad_display,
+                    detail = KartPadGpuDriverSettings.menuDetail(this)) {
+                    closeKartPadMenu(::showGpuDriverSettings)
+                }
+            } else null,
+            MenuRow("Character Graphics Test…", R.drawable.ic_kartpad_display,
+                detail = KartPadCharacterGraphicsTest.mode(this).label) {
+                closeKartPadMenu { KartPadCharacterGraphicsTestDialog.show(this) }
+            },
+        ), showBack = true, onBack = ::showGraphicsMenu,
+    )
+
+    private fun showClearShaderCacheDialog() {
+        val stats = KartPadVulkanOptions.inspectCaches(cacheDir)
+        val message = "Vulkan driver cache: ${KartPadVulkanOptions.formatBytes(stats.vulkanBytes)}\n" +
+            "Recorded shader list: ${KartPadVulkanOptions.formatBytes(stats.shaderListBytes)}\n\n" +
+            "Clearing only the Vulkan driver cache forces clean shader recompilation for your current driver while keeping your list of discovered shaders."
+        AlertDialog.Builder(this)
+            .setTitle("Clear Vulkan Shader Cache")
+            .setMessage(message)
+            .setPositiveButton("Clear Vulkan Cache") { _, _ ->
+                val count = KartPadVulkanOptions.clearVulkanDriverCache(cacheDir)
+                val note = if (count > 0) "Cleared Vulkan driver cache ($count files). Restart to rebuild cleanly."
+                else "Vulkan driver cache is already empty."
+                android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show()
+            }
+            .setNeutralButton("Clear All Caches") { _, _ ->
+                val count = KartPadVulkanOptions.clearAllShaderCaches(cacheDir, filesDir)
+                val note = if (count > 0) "Cleared all shader caches ($count files). Restart to rebuild cleanly."
+                else "All shader caches are already empty."
+                android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun applyDisplayRefreshMode() {
+        KartPadDisplayRefresh.apply(
+            activity = this,
+            matchDisplayRefresh = KartPadTouchSettings.matchDisplayRefresh(this),
+            activeFrameInterpolationFps = KartPadTouchSettings.activeFrameInterpolationFps(this),
+            sustainedPerformance = KartPadTouchSettings.sustainedPerformance(this),
+        )
+    }
+
     private fun applyDisplaySettings() {
+        val effectiveScale = KartPadThermalScaler.effectiveScale(KartPadTouchSettings.resolutionScale(this))
         nativeApplyDisplaySettings(
             KartPadTouchSettings.showFps(this),
             KartPadTouchSettings.fpsSize(this),
             KartPadTouchSettings.aspectMode(this),
-            KartPadTouchSettings.resolutionScale(this),
+            effectiveScale,
         )
         if (BuildConfig.GAME_RUNTIME) nativeApplyThirtyFpsRaces(KartPadTouchSettings.thirtyFpsRaces(this))
         if (BuildConfig.GAME_RUNTIME) nativeApplySimplerComputerKarts(KartPadTouchSettings.simplerComputerKarts(this))
         if (BuildConfig.GAME_RUNTIME) nativeApplyFrameInterpolation(KartPadTouchSettings.activeFrameInterpolationFps(this))
+        if (BuildConfig.GAME_RUNTIME) nativeApplySkipUnreadyPipelines(KartPadVulkanOptions.skipUnreadyPipelines(filesDir))
+        if (BuildConfig.GAME_RUNTIME) nativeApplyDisableCopyFilter(KartPadVulkanOptions.disableCopyFilter(filesDir))
+        applyDisplayRefreshMode()
+        (mSurface as? KartPadSurface)?.refreshFrameRate()
+    }
+
+    /** One-tap speed summary from live/recent telemetry (#339, #576, #609, #566). */
+    private fun showSpeedCheckDialog() {
+        val liveFps = if (BuildConfig.GAME_RUNTIME) runCatching { nativeRaceFramesPerSecond() }.getOrNull()?.takeIf { it > 0f } else null
+        val snapshot = KartPadSpeedCheck.evaluate(
+            filesDir = filesDir,
+            deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}",
+            appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+            speedPresetLabel = KartPadTouchSettings.speedPreset(this)?.label ?: KartPadSpeedPreset.CUSTOM_LABEL,
+            engineLabel = KartPadNativeRuntime.label(filesDir),
+            driverLabel = KartPadGpuDriverSettings.menuDetail(this),
+            resolutionScale = KartPadTouchSettings.resolutionScale(this),
+            thirtyFpsRaces = KartPadTouchSettings.thirtyFpsRaces(this),
+            simplerKarts = KartPadTouchSettings.simplerComputerKarts(this),
+            liveRaceFps = liveFps,
+        )
+        val builder = AlertDialog.Builder(this)
+            .setTitle("Phone Speed Check")
+            .setMessage(snapshot.detail)
+            .setPositiveButton("Copy Result") { _, _ ->
+                val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(
+                    android.content.ClipData.newPlainText("KartPad Speed Check", snapshot.clipboardLine),
+                )
+                android.widget.Toast.makeText(this, "Speed check result copied.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            .setNegativeButton("Done", null)
+        if (snapshot.recommendation == KartPadSpeedCheck.Recommendation.SMOOTHEST &&
+            KartPadTouchSettings.speedPreset(this) != KartPadSpeedPreset.SMOOTHEST) {
+            builder.setNeutralButton("Use Smoothest") { _, _ ->
+                KartPadTouchSettings.setSpeedPreset(this, KartPadSpeedPreset.SMOOTHEST)
+                applyDisplaySettings()
+                android.widget.Toast.makeText(this, "Speed set to Smoothest.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        } else if (snapshot.recommendation == KartPadSpeedCheck.Recommendation.BALANCED &&
+            KartPadTouchSettings.speedPreset(this) == KartPadSpeedPreset.BEST_QUALITY) {
+            builder.setNeutralButton("Use Balanced") { _, _ ->
+                KartPadTouchSettings.setSpeedPreset(this, KartPadSpeedPreset.BALANCED)
+                applyDisplaySettings()
+                android.widget.Toast.makeText(this, "Speed set to Balanced.", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        builder.show()
     }
 
     /** Shown once, after a race that ran mostly below 50 FPS; see KartPadSlowRaceOffer. */
@@ -2756,8 +2957,108 @@ class KartPadActivity : SDLActivity() {
             .show()
     }
 
+    private fun showProfileTransfer() {
+        val hasPending = KartPadProfileTransfer.hasPending(filesDir)
+        val actions = mutableListOf(
+            "Export Full Profile (.zip)…",
+            "Import Full Profile (.zip)…",
+        )
+        if (hasPending) actions += "Cancel Pending Profile Import"
+        AlertDialog.Builder(this)
+            .setTitle("Transfer Full Profile")
+            .setItems(actions.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> AlertDialog.Builder(this)
+                        .setTitle("Export Full Profile")
+                        .setMessage("Exports your console identity (serial), Mii database, Original and Retro Rewind saves, Retro ratings, and country into one private .zip so you can move to another KartPad device without the different-serial or country-changed screens. Never share this file publicly.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Export…") { _, _ ->
+                            val stamp = java.text.SimpleDateFormat("yyyyMMdd", java.util.Locale.US).format(java.util.Date())
+                            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "application/zip"
+                                putExtra(Intent.EXTRA_TITLE, "KartPad-profile-$stamp.zip")
+                            }, REQUEST_EXPORT_PROFILE)
+                        }.show()
+                    1 -> AlertDialog.Builder(this)
+                        .setTitle("Import Full Profile")
+                        .setMessage("Choose a KartPad profile .zip exported from another KartPad device (Android, iPhone, or iPad). Existing saves, Miis, ratings, and console identity will be backed up automatically and replaced on the next full restart.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Choose .zip…") { _, _ ->
+                            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                            }, REQUEST_IMPORT_PROFILE)
+                        }.show()
+                    else -> runCatching { KartPadProfileTransfer.cancelPending(filesDir) }
+                        .onSuccess {
+                            showParityBoundary("Profile Import Cancelled", "The staged profile import was removed. Existing saves and console identity stay unchanged.")
+                        }
+                        .onFailure { error ->
+                            showParityBoundary("Cancel Failed", error.message ?: "The staged profile import could not be cancelled.")
+                        }
+                }
+            }
+            .setNegativeButton("Done", null)
+            .show()
+    }
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQUEST_EXPORT_PROFILE || requestCode == REQUEST_IMPORT_PROFILE) {
+            if (resultCode != RESULT_OK) return
+            val uri = data?.data ?: return
+            val exporting = requestCode == REQUEST_EXPORT_PROFILE
+            val progress = AlertDialog.Builder(this)
+                .setTitle(if (exporting) "Exporting Profile…" else "Validating Profile…")
+                .setMessage(if (exporting) "Packaging saves, Miis and console identity…" else "Checking checksums and staging profile backup…")
+                .setCancelable(false)
+                .show()
+            Thread {
+                val result = runCatching {
+                    if (exporting) {
+                        val country = KartPadCountrySetting.savedCode(this) ?: KartPadCountrySetting.current(this)
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            KartPadProfileTransfer.exportToStream(filesDir, out, countryCode = country)
+                        } ?: error("The destination file could not be opened.")
+                    } else {
+                        val conflicting = KartPadSaveStorage.hasPending(filesDir) ||
+                            KartPadIdentityStorage.hasPending(filesDir) ||
+                            KartPadMiiStorage.hasPending(filesDir)
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            KartPadProfileTransfer.stageImportFromStream(filesDir, input, hasConflictingPending = conflicting)
+                        } ?: error("The selected profile backup could not be opened.")
+                    }
+                }
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    progress.dismiss()
+                    result.onSuccess { summary ->
+                        if (summary is KartPadProfileTransfer.ExportSummary) {
+                            val included = summary.components.mapNotNull { KartPadProfileTransfer.COMPONENT_LABELS[it] }.joinToString("\n• ", prefix = "• ")
+                            showParityBoundary(
+                                "Profile Exported",
+                                "Saved your KartPad profile backup (${summary.components.size} items):\n$included\n\nKeep this file private.",
+                            )
+                        } else if (summary is KartPadProfileTransfer.StagedSummary) {
+                            val included = summary.components.mapNotNull { KartPadProfileTransfer.COMPONENT_LABELS[it] }.joinToString("\n• ", prefix = "• ")
+                            AlertDialog.Builder(this)
+                                .setTitle("Profile Ready to Apply")
+                                .setMessage("Validated and staged:\n$included\n\nFully close and reopen KartPad now to apply. Your current saves and console identity will be backed up automatically.")
+                                .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                                .setNegativeButton("Later", null)
+                                .show()
+                        }
+                    }.onFailure { error ->
+                        showParityBoundary(
+                            if (exporting) "Profile Export Failed" else "Profile Import Failed",
+                            error.message ?: "No files were changed.",
+                        )
+                    }
+                }
+            }.start()
+            return
+        }
         if (requestCode == REQUEST_IMPORT_RETRO_GHOST || requestCode == REQUEST_EXPORT_RETRO_GHOST) {
             val selected = retroGhostSelection
             retroGhostSelection = null
@@ -3723,6 +4024,7 @@ class KartPadActivity : SDLActivity() {
         shaderPrecompileOverlay = scrim
         shaderPrecompileProgress = bar
         shaderPrecompileStatus = status
+        syncGameState()
         window.decorView.postDelayed(shaderPrecompilePoll, KartPadShaderPrecompile.POLL_INTERVAL_MS)
     }
 
@@ -3755,6 +4057,28 @@ class KartPadActivity : SDLActivity() {
             shaderPrecompileOverlay = null
             shaderPrecompileProgress = null
             shaderPrecompileStatus = null
+            syncGameState()
+        }
+    }
+
+    private fun syncGameState() {
+        if (!BuildConfig.GAME_RUNTIME) return
+        val precompiling = shaderPrecompileOverlay?.visibility == View.VISIBLE &&
+            shaderPrecompileController?.phase != KartPadShaderPrecompileController.Phase.DONE
+        val menuOpen = kartPadMenu != null
+        val editingLayout = ::editorBar.isInitialized && editorBar.visibility == View.VISIBLE
+        val phase = KartPadGameState.phaseFor(
+            resumed = activityResumed,
+            hasFocus = activityHasFocus,
+            precompilingShaders = precompiling,
+            menuOpen = menuOpen,
+            editingLayout = editingLayout,
+        )
+        KartPadGameState.update(this, phase)
+        if (phase.uninterruptible) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -3765,6 +4089,8 @@ class KartPadActivity : SDLActivity() {
     private external fun nativeApplySoundLevels(music: Float, sounds: Float)
     private external fun nativeIsBloomDisabled(): Boolean
     private external fun nativeApplyFrameInterpolation(fps: Int)
+    private external fun nativeApplySkipUnreadyPipelines(enabled: Boolean)
+    private external fun nativeApplyDisableCopyFilter(disabled: Boolean)
     private external fun nativeSetBloomDisabled(disabled: Boolean): Boolean
     private external fun nativeApplyThirtyFpsRaces(enabled: Boolean)
     private external fun nativeApplySimplerComputerKarts(enabled: Boolean)
@@ -3809,6 +4135,8 @@ class KartPadActivity : SDLActivity() {
         private const val REQUEST_IMPORT_RETRO_MOD_FILES = 4_326
         private const val REQUEST_EXPORT_RETRO_GHOST = 4_327
         private const val REQUEST_IMPORT_RETRO_GHOST = 4_328
+        private const val REQUEST_EXPORT_PROFILE = 4_329
+        private const val REQUEST_IMPORT_PROFILE = 4_330
         private val FPS_SIZE_LABELS = arrayOf("Small", "Medium", "Large")
         private val ASPECT_LABELS = arrayOf("Original 4:3", "16:9 (Experimental)", "Fill Screen (Experimental)")
         private val RESOLUTION_LABELS =

@@ -48,8 +48,9 @@ Downloads. You can copy those prepared files into a local folder you will keep:
 2. Copy `private/self-build/disc` to your chosen location. When KartPad asks
    for Original game data, select that copied `disc` folder; it contains
    `files` and `sys`, just like Dolphin's `DATA` folder.
-3. For Retro Rewind 6.13.5 (KartPad 0.8.8 and later), also copy the whole
-   `private/builder/retro-rewind-downloads/6.13.5-extracted` folder there.
+3. For KartPad 0.8.14, also copy the whole
+   `private/builder/retro-rewind-downloads/6.14.0-extracted` folder there.
+   KartPad 0.8.8 through 0.8.13 use the corresponding `6.13.5-extracted` folder.
    In KartPad, choose **Data → Choose Retro Rewind Data…** and select the
    `RetroRewind6` folder inside your copy. Then follow the game-switching
    steps below.
@@ -88,8 +89,8 @@ to restore the Mac option.
 ## Retro Rewind
 
 The Mac app doesn't download Retro Rewind. You can reuse PadMint's prepared
-files above, or download and extract the official Retro Rewind 6.13.5 full
-pack (`6.13.5-full.zip`), then choose **Data → Choose Retro Rewind Data…** and select
+files above, or download and extract the official Retro Rewind full pack
+(`6.14.0-full.zip` for KartPad 0.8.14), then choose **Data → Choose Retro Rewind Data…** and select
 its `RetroRewind6` folder. Choose **Game → Retro Rewind**, quit and reopen
 KartPad. **Game → Original Mario Kart Wii** and reopening switches back.
 

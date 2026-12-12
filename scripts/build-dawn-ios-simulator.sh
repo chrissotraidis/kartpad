@@ -52,7 +52,12 @@ if [[ ! -x "${host_build_dir}/protoc" ]]; then
   cmake --build "${host_build_dir}" --target protoc --parallel 4
 fi
 
+# Dawn includes __FILE__ in diagnostics. Give source and generated files stable
+# names so the Simulator archive can be reproduced in any checkout.
+prefix_flags="-ffile-prefix-map=\"${source_dir}\"=/src/dawn -ffile-prefix-map=\"${simulator_build_dir}\"=/build/dawn"
 cmake -S "${source_dir}" -B "${simulator_build_dir}" -G Ninja \
+  -DCMAKE_C_FLAGS="${prefix_flags}" \
+  -DCMAKE_CXX_FLAGS="${prefix_flags}" \
   -C "${source_dir}/.github/workflows/dawn-ci.cmake" \
   -C "${repo_root}/cmake/dawn-kartpad-ci.cmake" \
   -DCMAKE_BUILD_TYPE=Release \

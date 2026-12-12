@@ -38,8 +38,10 @@ extern "C" void RuntimeSetThirtyFpsRaces(bool enabled) noexcept;
 extern "C" void RuntimeSetLowDetailComputerKarts(bool enabled) noexcept;
 // Race frame rate, -1 outside races where 30 FPS Races applies (frame_rate_lock.cpp, in this library).
 extern "C" float RuntimeRaceFramesPerSecond() noexcept;
-// Frame interpolation in Aurora (both graphics engines link it into this library).
+// Frame interpolation & Vulkan pipeline/copy-filter options in Aurora (exported by both engines).
 extern "C" void aurora_set_frame_interpolation_fps(uint32_t targetFps);
+extern "C" void aurora_set_skip_unready_pipelines(bool enabled);
+extern "C" void aurora_set_disable_copy_filter(bool disabled);
 // Shader pipeline prewarm inspection & scene replay (exported by both aurora-main and aurora-wiicompiled).
 struct AuroraStatsHeader {
   uint32_t queuedPipelines;
@@ -125,6 +127,24 @@ Java_dev_kartpad_android_KartPadActivity_nativeApplyFrameInterpolation(
   const uint32_t target = fps == 120 ? 120u : 0u;
   aurora_set_frame_interpolation_fps(target);
   std::printf("[KartPadFrameRate] frame_interpolation_fps=%u\n", target);
+  std::fflush(stdout);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_kartpad_android_KartPadActivity_nativeApplySkipUnreadyPipelines(
+    JNIEnv*, jobject, jboolean enabled) {
+  const bool value = enabled == JNI_TRUE;
+  aurora_set_skip_unready_pipelines(value);
+  std::printf("[KartPadVulkan] skip_unready_pipelines=%s\n", value ? "on" : "off");
+  std::fflush(stdout);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_kartpad_android_KartPadActivity_nativeApplyDisableCopyFilter(
+    JNIEnv*, jobject, jboolean disabled) {
+  const bool value = disabled == JNI_TRUE;
+  aurora_set_disable_copy_filter(value);
+  std::printf("[KartPadVulkan] disable_copy_filter=%s\n", value ? "on" : "off");
   std::fflush(stdout);
 }
 

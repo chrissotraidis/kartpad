@@ -6,6 +6,7 @@
 #import "KartPadRetroRewindInstaller.h"
 #import "SunPadDiagnostics.h"
 #import "SunPadSettings.h"
+#include "../mobile/KartPadDsuController.inc.mm"
 
 #import <CommonCrypto/CommonDigest.h>
 #import <GameController/GameController.h>
@@ -176,7 +177,7 @@ BOOL KartPadTVHasExtendedController() {
   for (GCController *controller in GCController.controllers) {
     if (controller.extendedGamepad != nil) return YES;
   }
-  return NO;
+  return [KartPadDsuController sharedController].isConnected;
 }
 
 UIButton *KartPadTVButton(NSString *title, UIColor *color,
@@ -328,9 +329,91 @@ UIButton *KartPadTVButton(NSString *title, UIColor *color,
   UIButton *multiplayer = KartPadTVButton(@"Multiplayer…", UIColor.systemGrayColor, ^{
     [weakSelf showMultiplayer];
   });
-  [self.root showStatus:
-      @"Choose a mode. An Extended Gamepad is required for gameplay."
-                    buttons:@[original, retro, multiplayer]];
+  UIButton *dsu = KartPadTVButton(@"DSU Motion…", UIColor.systemIndigoColor, ^{
+    [weakSelf showDsuSettings];
+  });
+  NSString *dsuNote = [KartPadDsuController sharedController].enabled
+      ? [NSString stringWithFormat:@"\nDSU Motion Controller: %@",
+         [[KartPadDsuController sharedController] statusSummary]]
+      : @"";
+  [self.root showStatus:[NSString stringWithFormat:
+      @"Choose a mode. An Extended Gamepad or connected DSU phone controller is required for gameplay.%@",
+      dsuNote]
+                    buttons:@[original, retro, multiplayer, dsu]];
+}
+
+- (void)showDsuSettings {
+  KartPadDsuController *dsu = [KartPadDsuController sharedController];
+  UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"DSU Motion Controller (Experimental)"
+      message:[NSString stringWithFormat:
+          @"Status: %@\n\nConnect a Cemuhook / DSU phone app (such as MotionSource or DSUController) on the same Wi-Fi network to steer Player 1 by tilting your phone.",
+          [dsu statusSummary]]
+      preferredStyle:UIAlertControllerStyleAlert];
+  __weak KartPadTVLaunchHost *weakSelf = self;
+  [sheet addAction:[UIAlertAction actionWithTitle:dsu.enabled ? @"Turn Off DSU Controller" : @"Turn On DSU Controller"
+      style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    (void)action;
+    dsu.enabled = !dsu.enabled;
+    if (dsu.enabled) [dsu start];
+    [weakSelf showGameDataState];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Server Address & Port…"
+      style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    (void)action;
+    [weakSelf showDsuEndpointEditor];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Slot: %ld (Cycle 0–3)", (long)dsu.padSlot]
+      style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    (void)action;
+    dsu.padSlot = (dsu.padSlot + 1) % 4;
+    [weakSelf showDsuSettings];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:dsu.inverted ? @"Invert Tilt: On" : @"Invert Tilt: Off"
+      style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    (void)action;
+    dsu.inverted = !dsu.inverted;
+    [weakSelf showDsuSettings];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Recenter Tilt"
+      style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    (void)action;
+    [dsu recenter];
+    [weakSelf showGameDataState];
+  }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Back" style:UIAlertActionStyleCancel handler:nil]];
+  [self presentMultiplayerAlert:sheet];
+}
+
+- (void)showDsuEndpointEditor {
+  KartPadDsuController *dsu = [KartPadDsuController sharedController];
+  UIAlertController *editor = [UIAlertController alertControllerWithTitle:@"DSU Server Address"
+      message:@"Enter the IPv4 address and UDP port shown by your phone's DSU / Cemuhook app (default port 26760)."
+      preferredStyle:UIAlertControllerStyleAlert];
+  [editor addTextFieldWithConfigurationHandler:^(UITextField *field) {
+    field.text = dsu.serverHost;
+    field.placeholder = @"192.168.1.50";
+    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    field.autocorrectionType = UITextAutocorrectionTypeNo;
+  }];
+  [editor addTextFieldWithConfigurationHandler:^(UITextField *field) {
+    field.text = [NSString stringWithFormat:@"%ld", (long)dsu.serverPort];
+    field.placeholder = @"26760";
+    field.keyboardType = UIKeyboardTypeNumberPad;
+  }];
+  __weak KartPadTVLaunchHost *weakSelf = self;
+  [editor addAction:[UIAlertAction actionWithTitle:@"Save"
+      style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    (void)action;
+    NSString *host = editor.textFields.count > 0 ? editor.textFields[0].text : @"";
+    NSInteger port = editor.textFields.count > 1 ? editor.textFields[1].text.integerValue : 26760;
+    dsu.serverHost = host;
+    dsu.serverPort = port > 0 ? port : 26760;
+    dsu.enabled = YES;
+    [dsu start];
+    [weakSelf showGameDataState];
+  }]];
+  [editor addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+  [self presentMultiplayerAlert:editor];
 }
 
 - (void)presentMultiplayerAlert:(UIAlertController *)alert {
@@ -412,12 +495,15 @@ UIButton *KartPadTVButton(NSString *title, UIColor *color,
       });
     }];
   });
+  UIButton *dsu = KartPadTVButton(@"DSU Motion…", UIColor.systemIndigoColor, ^{
+    [weakSelf showDsuSettings];
+  });
   UIButton *back = KartPadTVButton(@"Back", UIColor.systemGrayColor, ^{
     [weakSelf showGameDataState];
   });
   [self.root showStatus:
-      @"Connect an Extended Gamepad in Apple TV Settings. The Siri Remote can operate setup screens, but it is not a supported racing controller."
-                    buttons:@[discover, back]];
+      @"Connect an Extended Gamepad in Apple TV Settings, or enable a DSU Motion Controller phone app on the same Wi-Fi network. The Siri Remote can operate setup screens, but it is not a supported racing controller."
+                    buttons:@[discover, dsu, back]];
 }
 
 - (void)finishWithRetroRewind:(BOOL)retroRewind {
@@ -561,6 +647,7 @@ UIButton *KartPadTVButton(NSString *title, UIColor *color,
   self.window.rootViewController = self.root;
   [self.window makeKeyAndVisible];
   [self.root loadViewIfNeeded];
+  [[KartPadDsuController sharedController] start];
   [self showGameDataState];
   while (!self.finished) {
     @autoreleasepool {
@@ -597,9 +684,11 @@ extern "C" void KartPadMobileRuntimeHostInstall(void *sdlWindow) {
   (void)sdlWindow;
   gKartPadTVRuntimeActive = YES;
   [[KartPadPhysicalControllers sharedControllers] start];
+  [[KartPadDsuController sharedController] start];
 }
 
 extern "C" void KartPadMobileRuntimeHostUninstall() {
+  [[KartPadDsuController sharedController] stop];
   [[KartPadPhysicalControllers sharedControllers] stop];
   gKartPadTVRuntimeActive = NO;
 }
@@ -620,7 +709,8 @@ extern "C" bool KartPadMobileReadClassicInput(
 }
 
 extern "C" bool KartPadMobileIsControllerConnected(unsigned int player) {
-  return [[KartPadPhysicalControllers sharedControllers] isPlayerConnected:player];
+  if ([[KartPadPhysicalControllers sharedControllers] isPlayerConnected:player]) return true;
+  return player == 0 && [KartPadDsuController sharedController].isConnected;
 }
 
 extern "C" bool KartPadMobileReadClassicInputForPlayer(
@@ -628,8 +718,11 @@ extern "C" bool KartPadMobileReadClassicInputForPlayer(
   if (snapshot == nullptr || !gKartPadTVRuntimeActive || player >= 4) return false;
   SunPadInputState source{};
   [[KartPadPhysicalControllers sharedControllers] consumePlayer:player state:&source];
-  const KartPadClassicInputState adapted =
+  KartPadClassicInputState adapted =
       kartpad::mobile::AdaptSunPadInput(source);
+  if (player == 0) {
+    [[KartPadDsuController sharedController] mergeIntoClassicInput:adapted];
+  }
   snapshot->buttons = adapted.buttons;
   snapshot->leftStickX = std::clamp(static_cast<float>(adapted.leftStickX) / 127.0f,
                                    -1.0f, 1.0f);

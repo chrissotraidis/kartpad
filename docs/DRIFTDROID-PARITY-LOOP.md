@@ -149,6 +149,17 @@ speedup shows up at once.
 
 Newest first. One entry per iteration: goal, change, numbers, PR, next step.
 
+- **11 December (Wave 3, PR #623).** Full Vulkan & driver audit against DriftDroid v1.4.1 (`63d48fa`):
+  - **Already matched/ahead in KartPad:** `vulkan_monolithic_pipeline_cache` + `PerformIdleTasks`, Release `skip_validation`/`disable_robustness` (with diagnostic override), PowerVR 14-variable Dawn patch (`804d37929acc`), optional `VK_EXT_debug_utils` Dawn fix (from 0.5.0), non-Qualcomm custom driver Adreno workaround suppression, and `adrenotools` 2-crash auto-fallback + status reporting.
+  - **Implemented in KartPad Android (P6 + driver submenu):**
+    - `KartPadDisplayRefresh.kt` (`preferredDisplayModeId` 60 Hz / 120 Hz matching + `window.setSustainedPerformanceMode`, adapted from DriftDroid `MainActivity.kt`, GPL-3.0).
+    - `KartPadThermalScaler.kt` (opt-in `PowerManager.getThermalHeadroom(0)` stepped resolution scaling `1.0 → 0.85 → 0.70 → 0.55` with 3-sample hysteresis, adapted from DriftDroid `ThermalMonitor.kt` + `thermal_quality.cpp`, GPL-3.0).
+    - **⋯ → Speed & Graphics → Vulkan & Driver Options** submenu (`KartPadVulkanOptions.kt` + live JNI `aurora_set_skip_unready_pipelines` & `aurora_set_disable_copy_filter`, cache inspector & selective/full Vulkan cache clear).
+    - **GPU Driver** smart curation (`KartPadGpuDriverCatalog.kt`: GPU-aware source ranking, S24 Ultra T30 confirmation & Turnip v32 freeze warnings, Remove Installed Driver, post-install activation prompt).
+  - **Upstream `chrissotraidis/wiicompiled` runtime PRs opened across all four forks (Wave 4):**
+    - [wiicompiled#49](https://github.com/chrissotraidis/wiicompiled/pull/49) (`kartpad-android`): Vulkan `FeatureLevel::Compatibility` + `CompatibilityModeLimits` fallback (`#304`, `#609`), boot-time `SURFACE_LOST` one-time recovery (`mark_device_shared()`), shader module cache Tint AST RAM release (`acquire_shader_module`/`release_shader_module`, `#339`, `#614`), and **P2** interrupt-flag carry across guest fiber switches (`ef99dbe`, `fiber_manager.cpp`).
+    - [wiicompiled#50](https://github.com/chrissotraidis/wiicompiled/pull/50) (`kartpad-ios`), [wiicompiled#51](https://github.com/chrissotraidis/wiicompiled/pull/51) (`kartpad-macos`), [wiicompiled#52](https://github.com/chrissotraidis/wiicompiled/pull/52) (`kartpad-tvos`): shared Tint shader-module RAM release + **P2** interrupt-flag carry across all three Apple runtime forks.
+
 - **23 November.** Loop written. Open PRs from the 22–23 November pass are in
   [CURRENT-LOOP](CURRENT-LOOP.md). P0 not started.
 

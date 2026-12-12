@@ -71,6 +71,8 @@ the [archive](archive/known-issues-through-2026-09.md).
 
   Not every Turnip build works on every phone. On the S24 Ultra, Mainline
   Turnip v32 froze the game twice and KartPad went back to the phone's driver.
+  (Fixed on `main` for the next build: intentionally tapping **Restart to Selector**
+  within 60 seconds no longer counts as a failed driver start.)
   On the Moto G85 the WiiCompiled 0.9 (Beta) engine shows black screens with
   either driver, so stay on **Classic** there. Turnip can also be slower than
   the phone's driver (a Poco F4 lost frame rate with it). The Galaxy S24,
@@ -231,18 +233,16 @@ the [archive](archive/known-issues-through-2026-09.md).
 - **Retro Rewind online says "Invalid pack version! Please update or reinstall
   your pack to log in. Error Code: 22010".** Retro WFC accepts only the current
   Retro Rewind, and KartPad compiles Retro Rewind's game code into the app, so
-  every platform needs a matching KartPad: 0.8.8 for Retro Rewind 6.13.5. On
-  Android, install the update over your current app; KartPad then downloads the
-  new pack. On iPhone, iPad and Mac, build 0.8.8 with the latest PadMint.
-  KartPad 0.8.7 and earlier can't sign in or install Retro Rewind since 6.13.5
-  came out ([#547](https://github.com/chrissotraidis/kartpad/issues/547)).
-  Retro Rewind updates almost always change its game code, so this repeats
-  with each one.
+  every platform needs a matching build. KartPad 0.8.13 uses 6.13.5. The
+  0.8.14 candidate includes 6.14.0. On Android, update the app in place, then
+  install the pack from its card. On Apple devices, build the matching version
+  with PadMint. See the [0.8.14 candidate checks](releases/v0.8.14.md) for the
+  status of live online play.
 - **Finding a room fails on mobile data** (error 86420) while Wi-Fi works. Many
   carriers block the direct player-to-player connections the game uses; use
   Wi-Fi or a VPN. [#405](https://github.com/chrissotraidis/kartpad/issues/405)
-- **An online race can drop with "You were disconnected from the other players."** Seen twice in 0.7.15 Android emulator tests on Retro WFC, each partway through a race; KartPad returned to the menu and signed in again. Not yet confirmed on a phone, where the network differs.
-- **Moving an online identity or rating** between devices doesn't fully work.
+- **An online race can drop with "You were disconnected from the other players."** The 0.8.14 candidate signs in to Retro WFC with Retro Rewind 6.14.0. Two Mac worldwide races disconnected before results. All three private Mac–iPad Simulator races disconnected. The iPad showed 83337 with the Mac hosting at 30 FPS and with the iPad hosting at 60 FPS. Both clients could reconnect. In a follow-up race the Mac login connection disappeared before the iPad showed 83337. The same code appeared when the Mac quit before racing. The controlled runs matched the game’s roughly 30-second timeout for unchanged controller input. An actively steered two-player race through results remains unverified. [Disconnect investigation](ONLINE.md#what-error-83337-establishes).
+- **Moving an online identity or rating** between devices: raw `rksys.dat` save restore alone does not carry console identity or Miis. For the next build after 0.8.13, **Game Data & Saves → Transfer Full Profile…** on Android, iPhone, and iPad exports/imports console identity (`setting.txt`), Miis, saves, Retro ratings, and country together as one validated private `.zip` between KartPad installs (still awaiting player confirmation on physical devices; importing a third-party Dolphin/Wheel Witch NAND directly remains separate).
   [#234](https://github.com/chrissotraidis/kartpad/issues/234) More in [online status](ONLINE.md).
 
 ## Confirmations

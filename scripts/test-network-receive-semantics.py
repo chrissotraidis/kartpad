@@ -35,15 +35,16 @@ int calls, waits, waitedMs, lastError, addressWrites, readyAfter;
 bool realIO = false;
 struct WiiSocket { int native = -1; int type = SOCK_STREAM; bool nonblocking = false; };
 void TraceWfcTcp(const char*, unsigned, WiiSocket*, const char*, int, int) {}
-constexpr unsigned fd = 0;
+[[maybe_unused]] constexpr unsigned fd = 0; // Used by runtimes with WFC tracing.
 struct Output { unsigned address, size; };
+uint16_t expectedSourcePort = 1234;
 int NativeLastError() { return realIO ? errno : lastError; }
 bool IsWouldBlockError(int e) { return e == EAGAIN || e == EWOULDBLOCK; }
 int SocketResult(int count) { return count; }
 int SocketErrorResult(int e) { return -e; } // Check selected error, not Wii errno mapping.
 void WriteWiiSockAddr(unsigned, const sockaddr_in& from, unsigned) {
   ++addressWrites;
-  assert(from.sin_port == htons(1234));
+  assert(ntohs(from.sin_port) == expectedSourcePort);
 }
 int Receive(int fd, void* data, int size, int flags, sockaddr* from, socklen_t* len) {
   ++calls;
@@ -123,6 +124,32 @@ int main() {
   });
   assert(Run(&socket) == 4 && calls == 2);
   writer.join(); ::close(server); ::close(client); ::close(listener);
+
+  // Race peers exchange datagrams. An empty receive queue, an empty datagram,
+  // and a second packet from the same peer must remain distinguishable.
+  int receiver = ::socket(AF_INET, SOCK_DGRAM, 0);
+  int sender = ::socket(AF_INET, SOCK_DGRAM, 0);
+  assert(receiver >= 0 && sender >= 0);
+  address.sin_port = 0;
+  assert(::bind(receiver, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0);
+  sockaddr_in peer = address;
+  assert(::bind(sender, reinterpret_cast<sockaddr*>(&peer), sizeof(peer)) == 0);
+  assert(::getsockname(receiver, reinterpret_cast<sockaddr*>(&address), &addressLen) == 0);
+  assert(::getsockname(sender, reinterpret_cast<sockaddr*>(&peer), &addressLen) == 0);
+  expectedSourcePort = ntohs(peer.sin_port);
+  assert(::fcntl(receiver, F_SETFL, O_NONBLOCK) == 0);
+  socket = WiiSocket{receiver, SOCK_DGRAM, true};
+  Reset({});
+  assert(Run(&socket, false, true) == -EAGAIN && addressWrites == 0);
+  for (int size : {0, 4}) {
+    assert(::sendto(sender, "race", size, 0,
+                    reinterpret_cast<sockaddr*>(&address), sizeof(address)) == size);
+    pollfd pending{receiver, POLLIN, 0};
+    assert(::poll(&pending, 1, 1000) == 1 && (pending.revents & POLLIN));
+    assert(Run(&socket, false, true) == size);
+  }
+  assert(calls == 3 && addressWrites == 2 && waits == 0);
+  ::close(sender); ::close(receiver);
 }
 '''
 with tempfile.TemporaryDirectory(prefix="kartpad-recv-semantics-") as temp:
@@ -133,4 +160,4 @@ with tempfile.TemporaryDirectory(prefix="kartpad-recv-semantics-") as temp:
     subprocess.run(["clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-pthread",
                     "-I", str(repo / "runtime/include"), str(cpp), "-o", str(binary)], check=True)
     subprocess.run([str(binary)], check=True)
-print("PASS: prepared receive retry/errors/nonblocking/UDP and delayed loopback response")
+print("PASS: prepared receive retry/errors, delayed TCP and peer UDP loopback")

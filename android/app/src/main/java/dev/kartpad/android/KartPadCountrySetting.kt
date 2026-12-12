@@ -34,6 +34,21 @@ internal object KartPadCountrySetting {
         return if (supported(region)) region.uppercase(Locale.ROOT) else null
     }
 
+    fun savedCode(context: Context): String? =
+        preferences(context).getString("country", null)
+            ?.takeIf { supported(it) }
+            ?.uppercase(Locale.ROOT)
+
+    fun setSavedCountry(context: Context, code: String?) {
+        val edit = preferences(context).edit()
+        if (code != null && supported(code)) {
+            edit.putString("country", code.uppercase(Locale.ROOT))
+        } else {
+            edit.remove("country")
+        }
+        edit.commit()
+    }
+
     fun configureLaunch(context: Context) {
         Os.unsetenv(ENVIRONMENT)
         current(context)?.let { Os.setenv(ENVIRONMENT, it, true) }

@@ -22,6 +22,10 @@ FIXTURES = {
         "06aea3d6d4dab91c65f743c0958c365ea7e063061bcc2f78f7389fced90ed2ba",
         "8458b5dd483a1d3fd630ba5ca4a93caecf9a197657a3c7faf7e3bed89e6bfe3d",
     ),
+    "6.14.0": (
+        "214218050479bee2869d938ca5ef9caa290aad35622d14f8ebdd99af576d1f78",
+        "f9ead14e1ee8a7a2d12be2e9c7fe7bd763c7fe00cf177516c44627e849ca837d",
+    ),
 }
 
 
@@ -44,7 +48,7 @@ def main():
             fixtures.append(str(path))
         version = next((v for v, expected in FIXTURES.items() if tuple(hashes) == expected), None)
         if version is None:
-            raise SystemExit("Config pair does not match a pinned 6.12.8, 6.13.4 or 6.13.5 fixture")
+            raise SystemExit("Config pair does not match a pinned fixture")
         fixtures.append(version)
     with tempfile.TemporaryDirectory(prefix="kartpad-retro-catalog-") as temporary:
         for test, arguments in (
