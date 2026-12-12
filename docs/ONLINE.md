@@ -23,6 +23,35 @@ positions. All five races disconnected before results. The iPad displayed
 83337 in the 30 FPS Mac-hosted race and the 60 FPS iPad-hosted race.
 Both clients could sign back in. See the [candidate checks](releases/v0.8.14.md).
 
+### What error 83337 establishes
+
+The iPad host reproduced 83337 while waiting alone in a private room when the
+Mac quit from its friend menu on the same network. During a separate private
+VS race, both login sockets were established. The Mac socket disappeared
+first. The simulator socket disappeared 3.877 seconds later. These times come
+from host sampling and describe when the sockets stopped being visible.
+
+The published Retro WFC server schedules a room-removal notification three
+seconds after a login connection closes. The published game payload sets
+83337 when that notification matches the host or local player. In the saved
+private-race captures, the notification named the other test profile. The
+shared network is relevant to how the notification matched. This sequence
+explains why the remaining player saw 83337 after its peer left.
+[Server connection cleanup](https://github.com/Retro-Rewind-Team/wfc-server/blob/fbd30fa41a35fe8a407e3a49bc83fe4ff91fd35b/gpcm/main.go#L118-L146) ·
+[Client error handling](https://github.com/Retro-Rewind-Team/wfc-patcher-wii/blob/9ee5c2dfdcbe97408786184566ab50c9bee0d1eb/payload/wwfcQR2.cpp#L72-L92)
+
+Two follow-up runs used a private diagnostic Mac build and the candidate iPad
+Simulator. On the Mac the game went from room to shutdown with its network
+error category and code still zero. The Mac logged no matching removal order
+before that transition. In one run both karts moved but neither completed a
+lap. In the other the Mac stayed on the starting grid while the iPad drove.
+The Mac showed “You were disconnected from the other players” in both runs.
+Limited race progress can reproduce the symptom. The trigger during a
+normally driven race and the cause of the two worldwide drops remain open.
+For the next such incident, capture the **first** player's post-race diagnostic,
+the time and time zone, course, lap, and whether the other player stayed
+connected. Keep profile IDs and raw logs private.
+
 ## Mobile data
 
 On some mobile networks, signing in works but finding a room fails with error
