@@ -1,10 +1,10 @@
 # Maintenance work and test board
 
-## 13 December · 0.8.14 public prerelease with Retro Rewind 6.14.0
+## 13 December · 0.8.14 released (Latest) with Retro Rewind 6.14.0
 
 [Build 280](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.14) passed the fresh install, upgrade and eight-round checks. The Pixel 9 Pro XL ran both games on Beta with 30 FPS races and 60 FPS menus. See [results by check](releases/v0.8.14.md#results-by-check).
 
-Keep 0.8.13 as Latest until hardware reports arrive and at least a day passes without a new regression. Check custom driver activation and retention across an upgrade on Adreno, PowerVR, touch-idle clocks, heat, ProMotion 120 Hz, external displays, DSU steering, transfers between physical devices, asset mods and HD textures on Apple and Android Beta. Repeat the speed comparison on an idle host before claiming a performance gain. Verify an online finish with both players advancing laps.
+Published as a prerelease on 13 December and promoted to Latest the same day at Chris's request so players on PadMint and in-app updaters receive Retro Rewind 6.14.0 support. Remaining field checks stay open: custom driver activation and retention across an upgrade on Adreno, PowerVR, touch-idle clocks, heat, ProMotion 120 Hz, external displays, DSU steering, transfers between physical devices, asset mods and HD textures on Apple and Android Beta. Repeat the speed comparison on an idle host before claiming a performance gain. Verify an online finish with both players advancing laps.
 
 Mac and iPad Simulator signed in and reconnected to production Retro WFC.
 Two worldwide races disconnected before results. The pre-scheduler Mac and iPad
@@ -23,7 +23,7 @@ host-side migration test. The iPad Simulator upgraded a full 6.13.5 pack through
 the chooser and preserved the test save, banner and ratings byte for byte.
 The physical iPad’s in-app pack upgrade and gameplay remain unverified.
 
-## 28 November: 0.8.13 released (Latest)
+## 28 November: 0.8.13 released
 
 Built from `e4fbf135` (#603) and published on Chris's instruction as the normal Latest release. Results by
 check are in the [release notes on GitHub](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.13)
