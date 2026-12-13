@@ -279,7 +279,7 @@ Android targets ARM64/Vulkan on Android 9+. Device-specific graphics corruption,
 <details>
 <summary>Does online multiplayer work?</summary>
 
-The 0.8.14 candidate includes the game code for the 6.14.0 update. See
+KartPad 0.8.14 includes the game code for the 6.14.0 update. See
 [its check results](releases/v0.8.14.md) for online testing on this version.
 Earlier, KartPad 0.8.0 signed in with Retro Rewind 6.13.1 on a Pixel 9
 Pro XL. On the Android emulator, 0.7.15 signed in, joined a worldwide room and

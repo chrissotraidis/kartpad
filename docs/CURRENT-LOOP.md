@@ -3,7 +3,7 @@
 **Android speed:** the [DriftDroid parity loop](DRIFTDROID-PARITY-LOOP.md) (from 23 November) decides what
 performance work comes next.
 
-**Now** — [0.8.14 (build 280)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.14) is a public prerelease from `e4f0a39e` ([#623](https://github.com/chrissotraidis/kartpad/pull/623)). **0.8.13 remains Latest**. See the [results](releases/v0.8.14.md#results-by-check) and [maintenance board](MAINTENANCE-BOARD.md). Before promotion, collect hardware reports and confirm a Retro WFC race through results and back to the room. Allow at least a day without a new regression.
+**Now** — [0.8.14 (build 280)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.14) from `e4f0a39e` ([#623](https://github.com/chrissotraidis/kartpad/pull/623)) is **Latest** (published as a prerelease on 13 December and promoted to Latest the same day at Chris's request). See the [results](releases/v0.8.14.md#results-by-check) and [maintenance board](MAINTENANCE-BOARD.md). Watch for hardware reports and confirm a Retro WFC race through results and back to the room.
 
 **Next week:** make the Mac menus match Android, iPhone and iPad ([to-do](TODO.md#next-week-mac-menus-match-android-iphone-and-ipad)). 0.8.13 left the Mac unchanged.
 

@@ -5,14 +5,14 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chrissotraidis/kartpad/releases/latest"><img alt="Release 0.8.13" src="https://img.shields.io/badge/release-0.8.13-FF9F0A"></a>
+  <a href="https://github.com/chrissotraidis/kartpad/releases/latest"><img alt="Release 0.8.14" src="https://img.shields.io/badge/release-0.8.14-FF9F0A"></a>
   <img alt="Android 9+ ARM64" src="https://img.shields.io/badge/Android-9%2B%20ARM64-3DDC84?logo=android">
   <img alt="iOS and iPadOS 16+" src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-16%2B-0A84FF?logo=apple">
   <img alt="macOS 14+ on Apple Silicon" src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-0A84FF?logo=apple">
   <img alt="Vulkan on Android, Metal on Apple platforms" src="https://img.shields.io/badge/renderer-Vulkan%20%2F%20Metal-5E5CE6">
   <img alt="Ahead-of-time static recompilation" src="https://img.shields.io/badge/PowerPC-static%20recompilation-FF9F0A">
   <img alt="tvOS experimental preview" src="https://img.shields.io/badge/tvOS-experimental%20preview-FFD60A">
-  <img alt="Retro Rewind 6.14.0 candidate" src="https://img.shields.io/badge/Retro%20Rewind-6.14.0%20candidate-FF375F">
+  <img alt="Retro Rewind 6.14.0" src="https://img.shields.io/badge/Retro%20Rewind-6.14.0-FF375F">
   <img alt="Game data not included" src="https://img.shields.io/badge/game%20data-not%20included-FF453A">
   <a href="https://github.com/chrissotraidis/padmint"><img alt="Build KartPad with PadMint" src="https://img.shields.io/badge/PadMint-build%20your%20own-3EB489"></a>
   <a href="https://discord.gg/xwHfUD2bxW"><img alt="Join the KartPad Discord" src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&amp;logoColor=white"></a>
@@ -80,7 +80,7 @@ extracted folder instead.
 
 ### Android
 
-1. Install `KartPad-v0.8.13-android.apk`. It updates an older KartPad and keeps your
+1. Install `KartPad-v0.8.14-android.apk`. It updates an older KartPad and keeps your
    saves, so don't uninstall first.
 2. Copy your game data folder to the phone. All of its roughly 2,000 files must
    arrive, so use a USB cable, or zip the folder and extract it with
@@ -131,16 +131,17 @@ downloads are covered in the [full FAQ](docs/FAQ.md#which-file-is-which).
 
 ## Current status
 
-**KartPad 0.8.13** (build 279), released 28 November, fixes the Retro Rewind
-crash at the end of a cup for players who use Retro Rewind in a language other
-than English. It puts the speed settings into one **Speed** choice
-(**⋯ → Speed & Graphics**) on Android, iPhone and iPad, offers it on Android
-after a slow race, decodes the menu videos
-natively, and offers a Turnip driver on Snapdragon phones with the driver that
-leaves characters missing ([release notes](docs/releases/v0.8.13.md)). It was
-tested on the Android emulator, on a Pixel 9 Pro XL and with fresh PadMint
-builds for all three platforms. A slow phone and a Snapdragon phone on the
-512.762 driver haven't tried it yet.
+**KartPad 0.8.14** (build 280), released 13 December, adds **Retro Rewind
+6.14.0** support, cross-device **Transfer Full Profile**, **HD Textures**,
+**Retro Rewind Mods** (asset replacements), Android **Vulkan & Driver Options**
+with heat warnings and **Check This Phone's Speed**, Mac **Speed & Graphics**
+plus ghost and save managers, dark-by-default game menus with a **Discord**
+link, and experimental ProMotion 120 FPS Races and DSU motion controls on Apple
+devices ([release notes](docs/releases/v0.8.14.md)). It was tested on the
+Android emulator, a Pixel 9 Pro XL, the iPad Simulator, a physical Mac, and
+fresh PadMint builds for Android, iPhone/iPad and Mac. Snapdragon custom
+drivers, PowerVR, ProMotion/external displays, physical DSU hardware and a
+complete two-player Retro WFC finish remain to be confirmed in the field.
 
 Android Original gameplay with a Razer Kishi was accepted on a Pixel 9 Pro XL,
 where Retro WFC login and worldwide lobby entry also worked. The iPad release
@@ -183,7 +184,7 @@ holds all three. See the [full steps](docs/FAQ.md#game-data-import-failed).
 <summary><strong>Does online multiplayer work?</strong></summary>
 
 Retro WFC requires matching Retro Rewind game code. See the
-[0.8.14 candidate checks](docs/releases/v0.8.14.md) for the 6.14.0 update.
+[0.8.14 release notes](docs/releases/v0.8.14.md) for the 6.14.0 update.
 With the older 6.13.1 pack, KartPad 0.8.0 signed in on a Pixel 9
 Pro XL, and on the Android emulator 0.7.15 joined a worldwide room and raced
 against other players. It isn't verified on every device or network. If
