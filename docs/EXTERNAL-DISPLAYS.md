@@ -79,10 +79,16 @@ pass repeated descriptor recreation, presentation and teardown, with failing
 unpatched controls. tvOS probe compilation also passes. Full-game surface loss
 and physical external-output acceptance remain open; this does not close #100.
 
-## Application-scene filtering (11 December)
+## Application-scene filtering and iPad multitasking orientations (11–14 December)
 
 `apple/ios/KartPadRuntimeOverlayHost.mm` now routes the chooser, ProMotion refresh-rate
 query, and stopped-game alert through `KartPadPrimaryApplicationWindowScene()`, preferring
 the active `UIWindowSceneSessionRoleApplication` scene over any external-display scene in
-`UIApplication.sharedApplication.connectedScenes`. Physical USB-C and AirPlay acceptance
-on iPhone/iPad remains open.
+`UIApplication.sharedApplication.connectedScenes`.
+
+For [#625](https://github.com/chrissotraidis/kartpad/issues/625) (90° clockwise rotation on
+iPadOS extended displays in Windowed Apps and Stage Manager), `apple/ios/RuntimeInfo.plist`
+and `apple/ios/Info.plist` now set `UIRequiresFullScreen` to `false` and declare all four
+orientations in `UISupportedInterfaceOrientations~ipad` (keeping iPhone landscape-only), and
+the iOS chooser and shell view controllers match by returning `UIInterfaceOrientationMaskAll`
+on iPad. Physical USB-C extended-display and AirPlay acceptance on iPhone/iPad remains open.

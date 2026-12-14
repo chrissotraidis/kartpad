@@ -35,6 +35,12 @@ void SetSoundEffectsVolume(float v){effects=v;}
 void SetVoicesVolume(float v){voices=v;}
 void SetUiVolume(float v){ui=v;}
 }
+class AudioBackend {
+public:
+  static AudioBackend& Instance() { static AudioBackend b; return b; }
+  bool muted = true;
+  void SetMuted(bool m) { muted = m; }
+};
 @interface SunPadInputMixer : NSObject
 + (instancetype)sharedMixer;
 - (void)clearInputFromTouch:(BOOL)touch;
@@ -72,21 +78,23 @@ int main() { @autoreleasepool {
  [center postNotificationName:@"Resign" object:nil];
  if (std::filesystem::exists(RuntimeConfigFile::ResolveConfigPath())) return 10;
  RuntimeConfigFile::EnsureConfigFile();
+ RuntimeConfigFile::SetAudioMuted(true);
  RuntimeConfigFile::SetMusicVolume(1);
  RuntimeConfigFile::SetResolutionMultiplier(1.5f);
  [testDefaults setBool:YES forKey:kKartPadSoundCustomKey];
  [testDefaults setInteger:0 forKey:kKartPadSoundMusicKey];
  [testDefaults setInteger:25 forKey:kKartPadSoundGameKey];
  KartPadApplySoundLevels(NO);
- bool live = MusicAttenuation::music == 0 && MusicAttenuation::effects == .25f;
+ bool live = MusicAttenuation::music == 0 && MusicAttenuation::effects == .25f && !AudioBackend::Instance().muted;
  RuntimeConfigFile::Reload();
- bool deferred = RuntimeConfigFile::Get().audioMusicVolume == 1;
+ bool deferred = RuntimeConfigFile::Get().audioMusicVolume == 1 && RuntimeConfigFile::AudioMuted(false);
  [center postNotificationName:@"Resign" object:nil];
  RuntimeConfigFile::Reload();
  bool saved = RuntimeConfigFile::Get().audioMusicVolume == 0 &&
      RuntimeConfigFile::Get().audioSoundEffectsVolume == .25f &&
      RuntimeConfigFile::Get().audioVoicesVolume == .25f &&
      RuntimeConfigFile::Get().audioUiVolume == .25f &&
+     !RuntimeConfigFile::AudioMuted(true) &&
      RuntimeConfigFile::Get().resolutionMultiplier == 1.5f;
  [testDefaults setBool:NO forKey:kKartPadSoundCustomKey];
  KartPadApplySoundLevels(NO);

@@ -59,7 +59,7 @@ internal object KartPadSoundSettings {
     }
 
     internal fun withAudioLevels(config: String, music: Float, sounds: Float): String {
-        var result = config
+        var result = withAudioKey(config, "muted", "false")
         for ((key, value) in listOf(
             "music_volume" to music,
             "sound_effects_volume" to sounds,

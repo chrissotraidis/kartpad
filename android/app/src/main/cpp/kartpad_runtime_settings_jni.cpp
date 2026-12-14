@@ -23,8 +23,13 @@ Java_dev_kartpad_android_KartPadActivity_nativeReloadRuntimeConfig(
   }
 }
 
-// The runtime's live sound-category levels (runtime/src/music_attenuation.cpp, in this library).
-// Declared here rather than including the runtime header, which isn't on this target's path.
+// The runtime's live audio backend and sound-category levels (in this library).
+// Declared here rather than including the runtime headers, which aren't on this target's path.
+class AudioBackend {
+ public:
+  static AudioBackend& Instance();
+  void SetMuted(bool muted);
+};
 namespace MusicAttenuation {
 void SetMusicVolume(float volume) noexcept;
 void SetSoundEffectsVolume(float volume) noexcept;
@@ -66,11 +71,12 @@ Java_dev_kartpad_android_KartPadActivity_nativeApplySoundLevels(
     JNIEnv*, jobject, jfloat music, jfloat sounds) {
   const float musicLevel = std::clamp(static_cast<float>(music), 0.0f, 1.0f);
   const float soundsLevel = std::clamp(static_cast<float>(sounds), 0.0f, 1.0f);
+  AudioBackend::Instance().SetMuted(false);
   MusicAttenuation::SetMusicVolume(musicLevel);
   MusicAttenuation::SetSoundEffectsVolume(soundsLevel);
   MusicAttenuation::SetVoicesVolume(soundsLevel);
   MusicAttenuation::SetUiVolume(soundsLevel);
-  std::printf("[KartPadSound] music=%.2f sounds=%.2f\n", musicLevel, soundsLevel);
+  std::printf("[KartPadSound] music=%.2f sounds=%.2f muted=false\n", musicLevel, soundsLevel);
   std::fflush(stdout);
 }
 
