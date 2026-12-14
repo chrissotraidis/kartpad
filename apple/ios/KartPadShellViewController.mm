@@ -68,7 +68,9 @@
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-    return UIInterfaceOrientationMaskLandscape;
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+        ? UIInterfaceOrientationMaskAll
+        : UIInterfaceOrientationMaskLandscape;
 }
 
 - (BOOL)shouldAutorotate {

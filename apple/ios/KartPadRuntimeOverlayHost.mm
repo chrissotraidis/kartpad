@@ -1444,7 +1444,9 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
 }
 
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
-  return UIInterfaceOrientationMaskLandscape;
+  return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+      ? UIInterfaceOrientationMaskAll
+      : UIInterfaceOrientationMaskLandscape;
 }
 @end
 
@@ -2185,17 +2187,21 @@ static void KartPadApplySoundLevels(BOOL persist) {
   const BOOL custom = [NSUserDefaults.standardUserDefaults boolForKey:kKartPadSoundCustomKey];
   const float music = custom ? KartPadSoundPercent(kKartPadSoundMusicKey) / 100.0f : 1.0f;
   const float sounds = custom ? KartPadSoundPercent(kKartPadSoundGameKey) / 100.0f : 1.0f;
+  // Mobile controls sound via the Music and Game Sound sliders; clear any
+  // stale desktop runtime mute flag (such as pressing '\' on a hardware keyboard).
+  AudioBackend::Instance().SetMuted(false);
   MusicAttenuation::SetMusicVolume(music);
   MusicAttenuation::SetSoundEffectsVolume(sounds);
   MusicAttenuation::SetVoicesVolume(sounds);
   MusicAttenuation::SetUiVolume(sounds);
   if (persist) {
+    RuntimeConfigFile::SetAudioMuted(false);
     RuntimeConfigFile::SetMusicVolume(music);
     RuntimeConfigFile::SetSoundEffectsVolume(sounds);
     RuntimeConfigFile::SetVoicesVolume(sounds);
     RuntimeConfigFile::SetUiVolume(sounds);
   }
-  NSLog(@"[KartPadSound] music=%.2f sounds=%.2f", music, sounds);
+  NSLog(@"[KartPadSound] music=%.2f sounds=%.2f muted=false", music, sounds);
 }
 
 @interface KartPadSoundSettingsController : UIViewController
@@ -5839,6 +5845,10 @@ extern "C" bool KartPadMobileEnsureGameDataAvailable() {
       NSLog(@"[KartPad] Retro Rewind mods sync warning: %@", modsError.localizedDescription);
     }
   }
+  if (available && RuntimeConfigFile::AudioMuted(false)) {
+    RuntimeConfigFile::SetAudioMuted(false);
+    NSLog(@"[KartPadSound] cleared persisted runtime audio.muted flag before launch");
+  }
   return available;
 }
 
@@ -5847,6 +5857,15 @@ extern "C" const char *KartPadMobileSelectedRuntimeProfile() {
 }
 
 extern "C" void KartPadMobileServiceMainMenu() {
+  static BOOL clearedStartupAudioMute = NO;
+  if (!clearedStartupAudioMute && gRuntimeOverlayHost != nil && NSThread.isMainThread) {
+    clearedStartupAudioMute = YES;
+    AudioBackend::Instance().SetMuted(false);
+    if (RuntimeConfigFile::AudioMuted(false)) {
+      RuntimeConfigFile::SetAudioMuted(false);
+      NSLog(@"[KartPadSound] cleared persisted runtime audio.muted flag after startup");
+    }
+  }
   static BOOL previewShown=![NSProcessInfo.processInfo.environment[@"KARTPAD_UI_PREVIEW"] isEqualToString:@"report"];
   if(!previewShown && gRuntimeOverlayHost && NSThread.isMainThread && g_gxFrameCount>120) {
     previewShown=YES;[gRuntimeOverlayHost showReportPreview];

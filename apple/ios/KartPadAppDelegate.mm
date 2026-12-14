@@ -15,6 +15,8 @@ static void KartPadRequestLandscapeGeometry(UIWindow *window) {
     UIViewController *rootViewController = window.rootViewController;
     [rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
 
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad)
+        return;
     UIWindowScene *windowScene = window.windowScene;
     if (windowScene == nil)
         return;
@@ -33,7 +35,9 @@ static void KartPadRequestLandscapeGeometry(UIWindow *window) {
     supportedInterfaceOrientationsForWindow:(UIWindow *)window {
     (void)application;
     (void)window;
-    return UIInterfaceOrientationMaskLandscape;
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad
+        ? UIInterfaceOrientationMaskAll
+        : UIInterfaceOrientationMaskLandscape;
 }
 
 - (BOOL)application:(UIApplication *)application
