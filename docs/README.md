@@ -1,7 +1,8 @@
 # KartPad documentation
 
-**[To-do: things we decided to do later](TODO.md)**, starting with the
-[next build's plan for slow Android phones](TODO.md#next-build-help-slow-android-phones-without-new-hardware).
+**[To-do: planned changes and enhancements](TODO.md):** the single canonical
+document for all planned changes to KartPad, starting with
+[Retro Rewind 6.14 online save, rating and friend-list transfer](TODO.md#retro-rewind-614-online-save-rating-and-friend-list-transfer).
 
 [Coordinator runbook and implementation plan](MAINTENANCE-AUTOMATION.md) ·
 [Canonical active queue](MAINTENANCE-BOARD.md).

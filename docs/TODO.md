@@ -1,7 +1,95 @@
 # KartPad to-do
 
-Things we've decided to do later. Each item says why, what "done" looks like,
+**Single canonical document for all planned changes and enhancements to KartPad.**
+Add new feature work, UX improvements, and behavioral changes here rather than
+creating separate enhancement docs. Each item says why, what "done" looks like,
 and where the work lives.
+
+## Retro Rewind 6.14 online save, rating and friend-list transfer
+
+*Added 16 December 2026, from a Discord iOS player report after 0.8.14.*
+
+**Why.** An iOS player imported their PC/Wheel Wizard `rksys.dat` into KartPad
+0.8.14 (Retro Rewind 6.14.0). Their PC friend code transferred (it lives inside
+`rksys.dat`), but Retro Rewind still showed 5000 VR, E rank and their previous
+KartPad profile's friend list. Checking Retro Rewind 6.14's Pulsar code
+(`RRRating.cpp`, `RRFriend.cpp`, `ServersideRating.cpp`) against KartPad's
+transfer code turned up four gaps across iOS and Android:
+
+- **Ratings moved and changed format in 6.14.0.** Retro Rewind 6.14 stores
+  VR/BR in `NAND/shared2/Pulsar/RRRating/RRRating.pul` using v2 format
+  (`magic = 0x52525254`, `version = 2`, `capacity = 100`, 12-byte
+  `{u32 pid, u32 vr, u32 br}` entries up to `1,000,000`, plus an optional
+  appended 8-byte `PendingRace {u32 pid, u32 penalizedVR}`). Both
+  `Transfer Full Profile…` (iOS & Android) and Android's
+  `Restore Retro Ratings…` still hardcode the pre-6.14 path
+  (`NAND/shared2/Pulsar/RetroRewind6/RRRating.pul`) and v1 float format
+  (`version = 1`, 1608/1640 bytes, max `10000.0`).
+- **Expanded friend list is a separate file in 6.14.0.** Retro Rewind 6.14
+  stores its 120-friend roster in `NAND/shared2/Pulsar/RRFriend/RRFriend.pul`
+  (`4 × 0x3a20 = 59,648` bytes). Neither `Manage Saves…` nor
+  `Transfer Full Profile…` transfers or clears it. When a player imports a new
+  `rksys.dat` over an existing KartPad install, the existing `RRFriend.pul`
+  overrides the friend list inside the imported save.
+- **No PC / Wheel Wizard companion import on iOS.** iOS `Manage Saves…` only
+  imports raw `rksys.dat`, and `Transfer Full Profile…` only accepts
+  KartPad-exported `.zip` bundles (`manifest.json` + SHA-256). iOS has no way
+  to import PC/Dolphin/Wheel Wizard `RRRating.pul` or `RRFriend.pul` files.
+- **Server-side VR reporting risk and NHTTP check.** In 6.14.0
+  (`ServersideRating.cpp`), finishing an online race calls
+  `SaveAndReportRatings()` and reports local VR/BR to RWFC, which can
+  overwrite a player's server-side rating if they race at 5000 VR before
+  importing ratings. We also have not verified whether KartPad's NHTTP layer
+  reaches `http://play.rwfc.net/api/mkw_rating?pid=<pid>` during login.
+
+**What to do, in order:**
+
+1. **Update `RRRating.pul` handling to 6.14.0 v2 on Android and iOS.**
+   Support `NAND/shared2/Pulsar/RRRating/RRRating.pul` (v2 validation, bounds
+   up to `1,000,000`, safe handling of the optional 8-byte `PendingRace` tail)
+   while keeping legacy v1 `RetroRewind6/RRRating.pul` read/migration support
+   for older PC backups. Update `KartPadProfileTransfer.kt`,
+   `KartPadRatingStorage.kt`, `KartPadRatingCompanion.kt`, and
+   `KartPadRetroRewindInstaller.mm`.
+2. **Add `RRFriend.pul` to full profile transfer and `rksys.dat` restores (Android and iOS).**
+   Include `NAND/shared2/Pulsar/RRFriend/RRFriend.pul` (exact 59,648-byte
+   check) in `Transfer Full Profile…` on both platforms. When restoring a
+   standalone Retro Rewind `rksys.dat` via `Manage Saves…`, back up and clear
+   any existing local `RRFriend.pul` (or let the player import a matching
+   `RRFriend.pul`) so old KartPad friends do not mask the imported save's
+   friend list.
+3. **Add PC / Wheel Wizard companion import on iOS (and align Android).**
+   Under **Manage Saves…** (or **Transfer Full Profile…**), let iOS and
+   Android players import standalone PC/Dolphin/Wheel Wizard `RRRating.pul`
+   (v1 or v2) and `RRFriend.pul` files alongside a restored Retro Rewind
+   `rksys.dat`, with automatic pre-import backups and cold-restart application.
+4. **Warn before racing at default VR and verify SSVR NHTTP.**
+   After a standalone Retro Rewind `rksys.dat` restore, remind the player in
+   the confirmation dialog to check VR offline (and import `RRRating.pul`
+   first) before racing online so 5000 VR is not reported back to RWFC.
+   Separately verify whether KartPad's NHTTP stack completes
+   `GET http://play.rwfc.net/api/mkw_rating?pid=<pid>` on Retro WFC login.
+5. **Update `docs/SUPPORT.md`.**
+   Bring `docs/SUPPORT.md` up to date with `Transfer Full Profile…` on iOS and
+   Android, the 6.14.0 `RRRating.pul` / `RRFriend.pul` paths, and the updated
+   PC/Wheel Wizard import steps.
+
+**Done when:**
+
+- Automated tests validate v2 `RRRating.pul` (with and without `PendingRace`),
+  legacy v1 `RRRating.pul`, and `RRFriend.pul` on Android and iOS.
+- Importing PC/Wheel Wizard `rksys.dat` + `RRRating.pul` + `RRFriend.pul` on
+  iOS and Android shows the matching friend code, VR/BR, rank, and friend list
+  offline after a cold restart, with pre-import backups preserved.
+- Exporting and importing a full KartPad profile `.zip` between Android and
+  iOS preserves 6.14.0 ratings and expanded friend lists.
+- `docs/SUPPORT.md` matches the shipped flows.
+
+**Where the work lives:** `apple/ios/KartPadRetroRewindInstaller.mm`,
+`apple/ios/KartPadRuntimeOverlayHost.mm`, `apple/shared/KartPadMiiManager.mm`,
+`android/app/src/main/java/dev/kartpad/android/KartPadProfileTransfer.kt`,
+`KartPadRatingStorage.kt`, `KartPadRatingCompanion.kt`, `KartPadActivity.kt`,
+and `docs/SUPPORT.md`.
 
 ## To do: week of 7 December 2026
 
