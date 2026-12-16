@@ -1,5 +1,10 @@
 # KartPad future features
 
+> **Use [docs/TODO.md](TODO.md) for all planned application changes and enhancements.**
+> `TODO.md` is the single canonical document for what needs to change in KartPad.
+> Do not add new planned items here; existing entries below are kept only as
+> archived design notes for earlier proposals.
+
 This document records credible product opportunities that are not part of the
 current release priority. An entry here is not a shipping promise and should
 not be presented as supported until its implementation and acceptance gates
