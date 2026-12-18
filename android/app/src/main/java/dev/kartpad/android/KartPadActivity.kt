@@ -198,6 +198,21 @@ class KartPadActivity : SDLActivity() {
             configureDebugLocalWfcRoute()
             configureDebugRkgInput()
             configureDebugStateTrace()
+            // Sync 120 FPS Races and unmuted sound levels into Config.toml before SDL loads
+            // native libraries so C++ static initializers and Aurora startup see the saved
+            // values on cold launch (#632, #628).
+            val startup120Fps =
+                if (KartPadNativeRuntime.engine(filesDir) == KartPadNativeRuntime.WIICOMPILED &&
+                    !KartPadExitDiagnostics.previousRunCrashed(this) &&
+                    KartPadTouchSettings.frameInterpolationFps(this) == 120
+                ) {
+                    120
+                } else {
+                    0
+                }
+            KartPadVulkanOptions.setFrameInterpolationFps(filesDir, startup120Fps)
+            val (startupMusic, startupSounds) = KartPadSoundSettings.effective(this)
+            runCatching { KartPadSoundSettings.persist(filesDir, startupMusic, startupSounds) }
         }
         KartPadJoystickHandler.install()
         super.onCreate(savedInstanceState)
@@ -217,6 +232,7 @@ class KartPadActivity : SDLActivity() {
         // 120 FPS Races is experimental: if the game crashed last time with it on, turn it off.
         if (KartPadTouchSettings.activeFrameInterpolationFps(this) != 0 && KartPadExitDiagnostics.previousRunCrashed(this)) {
             KartPadTouchSettings.setFrameInterpolationFps(this, 0)
+            KartPadVulkanOptions.setFrameInterpolationFps(filesDir, 0)
             android.widget.Toast.makeText(this,
                 "KartPad closed unexpectedly with 120 FPS Races on, so it's off now. " +
                     "You can turn it on again in Speed & Graphics.", android.widget.Toast.LENGTH_LONG).show()
@@ -343,6 +359,8 @@ class KartPadActivity : SDLActivity() {
             KartPadDeviceRumble.attach(applicationContext)
             applyControllerMapping()
             applyDisplaySettings()
+            val (startupMusic, startupSounds) = KartPadSoundSettings.effective(this)
+            nativeApplySoundLevels(startupMusic, startupSounds)
             kartPadOverlay.postDelayed({ applyDisplaySettings() }, 1_000L)
         } else if (debugControllerSetup) {
             addMenuButton()
@@ -524,15 +542,21 @@ class KartPadActivity : SDLActivity() {
             window.decorView.postDelayed(shaderPrecompilePoll, KartPadShaderPrecompile.POLL_INTERVAL_MS)
         }
         activityResumed = true
+        requestGameAudioFocus()
         KartPadThermalScaler.setEnabled(KartPadTouchSettings.thermalAutoScale(this))
         thermalMonitor?.start()
-        applyDisplayRefreshMode()
+        if (BuildConfig.GAME_RUNTIME && ::kartPadOverlay.isInitialized) {
+            applyDisplaySettings()
+        } else {
+            applyDisplayRefreshMode()
+        }
         syncGameState()
         hideGameSystemBars()
     }
 
     override fun onPause() {
         activityResumed = false
+        abandonGameAudioFocus()
         thermalMonitor?.stop()
         syncGameState()
         routedControllerButtons = 0
@@ -1395,13 +1419,45 @@ class KartPadActivity : SDLActivity() {
             KartPadTouchSettings.aspectMode(this),
             effectiveScale,
         )
-        if (BuildConfig.GAME_RUNTIME) nativeApplyThirtyFpsRaces(KartPadTouchSettings.thirtyFpsRaces(this))
-        if (BuildConfig.GAME_RUNTIME) nativeApplySimplerComputerKarts(KartPadTouchSettings.simplerComputerKarts(this))
-        if (BuildConfig.GAME_RUNTIME) nativeApplyFrameInterpolation(KartPadTouchSettings.activeFrameInterpolationFps(this))
-        if (BuildConfig.GAME_RUNTIME) nativeApplySkipUnreadyPipelines(KartPadVulkanOptions.skipUnreadyPipelines(filesDir))
-        if (BuildConfig.GAME_RUNTIME) nativeApplyDisableCopyFilter(KartPadVulkanOptions.disableCopyFilter(filesDir))
+        val activeFrameInterpolationFps = KartPadTouchSettings.activeFrameInterpolationFps(this)
+        if (BuildConfig.GAME_RUNTIME) {
+            KartPadVulkanOptions.setFrameInterpolationFps(filesDir, activeFrameInterpolationFps)
+            nativeApplyThirtyFpsRaces(KartPadTouchSettings.thirtyFpsRaces(this))
+            nativeApplySimplerComputerKarts(KartPadTouchSettings.simplerComputerKarts(this))
+            nativeApplyFrameInterpolation(activeFrameInterpolationFps)
+            nativeApplySkipUnreadyPipelines(KartPadVulkanOptions.skipUnreadyPipelines(filesDir))
+            nativeApplyDisableCopyFilter(KartPadVulkanOptions.disableCopyFilter(filesDir))
+        }
         applyDisplayRefreshMode()
-        (mSurface as? KartPadSurface)?.refreshFrameRate()
+        (mSurface as? KartPadSurface)?.refreshFrameRate(force = true)
+    }
+
+    private var audioFocusRequest: android.media.AudioFocusRequest? = null
+
+    private fun requestGameAudioFocus() {
+        if (!BuildConfig.GAME_RUNTIME) return
+        val manager = getSystemService(android.media.AudioManager::class.java) ?: return
+        runCatching {
+            val request = audioFocusRequest ?: android.media.AudioFocusRequest.Builder(
+                android.media.AudioManager.AUDIOFOCUS_GAIN,
+            )
+                .setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(android.media.AudioAttributes.USAGE_GAME)
+                        .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build(),
+                )
+                .setOnAudioFocusChangeListener {}
+                .build()
+                .also { audioFocusRequest = it }
+            manager.requestAudioFocus(request)
+        }
+    }
+
+    private fun abandonGameAudioFocus() {
+        val request = audioFocusRequest ?: return
+        val manager = getSystemService(android.media.AudioManager::class.java) ?: return
+        runCatching { manager.abandonAudioFocusRequest(request) }
     }
 
     /** One-tap speed summary from live/recent telemetry (#339, #576, #609, #566). */
@@ -2836,7 +2892,8 @@ class KartPadActivity : SDLActivity() {
         }
         lateinit var dialog: AlertDialog
         content.addView(settingsLabel(when {
-            KartPadRatingStorage.hasPending(filesDir) -> "A rating restore is staged. Restart before making another save or rating change."
+            KartPadRatingStorage.hasPending(filesDir) -> "A rating restore is staged. Restart before making another save, rating or friend-list change."
+            KartPadFriendStorage.hasPending(filesDir) -> "A Retro Rewind friend-list restore is staged. Restart before making another save, rating or friend-list change."
             pending -> "A validated $title restore is staged for the next game restart."
             validSave -> "A validated $title save is available for backup."
             else -> "No valid $title save is available for export. You can restore a compatible backup here."
@@ -2875,7 +2932,7 @@ class KartPadActivity : SDLActivity() {
         content.addView(Button(this).apply {
             text = "Restore Save Backup…"
             contentDescription = "Restore $title save backup"
-            isEnabled = !pending && !KartPadRatingStorage.hasPending(filesDir)
+            isEnabled = !pending && !KartPadRatingStorage.hasPending(filesDir) && !KartPadFriendStorage.hasPending(filesDir)
             setOnClickListener {
                 AlertDialog.Builder(this@KartPadActivity)
                     .setTitle("Restore $title?")
@@ -2901,7 +2958,7 @@ class KartPadActivity : SDLActivity() {
             setOnClickListener {
                 AlertDialog.Builder(this@KartPadActivity)
                     .setTitle("Restore Ratings for $title?")
-                    .setMessage("Restore your raw save and restart first. Choose its matching RRRating.pul from your PC backup. Ratings for this save's online profiles will be applied on restart with a backup; unrelated ratings stay unchanged. Retro save modes share ratings for the same online ID. This does not import Miis or synchronize server ratings. Verify offline before going online.")
+                    .setMessage("Restore your raw save and restart first. Choose RRRating.pul from your PC / Wheel Wizard backup (Wii/shared2/Pulsar/RRRating/RRRating.pul or legacy RetroRewind6/RRRating.pul). Matched ratings will be applied in 6.14 format on restart with a backup; unrelated ratings stay unchanged. Verify offline before racing online.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Choose Ratings…") { _, _ ->
                         saveDocumentProfile = profile
@@ -2910,6 +2967,24 @@ class KartPadActivity : SDLActivity() {
                             addCategory(Intent.CATEGORY_OPENABLE)
                             type = "application/octet-stream"
                         }, REQUEST_IMPORT_RATINGS)
+                    }.show()
+            }
+        })
+        if (profile != "original") content.addView(Button(this).apply {
+            text = "Restore Retro Friends…"
+            isEnabled = !KartPadSaveStorage.hasPending(filesDir)
+            setOnClickListener {
+                AlertDialog.Builder(this@KartPadActivity)
+                    .setTitle("Restore Retro Rewind Friend List?")
+                    .setMessage("Choose RRFriend.pul (59,520 bytes) from your PC / Wheel Wizard backup (Wii/shared2/Pulsar/RRFriend/RRFriend.pul). It will replace the expanded Retro Rewind friend list on restart after backing up any existing file.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Choose RRFriend.pul…") { _, _ ->
+                        saveDocumentProfile = profile
+                        dialog.dismiss()
+                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                            addCategory(Intent.CATEGORY_OPENABLE)
+                            type = "application/octet-stream"
+                        }, REQUEST_IMPORT_FRIENDS)
                     }.show()
             }
         })
@@ -3175,7 +3250,7 @@ class KartPadActivity : SDLActivity() {
                 }
             return
         }
-        val saveProfile = if (requestCode == REQUEST_EXPORT_SAVE || requestCode == REQUEST_IMPORT_SAVE || requestCode == REQUEST_IMPORT_RATINGS) {
+        val saveProfile = if (requestCode == REQUEST_EXPORT_SAVE || requestCode == REQUEST_IMPORT_SAVE || requestCode == REQUEST_IMPORT_RATINGS || requestCode == REQUEST_IMPORT_FRIENDS) {
             val selected = saveDocumentProfile
             saveDocumentProfile = null
             if (resultCode != RESULT_OK) return
@@ -3197,7 +3272,7 @@ class KartPadActivity : SDLActivity() {
                         check(read > 0) { "The rating file could not be read." }
                         count += read
                     }
-                    require(count == KartPadRatingCompanion.FILE_BYTES) { "Unsupported rating file length." }
+                    require(count <= KartPadRatingCompanion.FILE_BYTES) { "Unsupported rating file length." }
                     buffer.copyOf(count)
                 } ?: error("The rating file could not be opened.")
                 KartPadRatingStorage.stage(filesDir, requireNotNull(saveProfile), bytes)
@@ -3211,6 +3286,37 @@ class KartPadActivity : SDLActivity() {
                 showParityBoundary("Rating Restore Failed", if (error is IllegalArgumentException)
                     error.message ?: "The rating file could not be validated."
                     else "The rating restore could not be staged.")
+            }
+            return
+        }
+        if (requestCode == REQUEST_IMPORT_FRIENDS && resultCode == RESULT_OK) {
+            val uri = data?.data ?: return
+            runCatching {
+                val bytes = contentResolver.openInputStream(uri)?.use { stream ->
+                    val buffer = ByteArray(KartPadRatingCompanion.FRIEND_LIST_BYTES + 1)
+                    var count = 0
+                    while (count < buffer.size) {
+                        val read = stream.read(buffer, count, buffer.size - count)
+                        if (read < 0) break
+                        check(read > 0) { "The friend-list file could not be read." }
+                        count += read
+                    }
+                    require(count == KartPadRatingCompanion.FRIEND_LIST_BYTES) {
+                        "A Retro Rewind friend list (RRFriend.pul) must be exactly ${KartPadRatingCompanion.FRIEND_LIST_BYTES} bytes."
+                    }
+                    buffer.copyOf(count)
+                } ?: error("The friend-list file could not be opened.")
+                KartPadFriendStorage.stage(filesDir, bytes)
+            }.onSuccess {
+                AlertDialog.Builder(this)
+                    .setTitle("Friend List Restore Scheduled")
+                    .setMessage("RRFriend.pul will replace the expanded Retro Rewind friend list on restart after backing up any existing file.")
+                    .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                    .setNegativeButton("Later", null).show()
+            }.onFailure { error ->
+                showParityBoundary("Friend List Restore Failed", if (error is IllegalArgumentException)
+                    error.message ?: "The friend-list file could not be validated."
+                    else "The friend-list restore could not be staged.")
             }
             return
         }
@@ -3247,9 +3353,14 @@ class KartPadActivity : SDLActivity() {
                 }
                 KartPadSaveStorage.writePending(filesDir, save, requireNotNull(saveProfile))
             }.onSuccess {
+                val isRetro = saveProfile == "retro_rewind" || saveProfile == "retro_rewind_separate"
+                val baseMsg = "The validated ${KartPadSaveStorage.title(requireNotNull(saveProfile))} save will replace only that profile after restarting. KartPad will retain a backup of its current save automatically."
+                val retroWarning = if (isRetro) {
+                    "\n\nAfter restarting, check your VR and friends offline first. Any previous local RRFriend.pul will be backed up and cleared so your imported save's friends appear. If your VR shows 5000, import your PC RRRating.pul before racing online so 5000 VR is not reported to Retro WFC."
+                } else ""
                 AlertDialog.Builder(this)
                     .setTitle("Save Restore Scheduled")
-                    .setMessage("The validated ${KartPadSaveStorage.title(requireNotNull(saveProfile))} save will replace only that profile after restarting. KartPad will retain a backup of its current save automatically.")
+                    .setMessage(baseMsg + retroWarning)
                     .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
                     .setNegativeButton("Later", null)
                     .show()
@@ -4151,6 +4262,7 @@ class KartPadActivity : SDLActivity() {
         private const val REQUEST_IMPORT_RETRO_GHOST = 4_328
         private const val REQUEST_EXPORT_PROFILE = 4_329
         private const val REQUEST_IMPORT_PROFILE = 4_330
+        private const val REQUEST_IMPORT_FRIENDS = 4_331
         private val FPS_SIZE_LABELS = arrayOf("Small", "Medium", "Large")
         private val ASPECT_LABELS = arrayOf("Original 4:3", "16:9 (Experimental)", "Fill Screen (Experimental)")
         private val RESOLUTION_LABELS =

@@ -615,8 +615,10 @@ class AndroidTouchOverlayContractTests(unittest.TestCase):
 
     def test_touch_c_stick_reaches_both_guest_status_formats(self) -> None:
         patch = runtime_source('android', 'runtime/src/hle/input/kpad.cpp')
-        self.assertIn("statusPtr + 0x74, touchInput.right_stick_x", patch)
-        self.assertIn("statusPtr + 0x78, touchInput.right_stick_y", patch)
+        self.assertIn("StrongerAxis(rightStick[0], touchInput.right_stick_x)", patch)
+        self.assertIn("StrongerAxis(rightStick[1], touchInput.right_stick_y)", patch)
+        self.assertIn("statusPtr + 0x74, rightStick[0]", patch)
+        self.assertIn("statusPtr + 0x78, rightStick[1]", patch)
         self.assertIn("statusPtr + 0x30, static_cast<uint16_t>(rightStickX)", patch)
         self.assertIn("statusPtr + 0x32, static_cast<uint16_t>(rightStickY)", patch)
         patch = runtime_source('android', 'runtime/src/hle/input/kpad.cpp')

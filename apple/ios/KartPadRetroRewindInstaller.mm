@@ -1292,10 +1292,16 @@ static constexpr NSInteger kKartPadProfileSchemaVersion = 1;
 static constexpr NSUInteger kKartPadProfileSettingBytes = 256;
 static constexpr NSUInteger kKartPadProfileMiiBytes = 779968;
 static constexpr NSUInteger kKartPadProfileSaveBytes = 0x2bc000;
-static constexpr NSUInteger kKartPadProfileRatingBytes = 8 + 100 * 16 + 32;
-static constexpr NSUInteger kKartPadProfileMaxEntries = 12;
+static constexpr NSUInteger kKartPadProfileRatingV2BaseBytes = 8 + 100 * 12;
+static constexpr NSUInteger kKartPadProfileRatingV2PendingBytes = kKartPadProfileRatingV2BaseBytes + 8;
+static constexpr NSUInteger kKartPadProfileRatingV1BaseBytes = 8 + 100 * 16;
+static constexpr NSUInteger kKartPadProfileRatingV1TailBytes = kKartPadProfileRatingV1BaseBytes + 32;
+static constexpr NSUInteger kKartPadProfileFriendBytes = 4 * 0x3a20;
+static constexpr uint32_t kKartPadProfileRatingMaxV2 = 1000000u;
+static constexpr NSUInteger kKartPadProfileMaxEntries = 14;
 static constexpr uint64_t kKartPadProfileMaxUncompressed = 16ULL * 1024ULL * 1024ULL;
 static constexpr NSUInteger kKartPadProfileMaxManifestBytes = 16 * 1024;
+static NSString *const kKartPadLegacyRatingPath = @"NAND/shared2/Pulsar/RetroRewind6/RRRating.pul";
 
 static NSArray<NSString *> *KartPadProfileComponentOrder() {
   return @[
@@ -1305,6 +1311,7 @@ static NSArray<NSString *> *KartPadProfileComponentOrder() {
     @"retro_rewind",
     @"retro_rewind_separate",
     @"retro_rating",
+    @"retro_friend",
   ];
 }
 
@@ -1315,7 +1322,8 @@ static NSDictionary<NSString *, NSString *> *KartPadProfileComponentPaths() {
     @"original" : @"NAND/title/00010004/524d4350/data/rksys.dat",
     @"retro_rewind" : @"RetroRewind/riivolution/save/RetroWFC/RMCP/rksys.dat",
     @"retro_rewind_separate" : @"RetroRewind/riivolution/save/RetroWFC2/RMCP/rksys.dat",
-    @"retro_rating" : @"NAND/shared2/Pulsar/RetroRewind6/RRRating.pul",
+    @"retro_rating" : @"NAND/shared2/Pulsar/RRRating/RRRating.pul",
+    @"retro_friend" : @"NAND/shared2/Pulsar/RRFriend/RRFriend.pul",
   };
 }
 
@@ -1433,37 +1441,130 @@ static BOOL KartPadValidateSaveFile(NSData *data, NSError **error) {
   return YES;
 }
 
-static BOOL KartPadValidateRatingFile(NSData *data, NSError **error) {
-  if (data.length != kKartPadProfileRatingBytes) {
-    return KartPadRetroRewindFail(error, 54, @"Unsupported rating file length.");
+static void KartPadWriteBE32(uint8_t *p, uint32_t v) {
+  p[0] = static_cast<uint8_t>((v >> 24) & 0xffu);
+  p[1] = static_cast<uint8_t>((v >> 16) & 0xffu);
+  p[2] = static_cast<uint8_t>((v >> 8) & 0xffu);
+  p[3] = static_cast<uint8_t>(v & 0xffu);
+}
+
+static void KartPadWriteBE16(uint8_t *p, uint16_t v) {
+  p[0] = static_cast<uint8_t>((v >> 8) & 0xffu);
+  p[1] = static_cast<uint8_t>(v & 0xffu);
+}
+
+static NSData * _Nullable KartPadNormalizeRatingToV2(NSData *data, NSError **error) {
+  if (data.length < 8) {
+    KartPadRetroRewindFail(error, 54, @"Unsupported rating file length.");
+    return nil;
   }
   const uint8_t *b = static_cast<const uint8_t *>(data.bytes);
-  if (KartPadReadBE32(b) != 0x52525254u || KartPadReadBE16(b + 4) != 1 || KartPadReadBE16(b + 6) != 100) {
-    return KartPadRetroRewindFail(error, 54, @"Unsupported rating file format.");
+  if (KartPadReadBE32(b) != 0x52525254u || KartPadReadBE16(b + 6) != 100) {
+    KartPadRetroRewindFail(error, 54, @"Unsupported rating file format.");
+    return nil;
   }
-  NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
-  for (NSUInteger i = 0; i < 100; ++i) {
-    const uint8_t *entry = b + 8 + i * 16;
-    uint32_t flags = KartPadReadBE32(entry + 12);
-    if (flags != 0 && flags != 1) {
-      return KartPadRetroRewindFail(error, 54, @"Unsupported rating entry flags.");
+  const uint16_t version = KartPadReadBE16(b + 4);
+  if (version == 2) {
+    if (data.length != kKartPadProfileRatingV2BaseBytes &&
+        data.length != kKartPadProfileRatingV2PendingBytes) {
+      KartPadRetroRewindFail(error, 54, @"Unsupported rating file length.");
+      return nil;
     }
-    if (flags == 1) {
-      uint32_t pid = KartPadReadBE32(entry);
-      if (pid < 1 || pid >= 1000000000u || [seen containsObject:@(pid)]) {
-        return KartPadRetroRewindFail(error, 54, @"Invalid or duplicate rating profile.");
-      }
-      [seen addObject:@(pid)];
-      uint32_t vrBits = KartPadReadBE32(entry + 4);
-      uint32_t brBits = KartPadReadBE32(entry + 8);
-      float vr = 0.0f, br = 0.0f;
-      memcpy(&vr, &vrBits, sizeof(float));
-      memcpy(&br, &brBits, sizeof(float));
-      if (!isfinite(vr) || vr < 0.0f || vr > 10000.0f ||
-          !isfinite(br) || br < 0.0f || br > 10000.0f) {
-        return KartPadRetroRewindFail(error, 54, @"Invalid rating value.");
+    NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
+    for (NSUInteger i = 0; i < 100; ++i) {
+      const uint8_t *entry = b + 8 + i * 12;
+      const uint32_t pid = KartPadReadBE32(entry);
+      const uint32_t vr = KartPadReadBE32(entry + 4);
+      const uint32_t br = KartPadReadBE32(entry + 8);
+      if (pid == 0) {
+        if (vr != 0 || br != 0) {
+          KartPadRetroRewindFail(error, 54, @"Invalid empty rating slot.");
+          return nil;
+        }
+      } else {
+        if (pid < 1 || pid >= 1000000000u || [seen containsObject:@(pid)]) {
+          KartPadRetroRewindFail(error, 54, @"Invalid or duplicate rating profile.");
+          return nil;
+        }
+        [seen addObject:@(pid)];
+        if (vr > kKartPadProfileRatingMaxV2 || br > kKartPadProfileRatingMaxV2) {
+          KartPadRetroRewindFail(error, 54, @"Invalid rating value.");
+          return nil;
+        }
       }
     }
+    if (data.length == kKartPadProfileRatingV2PendingBytes) {
+      const uint32_t pendingPid = KartPadReadBE32(b + kKartPadProfileRatingV2BaseBytes);
+      const uint32_t pendingVr = KartPadReadBE32(b + kKartPadProfileRatingV2BaseBytes + 4);
+      if (!(pendingPid == 0 && pendingVr == 0)) {
+        if (pendingPid < 1 || pendingPid >= 1000000000u ||
+            pendingVr < 1 || pendingVr > kKartPadProfileRatingMaxV2) {
+          KartPadRetroRewindFail(error, 54, @"Invalid pending race rating entry.");
+          return nil;
+        }
+      }
+    }
+    return [data copy];
+  }
+  if (version == 1) {
+    if (data.length != kKartPadProfileRatingV1BaseBytes &&
+        data.length != kKartPadProfileRatingV1TailBytes) {
+      KartPadRetroRewindFail(error, 54, @"Unsupported rating file length.");
+      return nil;
+    }
+    NSMutableData *out = [NSMutableData dataWithLength:kKartPadProfileRatingV2BaseBytes];
+    uint8_t *dst = static_cast<uint8_t *>(out.mutableBytes);
+    KartPadWriteBE32(dst, 0x52525254u);
+    KartPadWriteBE16(dst + 4, 2);
+    KartPadWriteBE16(dst + 6, 100);
+    NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
+    NSUInteger outSlot = 0;
+    for (NSUInteger i = 0; i < 100; ++i) {
+      const uint8_t *entry = b + 8 + i * 16;
+      const uint32_t flags = KartPadReadBE32(entry + 12);
+      if (flags != 0 && flags != 1) {
+        KartPadRetroRewindFail(error, 54, @"Unsupported rating entry flags.");
+        return nil;
+      }
+      if (flags == 1) {
+        const uint32_t pid = KartPadReadBE32(entry);
+        if (pid < 1 || pid >= 1000000000u || [seen containsObject:@(pid)]) {
+          KartPadRetroRewindFail(error, 54, @"Invalid or duplicate rating profile.");
+          return nil;
+        }
+        [seen addObject:@(pid)];
+        const uint32_t vrBits = KartPadReadBE32(entry + 4);
+        const uint32_t brBits = KartPadReadBE32(entry + 8);
+        float vrF = 0.0f, brF = 0.0f;
+        memcpy(&vrF, &vrBits, sizeof(float));
+        memcpy(&brF, &brBits, sizeof(float));
+        if (!isfinite(vrF) || vrF < 0.0f || vrF > 10000.0f ||
+            !isfinite(brF) || brF < 0.0f || brF > 10000.0f) {
+          KartPadRetroRewindFail(error, 54, @"Invalid rating value.");
+          return nil;
+        }
+        const uint32_t vr = std::min<uint32_t>(kKartPadProfileRatingMaxV2, static_cast<uint32_t>(static_cast<double>(vrF) * 100.0 + 0.5));
+        const uint32_t br = std::min<uint32_t>(kKartPadProfileRatingMaxV2, static_cast<uint32_t>(static_cast<double>(brF) * 100.0 + 0.5));
+        uint8_t *outEntry = dst + 8 + outSlot * 12;
+        KartPadWriteBE32(outEntry, pid);
+        KartPadWriteBE32(outEntry + 4, vr);
+        KartPadWriteBE32(outEntry + 8, br);
+        outSlot += 1;
+      }
+    }
+    return out;
+  }
+  KartPadRetroRewindFail(error, 54, @"Unsupported rating file format.");
+  return nil;
+}
+
+static BOOL KartPadValidateRatingFile(NSData *data, NSError **error) {
+  return KartPadNormalizeRatingToV2(data, error) != nil;
+}
+
+static BOOL KartPadValidateFriendListFile(NSData *data, NSError **error) {
+  if (data.length != kKartPadProfileFriendBytes) {
+    return KartPadRetroRewindFail(error, 54, @"A Retro Rewind friend list (RRFriend.pul) must be exactly 59,520 bytes.");
   }
   return YES;
 }
@@ -1477,6 +1578,7 @@ static BOOL KartPadValidateProfileComponent(NSString *key, NSData *data, NSError
     return KartPadValidateSaveFile(data, error);
   }
   if ([key isEqualToString:@"retro_rating"]) return KartPadValidateRatingFile(data, error);
+  if ([key isEqualToString:@"retro_friend"]) return KartPadValidateFriendListFile(data, error);
   return KartPadRetroRewindFail(error, 55, @"Unsupported profile component.");
 }
 
@@ -1511,10 +1613,23 @@ static NSString * _Nullable KartPadNormalizedCountryCode(NSString * _Nullable ra
 
   for (NSString *key in KartPadProfileComponentOrder()) {
     NSString *fullPath = [support stringByAppendingPathComponent:paths[key]];
-    if (![NSFileManager.defaultManager fileExistsAtPath:fullPath]) continue;
+    if (![NSFileManager.defaultManager fileExistsAtPath:fullPath]) {
+      if ([key isEqualToString:@"retro_rating"]) {
+        NSString *legacyPath = [support stringByAppendingPathComponent:kKartPadLegacyRatingPath];
+        if (![NSFileManager.defaultManager fileExistsAtPath:legacyPath]) continue;
+        fullPath = legacyPath;
+      } else {
+        continue;
+      }
+    }
     NSData *data = [NSData dataWithContentsOfFile:fullPath options:0 error:error];
     if (data == nil) return nil;
-    if (!KartPadValidateProfileComponent(key, data, error)) return nil;
+    if ([key isEqualToString:@"retro_rating"]) {
+      data = KartPadNormalizeRatingToV2(data, error);
+      if (data == nil) return nil;
+    } else if (!KartPadValidateProfileComponent(key, data, error)) {
+      return nil;
+    }
     collected[key] = data;
     [order addObject:key];
     totalBytes += data.length;
@@ -1708,11 +1823,14 @@ static NSString * _Nullable KartPadNormalizedCountryCode(NSString * _Nullable ra
       return nil;
     }
     NSDictionary *meta = [filesObj[key] isKindOfClass:NSDictionary.class] ? filesObj[key] : nil;
-    if (meta == nil || ![meta[@"path"] isEqualToString:expectedPath]) {
+    NSString *manifestPath = [meta[@"path"] isKindOfClass:NSString.class] ? meta[@"path"] : @"";
+    BOOL validPath = [manifestPath isEqualToString:expectedPath] ||
+        ([key isEqualToString:@"retro_rating"] && [manifestPath isEqualToString:kKartPadLegacyRatingPath]);
+    if (meta == nil || !validPath) {
       KartPadRetroRewindFail(error, 59, @"Profile backup path mismatch.");
       return nil;
     }
-    NSData *payload = entries[expectedPath];
+    NSData *payload = entries[manifestPath];
     if (payload == nil || ![meta[@"size"] isKindOfClass:NSNumber.class] ||
         [meta[@"size"] unsignedIntegerValue] != payload.length) {
       KartPadRetroRewindFail(error, 59, @"Profile backup file size mismatch.");
@@ -1726,7 +1844,7 @@ static NSString * _Nullable KartPadNormalizedCountryCode(NSString * _Nullable ra
     }
     if (!KartPadValidateProfileComponent(key, payload, error)) return nil;
     staged[key] = payload;
-    [allowedNames addObject:expectedPath];
+    [allowedNames addObject:manifestPath];
     [components addObject:key];
   }
   for (NSString *entryName in entries) {
@@ -1832,6 +1950,16 @@ static NSString * _Nullable KartPadNormalizedCountryCode(NSString * _Nullable ra
     }
   }
 
+  BOOL clearsStaleFriends = (verified[@"retro_rewind"] != nil || verified[@"retro_rewind_separate"] != nil) &&
+      verified[@"retro_friend"] == nil;
+  NSString *liveFriendsPath = [support stringByAppendingPathComponent:paths[@"retro_friend"]];
+  if (clearsStaleFriends && [fm fileExistsAtPath:liveFriendsPath]) {
+    NSData *existingFriends = [NSData dataWithContentsOfFile:liveFriendsPath options:0 error:error];
+    if (existingFriends == nil) return NO;
+    NSString *bkPath = [backupDir stringByAppendingPathComponent:@"retro_friend.before"];
+    if (![existingFriends writeToFile:bkPath options:NSDataWritingAtomic error:error]) return NO;
+  }
+
   if (verified[@"setting"] != nil || verified[@"mii"] != nil || verified[@"original"] != nil) {
     NSString *marker = [support stringByAppendingPathComponent:@"NAND/.mkw_recompiled_managed_nand"];
     if (![fm fileExistsAtPath:marker]) {
@@ -1847,9 +1975,17 @@ static NSString * _Nullable KartPadNormalizedCountryCode(NSString * _Nullable ra
        withIntermediateDirectories:YES attributes:nil error:error]) {
       return NO;
     }
-    if (![verified[key] writeToFile:target options:NSDataWritingAtomic error:error]) {
+    NSData *outBytes = verified[key];
+    if ([key isEqualToString:@"retro_rating"]) {
+      outBytes = KartPadNormalizeRatingToV2(outBytes, error);
+      if (outBytes == nil) return NO;
+    }
+    if (![outBytes writeToFile:target options:NSDataWritingAtomic error:error]) {
       return NO;
     }
+  }
+  if (clearsStaleFriends && [fm fileExistsAtPath:liveFriendsPath]) {
+    if (![fm removeItemAtPath:liveFriendsPath error:error]) return NO;
   }
 
   NSString *country = [manifest[@"country"] isKindOfClass:NSString.class]
@@ -1876,7 +2012,19 @@ static NSSet<NSString *> *KartPadModAssetExtensions() {
     @"szs", @"arc", @"u8", @"brres", @"brlyt", @"brlan",
     @"bmg", @"kmp", @"kcl", @"breff", @"breft", @"thp",
     @"tpl", @"brfnt", @"brstm", @"brsar", @"brwsd", @"brbnk", @"brseq",
+    @"silent",
   ]];
+}
+
+static BOOL KartPadIsSupportedModAssetFilename(NSString *filename) {
+  NSString *lower = filename.lowercaseString;
+  NSString *ext = lower.pathExtension;
+  if ([KartPadModAssetExtensions() containsObject:ext]) return YES;
+  NSRegularExpression *voiceRe = [NSRegularExpression
+      regularExpressionWithPattern:@"^.+\\.(?:brwsd|brbnk)\\.[a-z0-9_]+$"
+                           options:0
+                             error:nil];
+  return [voiceRe firstMatchInString:lower options:0 range:NSMakeRange(0, lower.length)] != nil;
 }
 
 static NSDictionary<NSString *, NSString *> *KartPadModDiscDirs() {
@@ -1891,6 +2039,18 @@ static NSDictionary<NSString *, NSString *> *KartPadModDiscDirs() {
     @"layout" : @"Layout",
     @"model" : @"Model",
     @"msg" : @"Msg",
+    @"patches" : @"patches",
+  };
+}
+
+static NSDictionary<NSString *, NSArray<NSString *> *> *KartPadModCharacterSubdirs() {
+  return @{
+    @"driver" : @[@"Scene", @"Model", @"Driver"],
+    @"allkart" : @[@"Scene", @"Model", @"Kart"],
+    @"map" : @[@"Race", @"Map"],
+    @"portrait" : @[@"Race", @"Portrait"],
+    @"sound" : @[@"sound"],
+    @"miioutfitc" : @[@"Race", @"Kart"],
   };
 }
 
@@ -1989,10 +2149,11 @@ static BOOL KartPadWriteModsState(BOOL enabled, NSArray<NSDictionary *> *mods, N
   for (NSDictionary *mod in active) {
     NSString *modId = KartPadXmlEscape(mod[@"id"]);
     if ([mod[@"hasDisc"] boolValue]) {
-      [xml appendFormat:@"    <folder external=\"/packs/%@/disc\" disc=\"/\" recursive=\"true\" />\n", modId];
+      [xml appendFormat:@"    <folder external=\"/packs/%@/disc\" disc=\"/\" recursive=\"true\" create=\"true\" />\n", modId];
     }
     if ([mod[@"hasByName"] boolValue]) {
-      [xml appendFormat:@"    <folder external=\"/packs/%@/byname\" recursive=\"true\" />\n", modId];
+      [xml appendFormat:@"    <folder external=\"/packs/%@/byname\" recursive=\"true\" create=\"false\" />\n", modId];
+      [xml appendFormat:@"    <folder disc=\"/patches\" external=\"/packs/%@/byname\" recursive=\"true\" create=\"true\" />\n", modId];
     }
   }
   [xml appendString:@"  </patch>\n</wiidisc>\n"];
@@ -2015,19 +2176,49 @@ static BOOL KartPadClassifyModEntry(NSArray<NSString *> *rawParts,
   while (parts.count > 1 && [wrappers containsObject:parts.firstObject.lowercaseString]) {
     [parts removeObjectAtIndex:0];
   }
-  NSString *ext = parts.lastObject.pathExtension.lowercaseString;
-  if (![KartPadModAssetExtensions() containsObject:ext]) return NO;
+  if (!KartPadIsSupportedModAssetFilename(parts.lastObject)) return NO;
 
   NSDictionary<NSString *, NSString *> *discDirs = KartPadModDiscDirs();
-  NSString *canonicalRoot = discDirs[parts.firstObject.lowercaseString];
-  if (canonicalRoot != nil && parts.count >= 2) {
-    NSMutableArray<NSString *> *discParts = [parts mutableCopy];
-    discParts[0] = canonicalRoot;
-    *outBucket = @"disc";
-    *outRelParts = discParts;
-    return YES;
+  for (NSUInteger i = 0; i + 1 < parts.count; ++i) {
+    NSString *canonicalRoot = discDirs[parts[i].lowercaseString];
+    if (canonicalRoot != nil) {
+      NSMutableArray<NSString *> *discParts = [NSMutableArray arrayWithObject:canonicalRoot];
+      [discParts addObjectsFromArray:[parts subarrayWithRange:NSMakeRange(i + 1, parts.count - i - 1)]];
+      *outBucket = @"disc";
+      *outRelParts = discParts;
+      return YES;
+    }
   }
-  // Single filename (or non-disc folder) goes to byname/<filename> so Riivolution matches by filename.
+  NSDictionary<NSString *, NSArray<NSString *> *> *charSubdirs = KartPadModCharacterSubdirs();
+  for (NSUInteger i = 0; i + 1 < parts.count; ++i) {
+    if ([parts[i].lowercaseString isEqualToString:@"character"]) {
+      NSArray<NSString *> *rest = [parts subarrayWithRange:NSMakeRange(i + 1, parts.count - i - 1)];
+      NSArray<NSString *> *mappedPrefix = rest.count >= 2 ? charSubdirs[rest.firstObject.lowercaseString] : nil;
+      if (mappedPrefix != nil) {
+        NSMutableArray<NSString *> *discParts = [mappedPrefix mutableCopy];
+        [discParts addObjectsFromArray:[rest subarrayWithRange:NSMakeRange(1, rest.count - 1)]];
+        *outBucket = @"disc";
+        *outRelParts = discParts;
+        return YES;
+      }
+      if (rest.count == 1 && [rest.firstObject.lowercaseString hasSuffix:@".szs"]) {
+        *outBucket = @"disc";
+        *outRelParts = @[@"Race", @"Kart", rest.firstObject];
+        return YES;
+      }
+    }
+  }
+  for (NSUInteger i = 0; i + 1 < parts.count; ++i) {
+    if ([parts[i].lowercaseString isEqualToString:@"strm"]) {
+      NSMutableArray<NSString *> *discParts = [NSMutableArray arrayWithObjects:@"sound", @"strm", nil];
+      [discParts addObjectsFromArray:[parts subarrayWithRange:NSMakeRange(i + 1, parts.count - i - 1)]];
+      *outBucket = @"disc";
+      *outRelParts = discParts;
+      return YES;
+    }
+  }
+  // Single filename (or non-disc folder) goes to byname/<filename> so Riivolution matches by filename
+  // and mounts under /patches with create="true" for Retro Rewind custom character slots (#617).
   *outBucket = @"byname";
   *outRelParts = @[parts.lastObject];
   return YES;

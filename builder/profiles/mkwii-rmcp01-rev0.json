@@ -17,7 +17,15 @@
     "wiiMagic": "5d1c9ea3"
   },
   "containers": {
-    "extensions": ["iso", "gcm", "gcz", "ciso", "wbfs", "wia", "rvz"],
+    "extensions": [
+      "iso",
+      "gcm",
+      "gcz",
+      "ciso",
+      "wbfs",
+      "wia",
+      "rvz"
+    ],
     "acceptVerifiedExtraction": true,
     "acceptedImages": [
       {
@@ -28,7 +36,10 @@
     ]
   },
   "extraction": {
-    "extractor": {"command": "nodtool", "version": "2.0.0-alpha.9"},
+    "extractor": {
+      "command": "nodtool",
+      "version": "2.0.0-alpha.9"
+    },
     "requiredFiles": [
       "sys/boot.bin",
       "sys/bi2.bin",
@@ -54,36 +65,62 @@
     "memorySize": "0x01A00000",
     "sdaBase": "0x8038CC00",
     "sda2Base": "0x8038EFA0",
-    "entryPoints": ["0x800060A4"],
+    "entryPoints": [
+      "0x800060A4"
+    ],
     "functionMap": "ref/upstream/Wiicompiled/projects/mkwii/MAP.txt",
     "injectors": [
-      {"function": "func_8051FC84.cpp", "script": "scripts/inject-g10-rkg-fixture-hook.py"},
-      {"function": "func_8083DFA8.cpp", "script": "scripts/inject-online-rkg-selection-hooks.py"},
-      {"function": "func_80846C1C.cpp", "script": "scripts/inject-online-rkg-selection-hooks.py"},
-      {"function": "func_8084E388.cpp", "script": "scripts/inject-online-rkg-selection-hooks.py"},
-      {"function": "func_80643F48.cpp", "script": "scripts/inject-online-rkg-selection-hooks.py"},
-      {"function": "func_805A1A8C.cpp", "script": "scripts/inject-g10-camera-lifecycle-guard.py"},
-      {"function": "func_8000A440.cpp", "script": "scripts/inject-retro-rel-report-guard.py"},
-      {"function": "func_802289DC.cpp", "script": "scripts/inject-mkw-texture-link-guard.py"}
+      {
+        "function": "func_8051FC84.cpp",
+        "script": "scripts/inject-g10-rkg-fixture-hook.py"
+      },
+      {
+        "function": "func_8083DFA8.cpp",
+        "script": "scripts/inject-online-rkg-selection-hooks.py"
+      },
+      {
+        "function": "func_80846C1C.cpp",
+        "script": "scripts/inject-online-rkg-selection-hooks.py"
+      },
+      {
+        "function": "func_8084E388.cpp",
+        "script": "scripts/inject-online-rkg-selection-hooks.py"
+      },
+      {
+        "function": "func_80643F48.cpp",
+        "script": "scripts/inject-online-rkg-selection-hooks.py"
+      },
+      {
+        "function": "func_805A1A8C.cpp",
+        "script": "scripts/inject-g10-camera-lifecycle-guard.py"
+      },
+      {
+        "function": "func_8000A440.cpp",
+        "script": "scripts/inject-retro-rel-report-guard.py"
+      },
+      {
+        "function": "func_802289DC.cpp",
+        "script": "scripts/inject-mkw-texture-link-guard.py"
+      }
     ],
     "expectedGeneratedFunctions": 29637,
     "expectedBaseFunctions": 29063,
-    "expectedRetroFunctions": 4040
+    "expectedRetroFunctions": 4094
   },
   "retroRewind": {
-    "version": "6.14.0",
+    "version": "6.14.3",
     "versionManifestUrl": "https://update.rwfc.net/RetroRewind/RetroRewindVersion.txt",
     "root": "RetroRewind6",
     "archive": {
-      "url": "https://cdn.update.rwfc.net/RetroRewind/zip/6.14.0-full.zip",
-      "bytes": 2056093770,
-      "sha256": "1a03d3fca9c38e76b91f09952e81fee21ca3543743168c5bd16b504fb2f48acc",
-      "maximumExpandedBytes": 2324759817
+      "url": "https://cdn.update.rwfc.net/RetroRewind/zip/6.14.3-full.zip",
+      "bytes": 2056832123,
+      "sha256": "f4430cffb2ae0cb9cb46c4c707f72610fd4c6ac625b040ecb2be15d2e0887806",
+      "maximumExpandedBytes": 2326227869
     },
     "codePul": {
       "path": "Binaries/Code.pul",
-      "bytes": 1882444,
-      "sha256": "880e5286fc84338c56a72629857ee8b0ae417cb3c610422087dee88bb6818ebf"
+      "bytes": 1935568,
+      "sha256": "3a0549ddd042f7004c188d6a1c9919f2ed02a89832bf146d13910f544a0924ba"
     },
     "riivolutionXml": {
       "path": "xml/RetroRewind6.xml",

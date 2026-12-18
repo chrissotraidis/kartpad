@@ -207,6 +207,26 @@ static NSData *MakeValidSave(uint8_t seed) {
   return out;
 }
 
+static NSData *MakeValidRatingV2(uint32_t pid, uint32_t vr, uint32_t br, bool withPending) {
+  NSMutableData *out = [NSMutableData dataWithLength:withPending ? 1216 : 1208];
+  uint8_t *b = static_cast<uint8_t *>(out.mutableBytes);
+  auto put32 = [](uint8_t *p, uint32_t v) {
+    p[0] = static_cast<uint8_t>((v >> 24) & 0xffu); p[1] = static_cast<uint8_t>((v >> 16) & 0xffu);
+    p[2] = static_cast<uint8_t>((v >> 8) & 0xffu); p[3] = static_cast<uint8_t>(v & 0xffu);
+  };
+  put32(b, 0x52525254u);
+  b[4] = 0; b[5] = 2; b[6] = 0; b[7] = 100;
+  put32(b + 8, pid); put32(b + 12, vr); put32(b + 16, br);
+  if (withPending) { put32(b + 1208, 0); put32(b + 1212, 0); }
+  return out;
+}
+
+static NSData *MakeValidFriendList(uint8_t seed) {
+  NSMutableData *out = [NSMutableData dataWithLength:59520];
+  memset(out.mutableBytes, seed, 59520);
+  return out;
+}
+
 static void WriteFile(NSString *root, NSString *rel, NSData *data) {
   NSString *path = [root stringByAppendingPathComponent:rel];
   [NSFileManager.defaultManager createDirectoryAtPath:path.stringByDeletingLastPathComponent
@@ -227,16 +247,20 @@ int main(int argc, char **argv) {
     NSData *miiA = MakeValidMiiDb(17);
     NSData *origA = MakeValidSave(33);
     NSData *retroA = MakeValidSave(44);
+    NSData *ratingA = MakeValidRatingV2(424242u, 750000u, 620000u, true);
+    NSData *friendA = MakeValidFriendList(0x5A);
     WriteFile(devA, @"NAND/title/00000001/00000002/data/setting.txt", settingA);
     WriteFile(devA, @"NAND/shared2/menu/FaceLib/RFL_DB.dat", miiA);
     WriteFile(devA, @"NAND/title/00010004/524d4350/data/rksys.dat", origA);
     WriteFile(devA, @"RetroRewind/riivolution/save/RetroWFC/RMCP/rksys.dat", retroA);
+    WriteFile(devA, @"NAND/shared2/Pulsar/RRRating/RRRating.pul", ratingA);
+    WriteFile(devA, @"NAND/shared2/Pulsar/RRFriend/RRFriend.pul", friendA);
 
     NSURL *zipUrl = [NSURL fileURLWithPath:[base stringByAppendingPathComponent:@"profile.zip"]];
     NSError *error = nil;
     NSDictionary *exported = [KartPadRetroRewindInstaller exportFullProfileToURL:zipUrl countryCode:@"us" error:&error];
     assert(exported != nil && error == nil);
-    assert([exported[@"components"] count] == 4);
+    assert([exported[@"components"] count] == 6);
     assert([exported[@"country"] isEqualToString:@"US"]);
 
     // Switch to Device B with existing different data to verify backups.
@@ -269,6 +293,8 @@ int main(int argc, char **argv) {
     assert([[NSData dataWithContentsOfFile:[devB stringByAppendingPathComponent:@"NAND/shared2/menu/FaceLib/RFL_DB.dat"]] isEqualToData:miiA]);
     assert([[NSData dataWithContentsOfFile:[devB stringByAppendingPathComponent:@"NAND/title/00010004/524d4350/data/rksys.dat"]] isEqualToData:origA]);
     assert([[NSData dataWithContentsOfFile:[devB stringByAppendingPathComponent:@"RetroRewind/riivolution/save/RetroWFC/RMCP/rksys.dat"]] isEqualToData:retroA]);
+    assert([[NSData dataWithContentsOfFile:[devB stringByAppendingPathComponent:@"NAND/shared2/Pulsar/RRRating/RRRating.pul"]] isEqualToData:ratingA]);
+    assert([[NSData dataWithContentsOfFile:[devB stringByAppendingPathComponent:@"NAND/shared2/Pulsar/RRFriend/RRFriend.pul"]] isEqualToData:friendA]);
     NSArray *backups = [NSFileManager.defaultManager contentsOfDirectoryAtPath:[devB stringByAppendingPathComponent:@"ProfileBackups"] error:nil];
     assert(backups.count == 1);
     NSString *bkDir = [[devB stringByAppendingPathComponent:@"ProfileBackups"] stringByAppendingPathComponent:backups.firstObject];
@@ -278,12 +304,12 @@ int main(int argc, char **argv) {
     // --- Part 2: Retro Rewind Mods (#617) ---
     assert([[KartPadRetroRewindInstaller retroRewindModsMenuDetail] isEqualToString:@"Off"]);
     NSString *modFolder = [base stringByAppendingPathComponent:@"CoolCharacterMod"];
-    NSString *courseDir = [modFolder stringByAppendingPathComponent:@"CT-MKWii/Mods/Race/Course"];
+    NSString *courseDir = [modFolder stringByAppendingPathComponent:@"ShadowOverFunky/Scene/Model/Driver"];
     [NSFileManager.defaultManager createDirectoryAtPath:courseDir withIntermediateDirectories:YES attributes:nil error:nil];
     assert([[@"SZS_BYTES" dataUsingEncoding:NSUTF8StringEncoding]
-        writeToFile:[courseDir stringByAppendingPathComponent:@"luigi_course.szs"] atomically:YES]);
+        writeToFile:[courseDir stringByAppendingPathComponent:@"fk-8.brres"] atomically:YES]);
     assert([[@"BRRES_BYTES" dataUsingEncoding:NSUTF8StringEncoding]
-        writeToFile:[modFolder stringByAppendingPathComponent:@"FunkyKong.brres"] atomically:YES]);
+        writeToFile:[modFolder stringByAppendingPathComponent:@"FunkyKong-8.brres"] atomically:YES]);
     assert([[@"ignore me" dataUsingEncoding:NSUTF8StringEncoding]
         writeToFile:[modFolder stringByAppendingPathComponent:@"README.txt"] atomically:YES]);
 
@@ -294,10 +320,11 @@ int main(int argc, char **argv) {
     assert([imported[@"mod"][@"hasDisc"] boolValue] && [imported[@"mod"][@"hasByName"] boolValue]);
     assert([[KartPadRetroRewindInstaller retroRewindModsMenuDetail] isEqualToString:@"On · 1 of 1 mod"]);
 
-    // Verify generated kartpad-mods.xml exists and references disc and byname folders.
+    // Verify generated kartpad-mods.xml mounts disc/ and /patches with create="true" (#617).
     NSString *xmlPath = [[KartPadRetroRewindInstaller retroRewindModsRootPath] stringByAppendingPathComponent:@"riivolution/kartpad-mods.xml"];
     NSString *xml = [NSString stringWithContentsOfFile:xmlPath encoding:NSUTF8StringEncoding error:nil];
-    assert([xml containsString:@"disc=\"/\""] && [xml containsString:@"byname"]);
+    assert([xml containsString:@"disc=\"/\" recursive=\"true\" create=\"true\""]);
+    assert([xml containsString:@"disc=\"/patches\""] && [xml containsString:@"byname\" recursive=\"true\" create=\"true\""]);
 
     // Verify Config.toml overlay_roots mounts ONLY for Retro Rewind and clears for Original.
     assert([KartPadRetroRewindInstaller syncRetroRewindModsForRetroRewindSelected:YES error:&error]);

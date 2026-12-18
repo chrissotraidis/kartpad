@@ -46,6 +46,8 @@ struct RawGamepadState {
   uint32_t buttons = 0;
   int16_t left_x = 0;
   int16_t left_y = 0;
+  int16_t right_x = 0;
+  int16_t right_y = 0;
   int16_t left_trigger = 0;
   int16_t right_trigger = 0;
 };
@@ -55,6 +57,8 @@ struct ClassicInputState {
   uint32_t buttons = 0;
   float left_stick_x = 0.0f;
   float left_stick_y = 0.0f;
+  float right_stick_x = 0.0f;
+  float right_stick_y = 0.0f;
 };
 
 inline constexpr int32_t kStickDeadzone = 8000;
@@ -124,6 +128,10 @@ inline ClassicInputState MapGamepadToClassic(const RawGamepadState& input) {
       std::clamp(NormalizeStickAxis(input.left_x), -1.0f, 1.0f);
   output.left_stick_y =
       std::clamp(-NormalizeStickAxis(input.left_y), -1.0f, 1.0f);
+  output.right_stick_x =
+      std::clamp(NormalizeStickAxis(input.right_x), -1.0f, 1.0f);
+  output.right_stick_y =
+      std::clamp(-NormalizeStickAxis(input.right_y), -1.0f, 1.0f);
   return output;
 }
 

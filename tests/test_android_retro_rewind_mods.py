@@ -105,18 +105,24 @@ int main(int argc, char** argv) {
     assert(disc->IsValidForGame("RMCP01", std::nullopt, std::nullopt));
     auto patches = disc->GeneratePatches("RMCP01");
     assert(patches.size() == 2);
-    // Mod 0 has both disc/ and byname/ folder mappings.
+    // Mod 0 has disc/ and byname/ (mounted both by-name and under /patches create=true, #617).
     assert(patches[0].memoryPatches.empty());
     assert(patches[0].savegamePatches.empty());
-    assert(patches[0].folderPatches.size() == 2);
+    assert(patches[0].folderPatches.size() == 3);
     assert(patches[0].folderPatches[0].disc == "/");
     assert(patches[0].folderPatches[0].create == true);
     assert(patches[0].folderPatches[1].disc.empty());
     assert(patches[0].folderPatches[1].recursive == true);
-    // Mod 1 has byname/ only.
+    assert(patches[0].folderPatches[1].create == false);
+    assert(patches[0].folderPatches[2].disc == "/patches");
+    assert(patches[0].folderPatches[2].recursive == true);
+    assert(patches[0].folderPatches[2].create == true);
+    // Mod 1 has byname/ only (by-name + /patches create=true).
     assert(patches[1].memoryPatches.empty());
-    assert(patches[1].folderPatches.size() == 1);
+    assert(patches[1].folderPatches.size() == 2);
     assert(patches[1].folderPatches[0].disc.empty());
+    assert(patches[1].folderPatches[1].disc == "/patches");
+    assert(patches[1].folderPatches[1].create == true);
     return 0;
 }
 ''')

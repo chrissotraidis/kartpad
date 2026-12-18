@@ -6,6 +6,8 @@ struct KartPadMobileClassicInputSnapshot {
   std::uint32_t buttons = 0;
   float leftStickX = 0.0f;
   float leftStickY = 0.0f;
+  float rightStickX = 0.0f;
+  float rightStickY = 0.0f;
   int connected = 0;
 };
 

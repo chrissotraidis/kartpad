@@ -131,6 +131,7 @@ extern "C" JNIEXPORT void JNICALL
 Java_dev_kartpad_android_KartPadActivity_nativeApplyFrameInterpolation(
     JNIEnv*, jobject, jint fps) {
   const uint32_t target = fps == 120 ? 120u : 0u;
+  kartpad::android::PublishFrameInterpolationFps(static_cast<int>(target));
   aurora_set_frame_interpolation_fps(target);
   std::printf("[KartPadFrameRate] frame_interpolation_fps=%u\n", target);
   std::fflush(stdout);

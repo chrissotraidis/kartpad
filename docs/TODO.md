@@ -7,7 +7,7 @@ and where the work lives.
 
 ## Retro Rewind 6.14 online save, rating and friend-list transfer
 
-*Added 16 December 2026, from a Discord iOS player report after 0.8.14.*
+*Added 16 December 2026, from a Discord iOS player report after 0.8.14. Implemented in the 0.8.15 candidate (build 281); field confirmation on physical iOS/Android devices pending.*
 
 **Why.** An iOS player imported their PC/Wheel Wizard `rksys.dat` into KartPad
 0.8.14 (Retro Rewind 6.14.0). Their PC friend code transferred (it lives inside
@@ -27,7 +27,7 @@ transfer code turned up four gaps across iOS and Android:
   (`version = 1`, 1608/1640 bytes, max `10000.0`).
 - **Expanded friend list is a separate file in 6.14.0.** Retro Rewind 6.14
   stores its 120-friend roster in `NAND/shared2/Pulsar/RRFriend/RRFriend.pul`
-  (`4 × 0x3a20 = 59,648` bytes). Neither `Manage Saves…` nor
+  (`4 × 0x3a20 = 59,520` bytes). Neither `Manage Saves…` nor
   `Transfer Full Profile…` transfers or clears it. When a player imports a new
   `rksys.dat` over an existing KartPad install, the existing `RRFriend.pul`
   overrides the friend list inside the imported save.
@@ -52,7 +52,7 @@ transfer code turned up four gaps across iOS and Android:
    `KartPadRatingStorage.kt`, `KartPadRatingCompanion.kt`, and
    `KartPadRetroRewindInstaller.mm`.
 2. **Add `RRFriend.pul` to full profile transfer and `rksys.dat` restores (Android and iOS).**
-   Include `NAND/shared2/Pulsar/RRFriend/RRFriend.pul` (exact 59,648-byte
+   Include `NAND/shared2/Pulsar/RRFriend/RRFriend.pul` (exact 59,520-byte
    check) in `Transfer Full Profile…` on both platforms. When restoring a
    standalone Retro Rewind `rksys.dat` via `Manage Saves…`, back up and clear
    any existing local `RRFriend.pul` (or let the player import a matching

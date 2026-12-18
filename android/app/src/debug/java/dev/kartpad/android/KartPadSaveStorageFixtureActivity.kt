@@ -83,12 +83,12 @@ internal class KartPadSaveStorageFixtureActivity : Activity() {
             buffer(bytes).putInt(8, 0x524b5044).putInt(8 + 0x5c, 10)
                 .putInt(0x27ffc, CRC32().apply { update(bytes, 0, 0x27ffc) }.value.toInt())
         }
-        val source = ByteArray(1640).also { bytes ->
-            buffer(bytes).putInt(0, 0x52525254).putShort(4, 1).putShort(6, 100)
-                .putInt(8, 10).putFloat(12, 90.5f).putFloat(16, 25f).putInt(20, 1)
+        val source = ByteArray(1208).also { bytes ->
+            buffer(bytes).putInt(0, 0x52525254).putShort(4, 2).putShort(6, 100)
+                .putInt(8, 10).putInt(12, 9050).putInt(16, 2500)
         }
         val previous = source.copyOf().also { buffer(it).putInt(8, 20) }
-        val target = File(root, "KartPad/NAND/shared2/Pulsar/RetroRewind6/RRRating.pul")
+        val target = File(root, "KartPad/NAND/shared2/Pulsar/RRRating/RRRating.pul")
         target.parentFile?.mkdirs()
         for (profile in listOf("retro_rewind", "retro_rewind_separate")) {
             KartPadSaveStorage.active(root, profile).writeBytes(save)

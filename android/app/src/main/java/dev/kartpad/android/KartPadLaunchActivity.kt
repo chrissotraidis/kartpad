@@ -827,6 +827,24 @@ open class KartPadChooserActivity : Activity() {
             }, layout(0))
         }
 
+        if (pausedProfile() == null && KartPadFriendStorage.hasPending(filesDir)) {
+            column.addView(Button(this).apply {
+                text = "Cancel Staged Friend List Restore…"
+                setOnClickListener {
+                    AlertDialog.Builder(this@KartPadChooserActivity)
+                        .setTitle("Cancel Staged Friend List Restore?")
+                        .setMessage("Remove the pending RRFriend.pul request so you can start the game again. Your current friend list and backups stay unchanged.")
+                        .setNegativeButton("Keep Restore", null)
+                        .setPositiveButton("Cancel Restore") { _, _ ->
+                            if (pausedProfile() == null) runCatching {
+                                KartPadFriendStorage.cancelPending(filesDir)
+                            }.onSuccess { visibility = View.GONE }
+                                .onFailure { showStatus("The staged friend-list restore could not be cancelled.") }
+                        }.show()
+                }
+            }, layout(0))
+        }
+
         if (pausedProfile() == null) column.addView(Button(this).apply {
             fun refresh() {
                 text = "Renderer Validation: " + if (KartPadRendererDiagnostics.enabled(context)) "On" else "Off"

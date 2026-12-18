@@ -36,13 +36,16 @@ internal object KartPadProfileTransfer {
     private const val BACKUPS_DIR = "ProfileBackups"
     private const val MANAGED_NAND_MARKER = "NAND/.mkw_recompiled_managed_nand"
 
+    internal const val LEGACY_RATING_PATH = "NAND/shared2/Pulsar/RetroRewind6/RRRating.pul"
+
     internal val COMPONENT_PATHS = linkedMapOf(
         "setting" to "NAND/title/00000001/00000002/data/setting.txt",
         "mii" to "NAND/shared2/menu/FaceLib/RFL_DB.dat",
         "original" to "NAND/title/00010004/524d4350/data/rksys.dat",
         "retro_rewind" to "RetroRewind/riivolution/save/RetroWFC/RMCP/rksys.dat",
         "retro_rewind_separate" to "RetroRewind/riivolution/save/RetroWFC2/RMCP/rksys.dat",
-        "retro_rating" to "NAND/shared2/Pulsar/RetroRewind6/RRRating.pul",
+        "retro_rating" to "NAND/shared2/Pulsar/RRRating/RRRating.pul",
+        "retro_friend" to "NAND/shared2/Pulsar/RRFriend/RRFriend.pul",
     )
 
     internal val COMPONENT_LABELS = mapOf(
@@ -52,6 +55,7 @@ internal object KartPadProfileTransfer {
         "retro_rewind" to "Retro Rewind save",
         "retro_rewind_separate" to "Retro Rewind separate save",
         "retro_rating" to "Retro Rewind ratings (VR/BR)",
+        "retro_friend" to "Retro Rewind friend list",
     )
 
     data class ExportSummary(
@@ -91,10 +95,16 @@ internal object KartPadProfileTransfer {
         val collected = linkedMapOf<String, ByteArray>()
         for ((key, _) in COMPONENT_PATHS) {
             val file = targetFile(filesDir, key)
-            if (!file.isFile) continue
-            val bytes = file.readBytes()
+            val bytes = when {
+                file.isFile -> file.readBytes()
+                key == "retro_rating" -> {
+                    val legacy = File(supportRoot(filesDir), LEGACY_RATING_PATH)
+                    if (legacy.isFile) KartPadRatingCompanion.normalizeToV2(legacy.readBytes()) else continue
+                }
+                else -> continue
+            }
             validateComponent(key, bytes)
-            collected[key] = bytes
+            collected[key] = if (key == "retro_rating") KartPadRatingCompanion.normalizeToV2(bytes) else bytes
         }
         require(collected.isNotEmpty()) {
             "No KartPad profile data exists yet. Start the game once to create a profile before exporting."
@@ -165,6 +175,7 @@ internal object KartPadProfileTransfer {
             .takeIf { Regex("^[A-Z]{2}$").matches(it) }
 
         val staged = linkedMapOf<String, ByteArray>()
+        val allowedEntryNames = mutableSetOf("manifest.json")
         val keys = filesObj.keys()
         while (keys.hasNext()) {
             val key = keys.next()
@@ -172,11 +183,14 @@ internal object KartPadProfileTransfer {
                 ?: throw IllegalArgumentException("Profile backup contains an unsupported component: $key.")
             val meta = filesObj.optJSONObject(key)
                 ?: throw IllegalArgumentException("Profile backup entry metadata is invalid for $key.")
-            require(meta.optString("path", "") == expectedPath) {
+            val manifestPath = meta.optString("path", "")
+            val validPath = manifestPath == expectedPath ||
+                (key == "retro_rating" && manifestPath == LEGACY_RATING_PATH)
+            require(validPath) {
                 "Profile backup path mismatch for $key."
             }
-            val data = entries[expectedPath]
-                ?: throw IllegalArgumentException("Profile backup is missing $expectedPath.")
+            val data = entries[manifestPath]
+                ?: throw IllegalArgumentException("Profile backup is missing $manifestPath.")
             require(meta.optInt("size", -1) == data.size) {
                 "Profile backup size mismatch for $key."
             }
@@ -186,11 +200,11 @@ internal object KartPadProfileTransfer {
             }
             validateComponent(key, data)
             staged[key] = data
+            allowedEntryNames += manifestPath
         }
         require(staged.isNotEmpty()) { "Profile backup contains no supported profile files." }
 
         // Ensure no unexpected extra files exist inside the archive.
-        val allowedEntryNames = staged.keys.mapTo(mutableSetOf("manifest.json")) { COMPONENT_PATHS.getValue(it) }
         for (name in entries.keys) {
             require(name in allowedEntryNames) { "Profile backup contains an unexpected file: $name." }
         }
@@ -261,6 +275,12 @@ internal object KartPadProfileTransfer {
                     KartPadAtomicFile.write(File(backupDir, "$key.before"), existing.readBytes())
                 }
             }
+            val clearsStaleFriends = (verified.containsKey("retro_rewind") || verified.containsKey("retro_rewind_separate")) &&
+                !verified.containsKey("retro_friend")
+            val existingFriends = targetFile(filesDir, "retro_friend")
+            if (clearsStaleFriends && existingFriends.isFile) {
+                KartPadAtomicFile.write(File(backupDir, "retro_friend.before"), existingFriends.readBytes())
+            }
 
             // Ensure managed NAND marker exists when restoring console identity / NAND files.
             val managedMarker = File(supportRoot(filesDir), MANAGED_NAND_MARKER)
@@ -269,11 +289,15 @@ internal object KartPadProfileTransfer {
                 KartPadAtomicFile.write(managedMarker, "managed\n".toByteArray(Charsets.UTF_8))
             }
 
-            // Atomically write each verified component.
+            // Atomically write each verified component (migrating legacy v1 ratings to 6.14+ v2).
             for ((key, bytes) in verified) {
                 val target = targetFile(filesDir, key)
                 target.parentFile?.mkdirs()
-                KartPadAtomicFile.write(target, bytes)
+                val outputBytes = if (key == "retro_rating") KartPadRatingCompanion.normalizeToV2(bytes) else bytes
+                KartPadAtomicFile.write(target, outputBytes)
+            }
+            if (clearsStaleFriends && existingFriends.isFile) {
+                check(existingFriends.delete()) { "Stale RRFriend.pul could not be cleared." }
             }
 
             val country = manifest.optString("country", "").trim().uppercase(Locale.ROOT)
@@ -297,6 +321,7 @@ internal object KartPadProfileTransfer {
             }
             "original", "retro_rewind", "retro_rewind_separate" -> KartPadSaveStorage.validate(bytes)
             "retro_rating" -> KartPadRatingCompanion.validate(bytes)
+            "retro_friend" -> KartPadRatingCompanion.validateFriendList(bytes)
             else -> throw IllegalArgumentException("Unsupported profile component: $key.")
         }
     }

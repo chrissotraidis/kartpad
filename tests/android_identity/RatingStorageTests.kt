@@ -20,12 +20,11 @@ fun testRatingStorage() {
         }
         view(bytes).putInt(0x27ffc, CRC32().apply { update(bytes, 0, 0x27ffc) }.value.toInt())
     }
-    fun ratings(vararg ids: Int) = ByteArray(1640).also { bytes ->
+    fun ratings(vararg ids: Int) = ByteArray(1208).also { bytes ->
         val b = view(bytes)
-        b.putInt(0, 0x52525254).putShort(4, 1).putShort(6, 100)
+        b.putInt(0, 0x52525254).putShort(4, 2).putShort(6, 100)
         ids.forEachIndexed { slot, id ->
-            b.putInt(8 + slot * 16, id).putFloat(12 + slot * 16, 99.25f)
-                .putFloat(16 + slot * 16, 20f).putInt(20 + slot * 16, 1)
+            b.putInt(8 + slot * 12, id).putInt(12 + slot * 12, 9925).putInt(16 + slot * 12, 2000)
         }
     }
     verify(KartPadRatingStorage.profileIds(save(10, 0, 20)) == setOf(10, 20))
@@ -35,7 +34,7 @@ fun testRatingStorage() {
         val root = Files.createTempDirectory("kartpad-rating-storage-").toFile()
         try {
             val activeSave = KartPadSaveStorage.active(root, profile).apply { parentFile.mkdirs(); writeBytes(save(10)) }
-            val rating = File(root, "KartPad/NAND/shared2/Pulsar/RetroRewind6/RRRating.pul")
+            val rating = File(root, "KartPad/NAND/shared2/Pulsar/RRRating/RRRating.pul")
             val prior = ratings(20)
             rating.parentFile.mkdirs(); rating.writeBytes(prior)
             val source = ratings(10, 30)
@@ -92,7 +91,7 @@ fun testRatingStorage() {
                 verify(KartPadSaveStorage.hasPending(root))
                 verify(rating.readBytes().contentEquals(prior))
             }
-            android.system.Os.failSyncSuffix = "/RetroRewind6"
+            android.system.Os.failSyncSuffix = "/RRRating"
             verify(KartPadSaveStorage.applyPending(root) != null)
             verify(KartPadSaveStorage.hasPending(root))
             verify(File(root, "KartPad/SaveBackups").listFiles().orEmpty().any { it.readBytes().contentEquals(prior) })
@@ -163,7 +162,7 @@ fun testRatingStorage() {
                 verify(KartPadRatingStorage.applyPending(root) != null)
                 verify(terminal.isFile)
                 android.system.Os.failSyncSuffix = null
-                val newer = ratings(10, 40).also { view(it).putFloat(12, 123.5f) }
+                val newer = ratings(10, 40).also { view(it).putInt(12, 12350) }
                 rating.writeBytes(newer)
                 verify(KartPadRatingStorage.applyPending(root) == null)
                 verify(rating.readBytes().contentEquals(newer))
@@ -172,8 +171,26 @@ fun testRatingStorage() {
                 verify(KartPadRatingStorage.applyPending(root) == null)
                 verify(rating.readBytes().contentEquals(newer))
             }
+            // Creating RRRating.pul when absent works cleanly (6.14 Wheel Wizard fresh import).
             rating.delete()
-            reject { KartPadRatingStorage.stage(root, profile, source) }
+            KartPadRatingStorage.stage(root, profile, source)
+            verify(KartPadSaveStorage.applyPending(root) == null)
+            verify(rating.isFile && rating.readBytes().contentEquals(KartPadRatingCompanion.merge(source, null, setOf(10))))
+
+            // RRFriend.pul standalone restore + backup + stale cleanup on Retro rksys.dat restore.
+            val friendsA = ByteArray(KartPadRatingCompanion.FRIEND_LIST_BYTES) { 0x11 }
+            val friendsB = ByteArray(KartPadRatingCompanion.FRIEND_LIST_BYTES) { 0x22 }
+            val liveFriends = KartPadFriendStorage.liveFile(root)
+            liveFriends.parentFile?.mkdirs()
+            liveFriends.writeBytes(friendsA)
+            KartPadFriendStorage.stage(root, friendsB)
+            verify(KartPadFriendStorage.hasPending(root) && KartPadSaveStorage.hasPending(root))
+            verify(KartPadSaveStorage.applyPending(root) == null)
+            verify(!KartPadFriendStorage.hasPending(root) && liveFriends.readBytes().contentEquals(friendsB))
+            // Standalone Retro save restore backs up and clears stale RRFriend.pul.
+            KartPadSaveStorage.writePending(root, save(10), profile)
+            verify(KartPadSaveStorage.applyPending(root) == null)
+            verify(!liveFriends.exists())
         } finally { AtomicFile.failSuffix = null; AtomicFile.silentFailSuffix = null; AtomicFile.silentBackupOnly = false; AtomicFile.silentSyncFailureSuffix = null; android.system.Os.failSyncSuffix = null; root.deleteRecursively() }
     }
     println("Android rating storage passed: $checks checks (synthetic files only)")

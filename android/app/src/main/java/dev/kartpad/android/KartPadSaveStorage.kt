@@ -39,6 +39,7 @@ internal object KartPadSaveStorage {
             hasPendingRetroGhost(filesDir) ||
             hasPendingProfileTransfer(filesDir) ||
             KartPadRatingStorage.hasPending(filesDir) ||
+            KartPadFriendStorage.hasPending(filesDir) ||
             profiles.any { hasPending(filesDir, it) }
 
     fun hasPending(filesDir: File, profile: String): Boolean = pending(filesDir, profile).isFile
@@ -54,6 +55,7 @@ internal object KartPadSaveStorage {
         require(!KartPadIdentityStorage.hasPending(filesDir)) { "Apply pending identity edits before restoring a save." }
         require(!hasPending(filesDir, profile)) { "Restart to apply this profile's pending restore first." }
         require(!KartPadRatingStorage.hasPending(filesDir)) { "Restart to apply the pending rating restore first." }
+        require(!KartPadFriendStorage.hasPending(filesDir)) { "Restart to apply the pending friend-list restore first." }
         validate(data)
         val file = pending(filesDir, profile)
         check(file.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
@@ -68,7 +70,8 @@ internal object KartPadSaveStorage {
         for (profile in profiles) {
             applyPending(filesDir, profile)?.let { return it }
         }
-        return KartPadRatingStorage.applyPending(filesDir)
+        KartPadRatingStorage.applyPending(filesDir)?.let { return it }
+        return KartPadFriendStorage.applyPending(filesDir)
     }
 
     private fun applyPending(filesDir: File, profile: String): String? {
@@ -90,6 +93,13 @@ internal object KartPadSaveStorage {
                 KartPadAtomicFile.write(backup, current)
             }
             KartPadAtomicFile.write(active, replacement)
+            if ((profile == "retro_rewind" || profile == "retro_rewind_separate") &&
+                !KartPadFriendStorage.hasPending(filesDir)
+            ) {
+                // Retro Rewind 6.14+ reads friends from RRFriend.pul over rksys.dat; back up and
+                // clear any stale local friend file so the imported save's friends appear (#634).
+                KartPadFriendStorage.backupAndClearIfPresent(filesDir)
+            }
             check(pending.delete()) { "The pending save restore could not be finalized." }
             pending.parentFile?.delete()
         }.exceptionOrNull()?.let { "The pending ${title(profile)} save restore could not be applied safely. It remains staged; your existing save and any backups have been retained." }
@@ -117,7 +127,7 @@ internal object KartPadSaveStorage {
         val file = ghostPending(files)
         if (!file.isFile) return null
         return runCatching {
-            require(!KartPadIdentityStorage.hasPending(files) && !KartPadRatingStorage.hasPending(files) && profiles.none { hasPending(files, it) }) { "Conflicting pending data changes." }
+            require(!KartPadIdentityStorage.hasPending(files) && !KartPadRatingStorage.hasPending(files) && !KartPadFriendStorage.hasPending(files) && profiles.none { hasPending(files, it) }) { "Conflicting pending data changes." }
             require(file.length() == (20 + 0x2800 + 4).toLong()) { "Invalid ghost request size." }
             val bytes = file.readBytes(); val request = java.nio.ByteBuffer.wrap(bytes)
             require(request.int == 0x4b504731) { "Invalid ghost request." }

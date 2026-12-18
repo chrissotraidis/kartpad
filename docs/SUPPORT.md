@@ -62,11 +62,30 @@ selected backup reaches KartPad. See the [release notes](releases/v0.8.6.md).
    source installation and exported backup until you have verified the result.
 
 **What this transfers:** only the selected profile's `rksys.dat`, containing
-its licenses and saved progress. This is not a full app-data export: it does
-not include game assets, settings, the Mii database, console identity or Retro
-Rewind's separate `RRRating.pul`. iOS does not have Android's **Restore Retro
-Ratings…** action. Save-format validation does not establish a complete online
-identity/rating migration or compatibility with a different region or mod.
+its licenses and saved progress. When you restore a standalone Retro Rewind
+`rksys.dat`, KartPad backs up and clears any existing local `RRFriend.pul`
+so an old KartPad friend roster does not mask the imported save's friend list.
+After restoring a Retro Rewind save, check your VR and licenses **offline**
+first and import your matching `RRRating.pul` before racing online so Retro
+Rewind 6.14 does not report default 5000 VR to Retro WFC.
+
+**PC / Dolphin / Wheel Wizard Retro Rewind companions (from 0.8.15):** Under
+**Manage Saves…** for either Retro Rewind profile, iPhone and iPad now also
+offer **Restore Retro Ratings…** and **Restore Retro Friends…**. Import your
+matching `RRRating.pul` (Retro Rewind 6.14 v2 at
+`Wii/shared2/Pulsar/RRRating/RRRating.pul` or legacy pre-6.14 v1 at
+`Wii/shared2/Pulsar/RetroRewind6/RRRating.pul`, automatically migrated to v2)
+and optional expanded 120-friend roster `RRFriend.pul`
+(`Wii/shared2/Pulsar/RRFriend/RRFriend.pul`, 59,520 bytes), then fully close
+and reopen KartPad so the staged files apply cleanly with automatic backups.
+
+**Moving everything between KartPad devices:** Use **••• → Game Data & Saves →
+Transfer Full Profile…** (Android, iPhone, and iPad) to export or import one
+private SHA-256-verified `.zip` containing your console identity
+(`setting.txt`), Mii database (`RFL_DB.dat`), Original and Retro Rewind saves
+(`rksys.dat`), Retro Rewind 6.14 ratings (`RRRating.pul`), Retro Rewind 6.14
+expanded friend list (`RRFriend.pul`), and country code. Never share a full
+profile `.zip` publicly.
 
 The **On My iPhone/iPad → KartPad** folder exposes Documents, not the private
 storage holding live saves and installed game content. Copying that folder
@@ -122,41 +141,52 @@ console identity. If the source is Dolphin, another WiiCompiled build, or
 Retro Rewind, name it and the game region when asking for migration help.
 Never post the save or NAND publicly.
 
-**Restoring a backup from the same phone:** the backup's contents still matter.
-Importing a raw save and its matching rating companion does not restore the Mii
-names/appearance, console identity or country configuration. The same-phone
-Wheel Witch backup case in [#234](https://github.com/chrissotraidis/kartpad/issues/234)
-remains unresolved; code 80 does not add a complete identity/NAND migration.
+**Restoring a backup from the same phone or moving between KartPad devices:**
+a standalone `rksys.dat` plus rating/friend companion import does not replace
+the Mii database (`RFL_DB.dat`), console identity (`setting.txt`), or country
+configuration. To move a complete KartPad profile between Android and
+iPhone/iPad without triggering different-serial or country-changed screens,
+use **••• → Game Data & Saves → Transfer Full Profile…** (exports and imports
+a single private SHA-256-verified `.zip` including `setting.txt`, `RFL_DB.dat`,
+Original and Retro saves, `RRRating.pul`, `RRFriend.pul`, and country code).
 If an identity or country warning appears, preserve the existing profiles and
 backup rather than creating new data or resetting identity to get past it.
 
-**Retro Rewind ratings:** Raw `rksys.dat` transfer does not include
-`RRRating.pul`, Miis or console identity. In a shared Dolphin NAND, the rating
-file is usually under `Wii/shared2/Pulsar/RetroRewind6/RRRating.pul`.
+**Retro Rewind ratings and expanded friend list:** Raw `rksys.dat` transfer
+does not include `RRRating.pul` or `RRFriend.pul`. When you restore a
+standalone Retro Rewind `rksys.dat`, KartPad automatically backs up and clears
+any existing local `RRFriend.pul` so an old friend roster does not override
+the imported save, and reminds you to verify VR offline before racing online.
 
-[0.4.13 preview 1](releases/v0.4.13-android-preview.1.md) adds
-**Restore Retro Ratings…**. Restore the matching Retro save first, restart and
-let Retro create its local rating file, then choose the matching PC companion.
-The app validates online profile IDs, backs up the destination and selectively
-merges matching records before gameplay. Both Retro save modes share ratings
-for the same online ID; unrelated records are preserved. Unsupported/custom
-NAND configurations are refused.
+In a PC Dolphin / Wheel Wizard NAND on Retro Rewind 6.14+, the companion files
+live at:
+- Ratings: `Wii/shared2/Pulsar/RRRating/RRRating.pul` (v2 format; legacy
+  pre-6.14 v1 files from `Wii/shared2/Pulsar/RetroRewind6/RRRating.pul` are
+  also accepted and automatically migrated to v2).
+- Expanded 120-friend roster: `Wii/shared2/Pulsar/RRFriend/RRFriend.pul`
+  (exact 59,520 bytes).
 
-Keep the original save and rating file backed up and verify licenses and
-ratings **offline** before online play. The reporter in
-[#105](https://github.com/chrissotraidis/kartpad/issues/105) confirmed successful
-ratings and offline-information transfer on 8 September. This does not establish
-complete migration, transfer Miis or synchronize server ratings. Older diagnostic betas lack
-the companion action. Never replace rating files while the game runs, edit
-ratings, reset identity or publish saves, Miis or friend codes. Automatic
-Syncthing/two-way folder synchronization is not implemented.
+Under **Manage Saves…** for either Retro Rewind profile (on both Android and
+iPhone/iPad), use **Restore Retro Ratings…** and **Restore Retro Friends…**
+after restoring your matching Retro Rewind `rksys.dat`. KartPad validates
+online profile IDs, clears any conflicting `PendingRace` penalty entry, backs
+up existing files, and stages the update to apply before gameplay on the next
+cold restart. Both Retro save modes share ratings and friends for the same
+online ID; unrelated records are preserved.
+
+Keep the original save and companion files backed up and verify licenses,
+ratings, and friends **offline** before online play so Retro Rewind 6.14 does
+not report default 5000 VR to Retro WFC. Never replace rating or friend files
+while the game runs, edit ratings, reset identity, or publish saves, Miis,
+or friend codes. Automatic Syncthing/two-way folder synchronization is not
+implemented.
 
 On Mac, **Data → Show KartPad Data** opens KartPad's support directory. Quit
 the game before backing it up. On Apple TV, use
 [`backup-tvos-state.sh`](../scripts/backup-tvos-state.sh) as described in the
 [testing guide](TVOS-TESTING.md); its cache storage can be purged by tvOS.
 For iPhone/iPad, follow the [iOS save-transfer steps](#iphone-and-ipad-save-transfer)
-above; Android's rating-restore action is not available there.
+above.
 
 ## Time Trial ghosts (.rkg)
 

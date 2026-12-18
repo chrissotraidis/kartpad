@@ -28,7 +28,9 @@ int main() {
   const auto disconnected = MapGamepadToClassic({});
   passed &= Require(!disconnected.connected && disconnected.buttons == 0 &&
                         Near(disconnected.left_stick_x, 0.0f) &&
-                        Near(disconnected.left_stick_y, 0.0f),
+                        Near(disconnected.left_stick_y, 0.0f) &&
+                        Near(disconnected.right_stick_x, 0.0f) &&
+                        Near(disconnected.right_stick_y, 0.0f),
                     "disconnected controllers must be neutral");
 
   RawGamepadState buttons;
@@ -134,21 +136,33 @@ int main() {
   axes.connected = true;
   axes.left_x = 32767;
   axes.left_y = -32768;
+  axes.right_x = 32767;
+  axes.right_y = -32768;
   auto mapped_axes = MapGamepadToClassic(axes);
   passed &= Require(Near(mapped_axes.left_stick_x, 1.0f) &&
-                        Near(mapped_axes.left_stick_y, 1.0f),
+                        Near(mapped_axes.left_stick_y, 1.0f) &&
+                        Near(mapped_axes.right_stick_x, 1.0f) &&
+                        Near(mapped_axes.right_stick_y, 1.0f),
                     "positive X and SDL-up must map to positive Classic axes");
   axes.left_x = -32768;
   axes.left_y = 32767;
+  axes.right_x = -32768;
+  axes.right_y = 32767;
   mapped_axes = MapGamepadToClassic(axes);
   passed &= Require(Near(mapped_axes.left_stick_x, -1.0f) &&
-                        Near(mapped_axes.left_stick_y, -1.0f),
+                        Near(mapped_axes.left_stick_y, -1.0f) &&
+                        Near(mapped_axes.right_stick_x, -1.0f) &&
+                        Near(mapped_axes.right_stick_y, -1.0f),
                     "negative X and SDL-down must map to negative Classic axes");
   axes.left_x = kStickDeadzone;
   axes.left_y = -kStickDeadzone;
+  axes.right_x = kStickDeadzone;
+  axes.right_y = -kStickDeadzone;
   mapped_axes = MapGamepadToClassic(axes);
   passed &= Require(Near(mapped_axes.left_stick_x, 0.0f) &&
-                        Near(mapped_axes.left_stick_y, 0.0f),
+                        Near(mapped_axes.left_stick_y, 0.0f) &&
+                        Near(mapped_axes.right_stick_x, 0.0f) &&
+                        Near(mapped_axes.right_stick_y, 0.0f),
                     "the inclusive deadzone must map to neutral");
 
   if (passed) {
