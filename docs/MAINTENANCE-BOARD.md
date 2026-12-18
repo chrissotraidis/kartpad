@@ -1,5 +1,13 @@
 # Maintenance work and test board
 
+## 15 December · Snapdragon invisible-characters discoverability (upcoming release)
+
+Following a Discord report of invisible character bodies (floating face only on Character Select, visible on the trophy screen) on an **Honor 400** (Snapdragon 7 Gen 3 / Adreno 720) running 0.8.14, we closed the discoverability gaps for the next release:
+
+- **In-app (`main`):** broadened `KartPadPhoneAdvice` one-time Turnip auto-advice from exact `512.762` to `512.762+` on Adreno 6xx/7xx; kept **Get a Driver…** available in **Recommended for This Phone** on all Adreno 6xx/7xx phones; added Adreno 710/720 guidance and `K11MCH1` source/asset promotion alongside Mr. Purple T30; added **Help → GPU Driver (Fix Invisible Characters)…** on the start screen (including `.zip` import); added a **GPU Driver…** shortcut and note in **Character Graphics Test…**; and added a Snapdragon Turnip tip in **Report a Problem** when the phone's stock driver is active.
+- **Docs:** added an uncollapsed Snapdragon invisible-characters tip to [README.md](../README.md), a dedicated troubleshooting section in [INSTALL_ANDROID.md](INSTALL_ANDROID.md#invisible-characters-on-snapdragon-phones), an explicit FAQ entry in [FAQ.md](FAQ.md), and updated [KNOWN-ISSUES.md](KNOWN-ISSUES.md) and [SETTINGS.md](SETTINGS.md).
+- **Still open in the field:** confirm which Turnip build (Mr. Purple T30 vs. K11MCH1) fixes the Honor 400 (Adreno 720) and record the exact Qualcomm driver build from its log.
+
 ## 13 December · 0.8.14 released (Latest) with Retro Rewind 6.14.0
 
 [Build 280](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.14) passed the fresh install, upgrade and eight-round checks. The Pixel 9 Pro XL ran both games on Beta with 30 FPS races and 60 FPS menus. See [results by check](releases/v0.8.14.md#results-by-check).

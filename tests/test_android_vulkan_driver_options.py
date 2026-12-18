@@ -175,6 +175,18 @@ class Window {
         ):
             self.assertIn(expected, driver)
 
+        # Chooser Help, Character Graphics Test, Recommended for This Phone, and Report a Problem
+        # all surface the Snapdragon GPU Driver (Turnip) fix so players don't hit dead ends.
+        chooser = (SOURCE / "KartPadLaunchActivity.kt").read_text()
+        char_dialog = (SOURCE / "KartPadCharacterGraphicsTestDialog.kt").read_text()
+        advice_dialog = (SOURCE / "KartPadPhoneAdviceDialog.kt").read_text()
+        report_activity = (SOURCE / "KartPadProblemReportActivity.kt").read_text()
+        self.assertIn("GPU Driver (Fix Invisible Characters)…", chooser)
+        self.assertIn("KartPadGpuDriverSettings.REQUEST_PICK_ZIP", chooser)
+        self.assertIn("GPU Driver…", char_dialog)
+        self.assertIn("!advice(activity).autoPrompt", advice_dialog)
+        self.assertIn("Snapdragon tip:", report_activity)
+
         # JNI bridges both Vulkan controls in runtime and fixture targets.
         self.assertIn("aurora_set_skip_unready_pipelines", jni)
         self.assertIn("aurora_set_disable_copy_filter", jni)

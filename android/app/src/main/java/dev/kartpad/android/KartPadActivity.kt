@@ -965,7 +965,14 @@ class KartPadActivity : SDLActivity() {
                 detail = if (KartPadNativeRuntime.isLikelyAdreno() || KartPadGpuDriverSettings.selectedName(this) != null)
                     "Character tests for Snapdragon phones. Try GPU Driver first."
                 else "Character fixes for Snapdragon phones") {
-                closeKartPadMenu { KartPadCharacterGraphicsTestDialog.show(this) }
+                closeKartPadMenu {
+                    KartPadCharacterGraphicsTestDialog.show(
+                        this,
+                        if (KartPadNativeRuntime.isLikelyAdreno() || KartPadGpuDriverSettings.selectedName(this) != null)
+                            ::showGpuDriverSettings
+                        else null,
+                    )
+                }
             },
         ), showBack = true,
     )
@@ -1335,7 +1342,14 @@ class KartPadActivity : SDLActivity() {
             } else null,
             MenuRow("Character Graphics Test…", R.drawable.ic_kartpad_display,
                 detail = KartPadCharacterGraphicsTest.mode(this).label) {
-                closeKartPadMenu { KartPadCharacterGraphicsTestDialog.show(this) }
+                closeKartPadMenu {
+                    KartPadCharacterGraphicsTestDialog.show(
+                        this,
+                        if (KartPadNativeRuntime.isLikelyAdreno() || KartPadGpuDriverSettings.selectedName(this) != null)
+                            ::showGpuDriverSettings
+                        else null,
+                    )
+                }
             },
         ), showBack = true, onBack = ::showGraphicsMenu,
     )

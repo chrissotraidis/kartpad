@@ -60,8 +60,15 @@ internal object KartPadPhoneAdviceDialog {
     fun advice(activity: Activity): KartPadPhoneAdvice.Advice =
         KartPadPhoneAdvice.advise(gpu(), KartPadGpuDriverSettings.selectedName(activity))
 
-    /** The row's one-line detail, e.g. "Adreno 750 · Qualcomm driver 512.762". */
-    fun menuDetail(activity: Activity): String = advice(activity).gpuLabel
+    /** The row's one-line detail, e.g. "Adreno 750 · Qualcomm driver 512.762 · Turnip recommended". */
+    fun menuDetail(activity: Activity): String {
+        val advice = advice(activity)
+        return if (advice.autoPrompt && KartPadGpuDriverSettings.selectedName(activity) == null) {
+            "${advice.gpuLabel} · Turnip recommended"
+        } else {
+            advice.gpuLabel
+        }
+    }
 
     fun show(activity: Activity, openGpuDriver: () -> Unit) {
         val advice = advice(activity)
@@ -80,13 +87,14 @@ internal object KartPadPhoneAdviceDialog {
     }
 
     /**
-     * Shows the advice once per install when it says to get a driver (Qualcomm's 512.762 driver,
-     * #104) and the player hasn't chosen one, so they don't have to find this page themselves.
+     * Shows the advice once per install when the detected driver is known to hit missing
+     * characters (Qualcomm 512.762+ on Adreno 6xx/7xx, #104) and no custom driver is selected,
+     * so players don't have to hunt for GPU Driver themselves.
      */
     fun showOnceIfDriverNeeded(activity: Activity, openGpuDriver: () -> Unit) {
         val preferences = activity.getSharedPreferences("kartpad_phone_advice", Activity.MODE_PRIVATE)
         if (preferences.getBoolean(OFFERED_DRIVER, false) || KartPadGpuDriverSettings.selectedName(activity) != null) return
-        if (advice(activity).action != KartPadPhoneAdvice.Action.GET_DRIVER) return
+        if (!advice(activity).autoPrompt) return
         preferences.edit().putBoolean(OFFERED_DRIVER, true).apply()
         show(activity, openGpuDriver)
     }

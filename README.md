@@ -91,6 +91,11 @@ extracted folder instead.
 4. For Retro Rewind, tap **Set Up Game** on its card and KartPad downloads the
    official pack.
 
+> [!TIP]
+> **Characters invisible (or only floating faces showing) on a Snapdragon phone?**
+> Tracks, karts and items look normal, but riders vanish on both Original and Retro Rewind. This is a Qualcomm stock Vulkan driver bug on Adreno 6xx/7xx (not your game data or Retro Rewind). Fix it inside KartPad by switching to a custom Turnip driver:
+> open **⋯ → Speed & Graphics → GPU Driver → Add Driver… → Download a Driver…** (or **Help → GPU Driver** on the start screen in newer builds), install **Mr. Purple's Turnip (T30)** for Adreno 7xx or **Turnip and Qualcomm (K11MCH1)** for Adreno 6xx and Adreno 710/720 (such as Snapdragon 7 Gen 3 / Honor 400), activate it and restart. If a driver fails on launch, KartPad automatically reverts to your phone's driver on the next start. See [Android troubleshooting](docs/INSTALL_ANDROID.md#invisible-characters-on-snapdragon-phones).
+
 Later updates install from inside the app: tap **Update available → Update Now**
 on the game chooser and confirm Android's prompt. See [Android setup](docs/INSTALL_ANDROID.md).
 
@@ -218,14 +223,21 @@ also supports the keyboard. See [controls and multiplayer](docs/MULTIPLAYER.md).
 </details>
 
 <details>
-<summary><strong>Why is it slow, or why are characters missing?</strong></summary>
+<summary><strong>Why is it slow, or why are characters missing or invisible?</strong></summary>
 
 Mid-range and budget phones can't always hold 60 FPS, and a race that can't keep
 up runs in slow motion. Choose **⋯ → Speed & Graphics → Speed → Smoothest** and
-start at **1×**. On Snapdragon phones with Qualcomm's 512.762 driver, characters
-can have invisible bodies. **Recommended for This Phone** points you to a
-Turnip driver, which fixed that on the two phones that tried one. See
-[known issues](docs/KNOWN-ISSUES.md).
+start at **1×**.
+
+If character bodies are invisible (often showing only floating faces or eyes while
+tracks, karts and items look fine) on a Snapdragon phone (Adreno 6xx/7xx), Qualcomm's
+stock Vulkan driver is the cause — not Retro Rewind or your game data. Switch to a
+Turnip driver inside KartPad: **⋯ → Speed & Graphics → GPU Driver → Add Driver… →
+Download a Driver…** (start with **Mr. Purple's Turnip T30** on Adreno 7xx, or
+**Turnip and Qualcomm (K11MCH1)** on Adreno 6xx and Adreno 710/720 such as the
+Honor 400 / Snapdragon 7 Gen 3). Avoid Mainline Turnip v32 on Adreno 7xx. See
+[Android troubleshooting](docs/INSTALL_ANDROID.md#invisible-characters-on-snapdragon-phones)
+and [known issues](docs/KNOWN-ISSUES.md#graphics-android).
 
 </details>
 

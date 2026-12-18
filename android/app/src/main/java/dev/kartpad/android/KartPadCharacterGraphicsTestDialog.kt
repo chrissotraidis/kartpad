@@ -4,11 +4,10 @@ import android.app.AlertDialog
 import android.content.Context
 
 internal object KartPadCharacterGraphicsTestDialog {
-    fun show(context: Context) {
+    fun show(context: Context, openGpuDriver: (() -> Unit)? = null) {
         val modes = KartPadCharacterGraphicsTest.Mode.entries
         var selected = KartPadCharacterGraphicsTest.mode(context)
-        AlertDialog.Builder(context)
-            .setTitle("Character Graphics Test")
+        val builder = AlertDialog.Builder(context)
             .setSingleChoiceItems(modes.map { it.label }.toTypedArray(), modes.indexOf(selected)) { _, which ->
                 selected = modes[which]
             }
@@ -23,6 +22,19 @@ internal object KartPadCharacterGraphicsTestDialog {
                                 "\n\nYou're using the WiiCompiled 0.9 (Beta) graphics engine. It only uses the native uniform buffers part of these options; the rest apply to Classic." else "")
                     else "The previous setting is unchanged. Please try again.")
                     .setPositiveButton("OK", null).show()
-            }.show()
+            }
+        if (openGpuDriver != null || KartPadNativeRuntime.isLikelyAdreno()) {
+            builder.setCustomTitle(android.widget.TextView(context).apply {
+                text = "Character Graphics Test\nCharacters invisible or faces only on Snapdragon? Try GPU Driver (Turnip) first — these tests don't fix Qualcomm's driver bug."
+                textSize = 15f
+                setPadding(48, 36, 48, 12)
+            })
+        } else {
+            builder.setTitle("Character Graphics Test")
+        }
+        if (openGpuDriver != null) {
+            builder.setNeutralButton("GPU Driver…") { _, _ -> openGpuDriver() }
+        }
+        builder.show()
     }
 }

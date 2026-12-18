@@ -159,6 +159,23 @@ fun main() {
     val sources619 = KartPadGpuDriverCatalog.curateSources(adreno619)
     assertEq(KartPadGpuDriverCatalog.SOURCE_K11MCH1, sources619.first().source.id, "Adreno 619 recommends K11MCH1 first")
 
+    // Adreno 720 (Honor 400 / Snapdragon 7 Gen 3) promotes Mr. Purple first and K11MCH1 second with a710/a720 guidance.
+    val adreno720 = KartPadPhoneAdvice.Gpu("Adreno (TM) 720", "OpenGL ES 3.2 V@0786.10")
+    val sources720 = KartPadGpuDriverCatalog.curateSources(adreno720)
+    assertEq(KartPadGpuDriverCatalog.SOURCE_MR_PURPLE, sources720[0].source.id, "Adreno 720 recommends Mr. Purple first")
+    assertEq(KartPadGpuDriverCatalog.SOURCE_K11MCH1, sources720[1].source.id, "Adreno 720 recommends K11MCH1 second")
+    assertEq(true, sources720[1].recommended && sources720[1].badge?.contains("a710/a720") == true, "Adreno 720 K11MCH1 badge")
+    val assets720 = KartPadGpuDriverCatalog.curateAssets(
+        adreno720,
+        KartPadGpuDriverCatalog.SOURCE_K11MCH1,
+        listOf(
+            KartPadGpuDriverCatalog.ReleaseAsset("qualcomm-v805.zip", "Qualcomm v805", "2026-10-01", "https://example/q.zip"),
+            KartPadGpuDriverCatalog.ReleaseAsset("turnip_v25_a720.adpkg.zip", "Turnip v25 a720", "2026-10-05", "https://example/t720.zip"),
+        ),
+    )
+    assertEq("turnip_v25_a720.adpkg.zip", assets720.first().asset.name, "a720 Turnip sorted first for Adreno 720")
+    assertEq(true, assets720.first().badge?.contains("Adreno 720") == true, "Adreno 720 asset badge")
+
     val header = KartPadGpuDriverCatalog.headerSummary(adreno750, "Turnip T30", null)
     assertEq(true, header.contains("Adreno 750") && header.contains("Active: Turnip T30"), "header summary")
 
