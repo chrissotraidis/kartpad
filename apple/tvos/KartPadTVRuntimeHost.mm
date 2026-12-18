@@ -728,6 +728,10 @@ extern "C" bool KartPadMobileReadClassicInputForPlayer(
                                    -1.0f, 1.0f);
   snapshot->leftStickY = std::clamp(static_cast<float>(adapted.leftStickY) / 127.0f,
                                    -1.0f, 1.0f);
+  snapshot->rightStickX = std::clamp(static_cast<float>(adapted.rightStickX) / 127.0f,
+                                    -1.0f, 1.0f);
+  snapshot->rightStickY = std::clamp(static_cast<float>(adapted.rightStickY) / 127.0f,
+                                    -1.0f, 1.0f);
   snapshot->connected = adapted.connected ? 1 : 0;
   return true;
 }

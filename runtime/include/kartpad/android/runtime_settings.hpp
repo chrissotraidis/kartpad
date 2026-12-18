@@ -14,4 +14,10 @@ struct DisplaySettings {
 void PublishDisplaySettings(const DisplaySettings& settings) noexcept;
 bool ConsumeDisplaySettings(DisplaySettings* settings) noexcept;
 
+// Published whenever the Android host applies 120 FPS Races so the game thread
+// always re-applies it after Aurora/runtime startup even if the UI call raced
+// ahead of aurora_initialize().
+void PublishFrameInterpolationFps(int fps) noexcept;
+bool ConsumeFrameInterpolationFps(int* fps) noexcept;
+
 }  // namespace kartpad::android

@@ -53,7 +53,7 @@ static UIDocumentPickerViewController *activePicker;
 static UIViewController *presenter;
 static UIViewController *KartPadVisibleViewController(id) { return presenter; }
 static NSString *UTTypeData=@"data";
-static unsigned saveCalls, retroCalls, originalCalls, musicCalls, textureCalls, retroModCalls, profileCalls, gameDataCalls;
+static unsigned saveCalls, retroCalls, originalCalls, musicCalls, textureCalls, retroModCalls, profileCalls, retroRatingCalls, retroFriendCalls, gameDataCalls;
 static BOOL lastTextureDeleteCopies, lastRetroModDeleteCopies;
 static unsigned miiCalls, documentReads;
 static NSString *lastMessage;
@@ -67,14 +67,17 @@ static NSString *lastMessage;
 }
 @end
 static BOOL KartPadStageSaveRestore(NSString *, NSData *, NSError **) { ++saveCalls; return YES; }
+static BOOL KartPadStageRetroRating(NSString *, NSData *, NSError **) { ++retroRatingCalls; return YES; }
+static BOOL KartPadStageRetroFriend(NSData *, NSError **) { ++retroFriendCalls; return YES; }
 [[maybe_unused]] static BOOL KartPadStageRetroGhost(NSData *, NSDictionary *, NSError **) { ++retroCalls; return YES; }
 static BOOL KartPadStageOriginalGhost(NSData *, NSUInteger, NSError **) { ++originalCalls; return YES; }
 static BOOL KartPadStageMiiImport(NSData *, NSString **, NSError **) { ++miiCalls; return YES; }
 @interface KartPadRuntimeOverlayHost : NSObject <PickerDelegate> {
 @public
   id _window;
-  BOOL _choosingMusicImport, _choosingTextureImport, _choosingTextureFolderImport, _choosingProfileImport, _choosingRetroModImport, _choosingRetroModFolderImport, _choosingGhostImport, _choosingMiiImport;
+  BOOL _choosingMusicImport, _choosingTextureImport, _choosingTextureFolderImport, _choosingProfileImport, _choosingRetroModImport, _choosingRetroModFolderImport, _choosingRetroFriendImport, _choosingGhostImport, _choosingMiiImport;
   NSString *_saveImportProfile;
+  NSString *_retroRatingImportProfile;
   NSDictionary *_retroGhostSelection;
   NSUInteger _ghostLicense;
 }
@@ -189,8 +192,22 @@ int main(int argc, char **argv) { @autoreleasepool {
     host->_choosingRetroModImport = YES;
     host->_choosingRetroModFolderImport = YES;
     host->_choosingProfileImport = YES;
+    host->_choosingRetroFriendImport = YES;
+    host->_retroRatingImportProfile = @"retro_rewind";
     [host documentPickerWasCancelled:[UIDocumentPickerViewController new]];
-    assert(!host->_choosingRetroModImport && !host->_choosingRetroModFolderImport && !host->_choosingProfileImport);
+    assert(!host->_choosingRetroModImport && !host->_choosingRetroModFolderImport && !host->_choosingProfileImport && !host->_choosingRetroFriendImport && host->_retroRatingImportProfile == nil);
+    // Retro Rewind 6.14 rating and friend-list companion pickers (#634).
+    NSURL *ratingUrl = [directory URLByAppendingPathComponent:@"RRRating.pul"];
+    NSURL *friendUrl = [directory URLByAppendingPathComponent:@"RRFriend.pul"];
+    assert([[NSMutableData dataWithLength:1216] writeToURL:ratingUrl atomically:YES]);
+    assert([[NSMutableData dataWithLength:59520] writeToURL:friendUrl atomically:YES]);
+    retroRatingCalls = retroFriendCalls = 0;
+    host->_retroRatingImportProfile = @"retro_rewind";
+    [host documentPicker:[UIDocumentPickerViewController new] didPickDocumentsAtURLs:@[ratingUrl]];
+    assert(retroRatingCalls == 1 && host->_retroRatingImportProfile == nil && gameDataCalls == 0);
+    host->_choosingRetroFriendImport = YES;
+    [host documentPicker:[UIDocumentPickerViewController new] didPickDocumentsAtURLs:@[friendUrl]];
+    assert(retroFriendCalls == 1 && !host->_choosingRetroFriendImport && gameDataCalls == 0);
   }
 } }
 '''

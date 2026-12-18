@@ -118,7 +118,7 @@ internal object KartPadTouchSettings {
 
         self.assertIn("Check This Phone's Speed", activity)
         self.assertIn("KartPadSpeedCheck.evaluate(", activity)
-        self.assertIn("refreshFrameRate()", activity)
+        self.assertRegex(activity, r"refreshFrameRate\(")
         self.assertIn('"surface_frame_rate_hz"', report)
         self.assertIn("Check This Phone's Speed", bug_template)
 

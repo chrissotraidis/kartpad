@@ -84,7 +84,7 @@ static Bytes Read(const char* name) {
     return bytes;
 }
 static void Actual(const char* rt, const char* ct, const std::string& version) {
-    const bool is614 = version == "6.14.0";
+    const bool is614 = version == "6.14.0" || version == "6.14.3";
     Check(is614 || version == "6.12.8" || version == "6.13.4" || version == "6.13.5", "Unknown pinned fixture version");
     const bool current = version != "6.12.8";
     auto catalog = ParseCatalog(Read(rt), Read(ct));

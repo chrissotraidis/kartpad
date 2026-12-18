@@ -52,7 +52,7 @@ internal object KartPadRatingStorage {
         return profileIds(KartPadSaveStorage.readActive(files, profile))
     }
 
-    private fun target(files: File): File {
+    private fun verifyDefaultNandConfig(files: File) {
         val config = File(files, "KartPad/Config.toml")
         // This is deliberately a restricted syntax check, not a second TOML parser.
         // Accept the shell's simple scalar configuration only. Quoted/dotted keys,
@@ -60,7 +60,7 @@ internal object KartPadRatingStorage {
         // safely; refuse them instead of guessing at the default NAND.
         if (config.isFile) {
             require(config.length() <= 256 * 1024) { "Unsupported rating restore configuration." }
-            val scalar = Regex("""(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|'[^'\r\n]*'|true|false|[+-]?[0-9][0-9_.eE+-]*)\s*(?:#.*)?""")
+            val scalar = Regex("""(?:"(?:[^"\\\r\n]|\\[^\r\n])*"|'[^'\r\n]*'|true|false|[+-]?[0-9][0-9_.eE+-]*|\[[^\r\n]*])\s*(?:#.*)?""")
             for (line in config.readLines()) {
                 val text = line.trim()
                 if (text.isEmpty() || text.startsWith("#")) continue
@@ -72,23 +72,39 @@ internal object KartPadRatingStorage {
                 }
             }
         }
-        return File(files, "KartPad/NAND/shared2/Pulsar/RetroRewind6/RRRating.pul").also {
-            require(it.isFile) { "Start Retro Rewind with this save and close it before importing ratings; no local rating file exists yet." }
-        }
+    }
+
+    internal fun v2File(files: File): File = File(files, "KartPad/NAND/shared2/Pulsar/RRRating/RRRating.pul")
+    internal fun legacyV1File(files: File): File = File(files, "KartPad/NAND/shared2/Pulsar/RetroRewind6/RRRating.pul")
+
+    private fun target(files: File): File {
+        verifyDefaultNandConfig(files)
+        return v2File(files)
     }
 
     private fun readRating(file: File): ByteArray {
-        require(file.length() == KartPadRatingCompanion.FILE_BYTES.toLong()) { "Unsupported rating file length." }
+        require(file.length() in KartPadRatingCompanion.V2_BASE_BYTES.toLong()..KartPadRatingCompanion.FILE_BYTES.toLong()) {
+            "Unsupported rating file length."
+        }
         return file.readBytes().also(KartPadRatingCompanion::validate)
+    }
+
+    private fun readExistingDestination(files: File): ByteArray? {
+        val v2 = v2File(files)
+        if (v2.isFile) return readRating(v2)
+        val v1 = legacyV1File(files)
+        if (v1.isFile) return readRating(v1)
+        return null
     }
 
     fun stage(files: File, profile: String, source: ByteArray) {
         require(!KartPadSaveStorage.hasPending(files) && !KartPadIdentityStorage.hasPending(files)) {
-            "Restart to apply pending save, rating or identity changes first."
+            "Restart to apply pending save, rating, friend-list or identity changes first."
         }
         val ids = saveIds(files, profile)
+        target(files)
         // Validate the proposed merge now, but merge again against the latest destination at startup.
-        KartPadRatingCompanion.merge(source, readRating(target(files)), ids)
+        KartPadRatingCompanion.merge(source, readExistingDestination(files), ids)
         val request = JSONObject().put("profile", profile)
             .put("ids", ids.sorted().joinToString(","))
             .put("source", Base64.getEncoder().encodeToString(source))
@@ -106,7 +122,7 @@ internal object KartPadRatingStorage {
                 return@runCatching
             }
             check(!KartPadIdentityStorage.hasPending(files))
-            require(requestFile.length() <= 4096) { "Invalid pending rating restore." }
+            require(requestFile.length() <= 8192) { "Invalid pending rating restore." }
             val request = JSONObject(requestFile.readText())
             val ids = saveIds(files, request.getString("profile"))
             require(ids.sorted().joinToString(",") == request.getString("ids")) {
@@ -114,10 +130,12 @@ internal object KartPadRatingStorage {
             }
             val source = Base64.getDecoder().decode(request.getString("source"))
             val active = target(files)
-            val current = readRating(active)
+            val current = readExistingDestination(files)
             val replacement = KartPadRatingCompanion.merge(source, current, ids)
-            val backup = File(files, "KartPad/SaveBackups/ratings-${UUID.randomUUID()}.pul")
-            write(backup, current)
+            if (current != null) {
+                val backup = File(files, "KartPad/SaveBackups/ratings-${UUID.randomUUID()}.pul")
+                write(backup, current)
+            }
             write(active, replacement)
             write(requestFile, finalized)
         }.exceptionOrNull()?.let {
@@ -127,9 +145,9 @@ internal object KartPadRatingStorage {
 
     private fun write(file: File, bytes: ByteArray) {
         val parent = checkNotNull(file.parentFile)
-        check(parent.isDirectory || parent.mkdir())
-        // Persist a newly created SaveBackups directory as well as its contents.
-        // Repeat this barrier on retry even if a preceding mkdir already succeeded.
+        check(parent.isDirectory || parent.mkdirs())
+        // Persist newly created parent directories as well as their contents.
+        // Repeat this barrier on retry even if a preceding mkdirs already succeeded.
         syncDirectory(checkNotNull(parent.parentFile))
         val atomic = AtomicFile(file)
         val stream = atomic.startWrite()
@@ -151,5 +169,67 @@ internal object KartPadRatingStorage {
         check(file.isDirectory)
         val directory = Os.open(file.path, OsConstants.O_RDONLY, 0)
         try { Os.fsync(directory) } finally { Os.close(directory) }
+    }
+}
+
+/** Manual companion restore and stale-file cleanup for Retro Rewind 6.14+ RRFriend.pul (#634). */
+internal object KartPadFriendStorage {
+    internal fun liveFile(files: File): File = File(files, "KartPad/NAND/shared2/Pulsar/RRFriend/RRFriend.pul")
+    private fun pending(files: File): File = File(files, "KartPad/PendingFriendList.bin")
+
+    fun hasPending(files: File): Boolean = pending(files).isFile
+
+    fun cancelPending(files: File) {
+        val file = pending(files)
+        check(!file.exists() || file.delete()) { "Pending friend-list restore could not be cancelled." }
+    }
+
+    fun stage(files: File, source: ByteArray) {
+        require(!KartPadSaveStorage.hasPending(files) && !KartPadIdentityStorage.hasPending(files)) {
+            "Restart to apply pending save, rating, friend-list or identity changes first."
+        }
+        KartPadRatingCompanion.validateFriendList(source)
+        val file = pending(files)
+        check(file.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
+            "Friend-list staging is unavailable."
+        }
+        KartPadAtomicFile.write(file, source)
+    }
+
+    fun applyPending(files: File): String? {
+        val request = pending(files)
+        if (!request.isFile) return null
+        return runCatching {
+            check(!KartPadIdentityStorage.hasPending(files))
+            require(request.length() == KartPadRatingCompanion.FRIEND_LIST_BYTES.toLong()) {
+                "Invalid pending friend-list restore size."
+            }
+            val replacement = request.readBytes().also(KartPadRatingCompanion::validateFriendList)
+            val active = liveFile(files)
+            check(active.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
+                "Friend-list storage is unavailable."
+            }
+            if (active.isFile) {
+                val backups = File(files, "KartPad/SaveBackups")
+                check(backups.isDirectory || backups.mkdirs()) { "Save backup storage is unavailable." }
+                val backup = File(backups, "friends-${System.currentTimeMillis()}-${UUID.randomUUID()}.pul")
+                KartPadAtomicFile.write(backup, active.readBytes())
+            }
+            KartPadAtomicFile.write(active, replacement)
+            check(request.delete()) { "Pending friend-list restore could not be finalized." }
+        }.exceptionOrNull()?.let {
+            "The pending Retro Rewind friend-list restore could not be applied safely. Existing files and backups were retained."
+        }
+    }
+
+    /** Back up and remove stale RRFriend.pul when replacing Retro Rewind rksys.dat without a matching friend file. */
+    fun backupAndClearIfPresent(files: File) {
+        val active = liveFile(files)
+        if (!active.isFile) return
+        val backups = File(files, "KartPad/SaveBackups")
+        check(backups.isDirectory || backups.mkdirs()) { "Save backup storage is unavailable." }
+        val backup = File(backups, "friends-cleared-${System.currentTimeMillis()}-${UUID.randomUUID()}.pul")
+        KartPadAtomicFile.write(backup, active.readBytes())
+        check(active.delete()) { "Existing RRFriend.pul could not be cleared." }
     }
 }

@@ -1,6 +1,6 @@
 # KartPad known issues
 
-Current for **KartPad 0.8.10** (9 November 2026). Each item links its GitHub
+Current for **KartPad 0.8.14** (15 December 2026). Each item links its GitHub
 issue, where updates appear first. If your problem isn't here, see the
 [reporting guide](REPORTING.md). The September evidence register is kept in
 the [archive](archive/known-issues-through-2026-09.md).
@@ -46,13 +46,18 @@ the [archive](archive/known-issues-through-2026-09.md).
 
 ## Graphics (Android)
 
-- **Characters missing, white or washed out on Snapdragon phones**, while
-  tracks look fine; often only a face, eyes or a moustache draws. Every
-  affected phone that has sent a log uses Qualcomm's own graphics driver from
+- **Characters missing, invisible, white or washed out on Snapdragon phones**, while
+  tracks, karts and items look fine; often only a face, eyes or a moustache draws on
+  Character Select (and characters may reappear on the trophy presentation screen).
+  This happens on both Original Mario Kart Wii and Retro Rewind — it is a Qualcomm
+  stock Vulkan driver bug, not a Retro Rewind or game-data issue.
+  Every affected phone that has sent a log so far uses Qualcomm's stock driver from
   the **512.762** series: the Galaxy S24 and S24 Ultra and a OnePlus tablet
-  (OPD2403), all Adreno 750, and the Moto G85 (Adreno 619). The two phones
-  seen on the older 512.502 driver (Adreno 640 and 650) don't have the
-  problem, and Adreno 8xx draws characters with **Automatic**.
+  (OPD2403), all Adreno 750, and the Moto G85 (Adreno 619). Newer Snapdragon 7 Gen 3
+  / Adreno 720 phones (such as the **Honor 400**, reported December 2026) and the
+  Honor 400 Smart also show the same missing-body symptom. The two phones seen on
+  the older 512.502 driver (Adreno 640 and 650) don't have the problem, and Adreno
+  8xx draws characters with **Automatic**.
   **A Turnip driver fixes it on both phones that have tried one.** The Galaxy
   S24 Ultra draws every character on both graphics engines with Turnip v30
   (Mr. Purple's PurpleVK build), and the Moto G85 does on Classic with an
@@ -60,32 +65,41 @@ the [archive](archive/known-issues-through-2026-09.md).
   quietly used the phone's driver whatever you chose), and from 0.8.10 a
   driver that freezes the game or breaks the picture is switched off at the
   next start, so trying one is safe. From 0.8.12, **⋯ → Speed &
-  Graphics → Recommended for This Phone** tells you whether your phone is
-  on the 512.762 driver, and its **Get a Driver…** button opens step 1:
+  Graphics → Recommended for This Phone** names your GPU and Qualcomm driver
+  build, and its **Get a Driver…** button opens step 1 (on `main` for the next
+  release, the one-time startup advice covers `512.762+`, **Get a Driver…** is
+  always available in **Recommended for This Phone** on Adreno 6xx/7xx, and
+  **Help → GPU Driver (Fix Invisible Characters)…** is also reachable from the
+  start screen):
   1. **⋯ → Speed & Graphics → GPU Driver → Add Driver…**, then
      **Download a Driver…**. From 0.8.13, **Mr. Purple's Turnip**
      is in that list; on an Adreno 7xx phone such as the S24 Ultra, pick
-     T30. Or use **Install from a .zip File…** for a package you downloaded
-     yourself.
-  2. Restart the game. The **GPU Driver** row says whether the driver loaded.
+     **T30**. On **Adreno 710 / 720** phones (such as the Honor 400 / Snapdragon
+     7 Gen 3), start with Mr. Purple's **T30**, and if T30 freezes or doesn't
+     fix characters, try a recent build from **Turnip and Qualcomm (K11MCH1)**,
+     which includes `a710/a720` patches. On **Adreno 6xx** (such as Moto G85),
+     pick a Turnip build from **K11MCH1**. Or use **Install from a .zip File…**
+     for a package you downloaded yourself.
+  2. Activate the driver and restart the game. The **GPU Driver** row says
+     whether the driver loaded.
 
   Not every Turnip build works on every phone. On the S24 Ultra, Mainline
   Turnip v32 froze the game twice and KartPad went back to the phone's driver.
-  (Fixed on `main` for the next build: intentionally tapping **Restart to Selector**
-  within 60 seconds no longer counts as a failed driver start.)
+  From 0.8.14, intentionally tapping **Restart to Selector** within 60 seconds
+  no longer counts as a failed driver start.
   On the Moto G85 the WiiCompiled 0.9 (Beta) engine shows black screens with
   either driver, so stay on **Classic** there. Turnip can also be slower than
   the phone's driver (a Poco F4 lost frame rate with it). The Galaxy S24,
-  OnePlus tablet and Honor 400 Smart reports haven't said yet whether a
-  driver helps.
+  OnePlus tablet, Honor 400 and Honor 400 Smart reports haven't confirmed yet
+  which specific Turnip build works best on those models.
 
   The **Character Graphics Test** options under **Graphics Diagnostics…** don't
   fix this on the phone's own driver. The S24 Ultra tried each of them between
   0.7.3 and 0.8.4 (repacked vertices, native uniform buffers, matrix rows like
   Dolphin, a bone index per vertex); the history is in
   [#104](https://github.com/chrissotraidis/kartpad/issues/104). A different
-  driver draws the same frames correctly, so the fault is in how the 512.762
-  driver runs KartPad's character shaders. What exactly it trips on isn't
+  driver draws the same frames correctly, so the fault is in how Qualcomm's
+  stock driver runs KartPad's character shaders. What exactly it trips on isn't
   known, and finding it needs one of these phones.
   [#104](https://github.com/chrissotraidis/kartpad/issues/104),
   [#301](https://github.com/chrissotraidis/kartpad/issues/301),

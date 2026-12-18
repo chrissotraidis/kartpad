@@ -37,8 +37,22 @@ private fun makeValidMiiDb(seed: Int): ByteArray {
     return db
 }
 
-private fun makeValidRating(profileId: Int, vr: Float, br: Float): ByteArray {
-    val data = ByteArray(KartPadRatingCompanion.FILE_BYTES)
+private fun makeValidRatingV2(profileId: Int, vr: Int, br: Int, withPending: Boolean = true): ByteArray {
+    val size = if (withPending) KartPadRatingCompanion.V2_PENDING_BYTES else KartPadRatingCompanion.V2_BASE_BYTES
+    val data = ByteArray(size)
+    val buf = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
+    buf.putInt(0, 0x52525254)
+    buf.putShort(4, 2)
+    buf.putShort(6, 100)
+    buf.putInt(8, profileId)
+    buf.putInt(12, vr)
+    buf.putInt(16, br)
+    KartPadRatingCompanion.validate(data)
+    return data
+}
+
+private fun makeValidRatingV1(profileId: Int, vr: Float, br: Float): ByteArray {
+    val data = ByteArray(KartPadRatingCompanion.V1_TAIL_BYTES)
     val buf = ByteBuffer.wrap(data).order(ByteOrder.BIG_ENDIAN)
     buf.putInt(0, 0x52525254)
     buf.putShort(4, 1)
@@ -50,6 +64,9 @@ private fun makeValidRating(profileId: Int, vr: Float, br: Float): ByteArray {
     KartPadRatingCompanion.validate(data)
     return data
 }
+
+private fun makeValidFriendList(seed: Byte): ByteArray =
+    ByteArray(KartPadRatingCompanion.FRIEND_LIST_BYTES) { seed }
 
 private fun writeComponent(root: File, key: String, bytes: ByteArray) {
     val rel = KartPadProfileTransfer.COMPONENT_PATHS.getValue(key)
@@ -64,13 +81,14 @@ fun main() {
     val devB = File(base, "deviceB").apply { mkdirs() }
 
     try {
-        // Seed Device A with full profile (console serial + Miis + Original + Retro + Retro Separate + Rating).
+        // Seed Device A with full profile (console serial + Miis + Original + Retro + Retro Separate + v2 Rating + Friend list).
         val settingA = KartPadProfileTransfer.encodeSettingTxtForTest("123456789")
         val miiA = makeValidMiiDb(11)
         val origA = makeValidSave(21)
         val retroA = makeValidSave(31)
         val retroSepA = makeValidSave(41)
-        val ratingA = makeValidRating(424242, 7500f, 6200f)
+        val ratingA = makeValidRatingV2(424242, 750_000, 620_000, withPending = true)
+        val friendA = makeValidFriendList(0x3A)
 
         writeComponent(devA, "setting", settingA)
         writeComponent(devA, "mii", miiA)
@@ -78,6 +96,7 @@ fun main() {
         writeComponent(devA, "retro_rewind", retroA)
         writeComponent(devA, "retro_rewind_separate", retroSepA)
         writeComponent(devA, "retro_rating", ratingA)
+        writeComponent(devA, "retro_friend", friendA)
 
         // Seed Device B with different existing files to verify backup preservation.
         val settingB = KartPadProfileTransfer.encodeSettingTxtForTest("987654321")
@@ -88,7 +107,7 @@ fun main() {
         // Export from Device A.
         val zipOut = ByteArrayOutputStream()
         val exportSummary = KartPadProfileTransfer.exportToStream(devA, zipOut, countryCode = "br")
-        check(exportSummary.components.size == 6) { "expected 6 components, got ${exportSummary.components}" }
+        check(exportSummary.components.size == 7) { "expected 7 components, got ${exportSummary.components}" }
         check(exportSummary.country == "BR") { "expected BR country" }
         val bundleBytes = zipOut.toByteArray()
 
@@ -127,13 +146,34 @@ fun main() {
         check(File(devB, "KartPad/${KartPadProfileTransfer.COMPONENT_PATHS["retro_rewind"]}").readBytes().contentEquals(retroA))
         check(File(devB, "KartPad/${KartPadProfileTransfer.COMPONENT_PATHS["retro_rewind_separate"]}").readBytes().contentEquals(retroSepA))
         check(File(devB, "KartPad/${KartPadProfileTransfer.COMPONENT_PATHS["retro_rating"]}").readBytes().contentEquals(ratingA))
+        check(File(devB, "KartPad/${KartPadProfileTransfer.COMPONENT_PATHS["retro_friend"]}").readBytes().contentEquals(friendA))
         check(File(devB, "KartPad/NAND/.mkw_recompiled_managed_nand").isFile) { "managed NAND marker written" }
 
-        // Verify pre-import backups of Device B's old setting + original save exist.
+        // Exporting a legacy v1 rating from RetroRewind6/RRRating.pul migrates cleanly to 6.14 v2,
+        // and importing a Retro save without retro_friend backs up and clears stale RRFriend.pul.
+        val devLegacy = File(base, "deviceLegacy").apply { mkdirs() }
+        writeComponent(devLegacy, "retro_rewind", retroA)
+        val legacyRatingFile = File(devLegacy, "KartPad/${KartPadProfileTransfer.LEGACY_RATING_PATH}")
+        legacyRatingFile.parentFile?.mkdirs()
+        legacyRatingFile.writeBytes(makeValidRatingV1(424242, 8123.5f, 5400f))
+        val legacyZipOut = ByteArrayOutputStream()
+        val legacySummary = KartPadProfileTransfer.exportToStream(devLegacy, legacyZipOut)
+        check(legacySummary.components == listOf("retro_rewind", "retro_rating"))
+        KartPadProfileTransfer.stageImportFromStream(devB, ByteArrayInputStream(legacyZipOut.toByteArray()))
+        check(KartPadProfileTransfer.applyPending(devB) == null)
+        val migratedRating = File(devB, "KartPad/${KartPadProfileTransfer.COMPONENT_PATHS["retro_rating"]}").readBytes()
+        check(migratedRating.size == KartPadRatingCompanion.V2_BASE_BYTES)
+        check(ByteBuffer.wrap(migratedRating).order(ByteOrder.BIG_ENDIAN).getInt(12) == 812350)
+        check(!File(devB, "KartPad/${KartPadProfileTransfer.COMPONENT_PATHS["retro_friend"]}").exists()) {
+            "stale RRFriend.pul must be cleared when importing Retro save without retro_friend"
+        }
+
+        // Verify pre-import backups of Device B's old setting + original save exist (plus legacy pass backup).
         val backups = File(devB, "KartPad/ProfileBackups").listFiles().orEmpty()
-        check(backups.size == 1) { "expected 1 backup dir" }
-        check(File(backups[0], "setting.before").readBytes().contentEquals(settingB))
-        check(File(backups[0], "original.before").readBytes().contentEquals(origB))
+        check(backups.size == 2) { "expected 2 backup dirs, got ${backups.size}" }
+        check(backups.any { File(it, "setting.before").let { f -> f.isFile && f.readBytes().contentEquals(settingB) } })
+        check(backups.any { File(it, "original.before").let { f -> f.isFile && f.readBytes().contentEquals(origB) } })
+        check(backups.any { File(it, "retro_friend.before").let { f -> f.isFile && f.readBytes().contentEquals(friendA) } })
 
         // Reject path traversal ZIP.
         val evilZip = ByteArrayOutputStream()

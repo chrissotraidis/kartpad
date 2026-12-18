@@ -3791,7 +3791,9 @@ static void KartPadApplySoundLevels(BOOL persist) {
   BOOL _choosingProfileImport;
   BOOL _choosingRetroModImport;
   BOOL _choosingRetroModFolderImport;
+  BOOL _choosingRetroFriendImport;
   NSString *_saveImportProfile;
+  NSString *_retroRatingImportProfile;
   NSUInteger _ghostLicense;
   NSDictionary *_retroGhostSelection;
 }
@@ -4930,7 +4932,31 @@ static void KartPadApplySoundLevels(BOOL persist) {
     NSNumber *size=nil;[url getResourceValue:&size forKey:NSURLFileSizeKey error:&error];
     NSData *data=size.unsignedLongLongValue==0x2bc000?[NSData dataWithContentsOfURL:url options:0 error:&error]:nil;
     BOOL staged=data&&KartPadStageSaveRestore(profile,data,&error);
-    [self showIntegrationAlert:staged?@"Save Restore Scheduled":@"Save Restore Failed" message:staged?@"Quit and reopen KartPad to apply the restore. The current save will be backed up first.":(error.localizedDescription?:@"Choose a valid 2867200-byte rksys.dat file.")];
+    BOOL isRetro=[profile isEqualToString:@"retro_rewind"]||[profile isEqualToString:@"retro_rewind_separate"];
+    NSString *okMsg=isRetro
+        ? @"Quit and reopen KartPad to apply the restore. The current save and any previous local RRFriend.pul will be backed up first.\n\nAfter restarting, check your VR and friends offline first. If your VR shows 5000, import your PC RRRating.pul before racing online so 5000 VR is not reported to Retro WFC."
+        : @"Quit and reopen KartPad to apply the restore. The current save will be backed up first.";
+    [self showIntegrationAlert:staged?@"Save Restore Scheduled":@"Save Restore Failed" message:staged?okMsg:(error.localizedDescription?:@"Choose a valid 2867200-byte rksys.dat file.")];
+    return;
+  }
+  if (_retroRatingImportProfile) {
+    NSString *profile=_retroRatingImportProfile;_retroRatingImportProfile=nil;NSError *error=nil;
+    NSNumber *size=nil;[url getResourceValue:&size forKey:NSURLFileSizeKey error:&error];
+    NSData *data=(size && size.unsignedLongLongValue<=1640)?[NSData dataWithContentsOfURL:url options:0 error:&error]:nil;
+    BOOL staged=data&&KartPadStageRetroRating(profile,data,&error);
+    [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    [self showIntegrationAlert:staged?@"Rating Restore Scheduled":@"Rating Restore Failed"
+        message:staged?@"Quit and reopen KartPad to restore matched Retro Rewind ratings in 6.14 format (with a backup). Verify offline before going online.":(error.localizedDescription?:@"Choose a valid RRRating.pul file.")];
+    return;
+  }
+  if (_choosingRetroFriendImport) {
+    _choosingRetroFriendImport=NO;NSError *error=nil;
+    NSNumber *size=nil;[url getResourceValue:&size forKey:NSURLFileSizeKey error:&error];
+    NSData *data=(size && size.unsignedLongLongValue==59520)?[NSData dataWithContentsOfURL:url options:0 error:&error]:nil;
+    BOOL staged=data&&KartPadStageRetroFriend(data,&error);
+    [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    [self showIntegrationAlert:staged?@"Friend List Restore Scheduled":@"Friend List Restore Failed"
+        message:staged?@"Quit and reopen KartPad to replace the expanded Retro Rewind friend list (with a backup of any existing RRFriend.pul).":(error.localizedDescription?:@"Choose a valid 59,520-byte RRFriend.pul file.")];
     return;
   }
   if (_choosingGhostImport) {
@@ -4989,7 +5015,9 @@ static void KartPadApplySoundLevels(BOOL persist) {
   _choosingProfileImport = NO;
   _choosingRetroModImport = NO;
   _choosingRetroModFolderImport = NO;
+  _choosingRetroFriendImport = NO;
   _saveImportProfile = nil;
+  _retroRatingImportProfile = nil;
 }
 
 - (void)gameOverlayRequestsGameDataChange:(SunPadGameOverlay *)overlay {
@@ -5631,6 +5659,8 @@ static void KartPadApplySoundLevels(BOOL persist) {
   __weak KartPadRuntimeOverlayHost *weakSelf=self;
   for(NSUInteger i=0;i<names.count;i++){NSString *profile=profiles[i];[sheet addAction:[UIAlertAction actionWithTitle:names[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[weakSelf showSaveActions:profile title:action.title];}]];}
   if(KartPadHasPendingSaveRestore())[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel Pending Save Restore" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){NSError *error=nil;if(!KartPadCancelSaveRestore(&error))[weakSelf showIntegrationAlert:@"Cancel Failed" message:error.localizedDescription];}]];
+  if(KartPadHasPendingRetroRating())[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel Pending Rating Restore" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){NSError *error=nil;if(!KartPadCancelPendingRetroRating(&error))[weakSelf showIntegrationAlert:@"Cancel Failed" message:error.localizedDescription];}]];
+  if(KartPadHasPendingRetroFriend())[sheet addAction:[UIAlertAction actionWithTitle:@"Cancel Pending Friend List Restore" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){NSError *error=nil;if(!KartPadCancelPendingRetroFriend(&error))[weakSelf showIntegrationAlert:@"Cancel Failed" message:error.localizedDescription];}]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[self presentOverlayAlert:sheet];
 }
 - (void)showSaveActions:(NSString *)profile title:(NSString *)title {
@@ -5639,7 +5669,35 @@ static void KartPadApplySoundLevels(BOOL persist) {
   if([profile isEqualToString:@"original"])[sheet addAction:[UIAlertAction actionWithTitle:@"Time Trial Ghosts (.rkg)…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[weakSelf showGhostManager];}]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Export Save Backup…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){NSError *error=nil;NSData *data=KartPadReadSave(profile,&error);if(!data){[weakSelf showIntegrationAlert:@"Save Unavailable" message:error.localizedDescription];return;}NSURL *dir=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];[NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:&error];NSURL *file=[dir URLByAppendingPathComponent:@"rksys.dat"];if(![data writeToURL:file options:NSDataWritingAtomic error:&error]){[weakSelf showIntegrationAlert:@"Export Failed" message:error.localizedDescription];return;}[weakSelf presentGhostPicker:[[UIDocumentPickerViewController alloc] initForExportingURLs:@[file] asCopy:YES] importing:NO];}]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Restore Save Backup…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[weakSelf confirmSaveRestore:profile];}]];
+  if(![profile isEqualToString:@"original"]){
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Restore Retro Ratings…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[weakSelf confirmRetroRatingRestore:profile];}]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Restore Retro Friends…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[weakSelf confirmRetroFriendRestore];}]];
+  }
   [sheet addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];[self presentOverlayAlert:sheet];
+}
+- (void)confirmRetroRatingRestore:(NSString *)profile {
+  UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"Restore Retro Rewind Ratings?" message:@"Restore your rksys.dat and restart first. Choose RRRating.pul from your PC / Wheel Wizard backup (Wii/shared2/Pulsar/RRRating/RRRating.pul or legacy RetroRewind6/RRRating.pul). Matched ratings will be applied in 6.14 format on restart with a backup. Verify offline before racing online." preferredStyle:UIAlertControllerStyleAlert];
+  __weak KartPadRuntimeOverlayHost *weakSelf=self;
+  [confirm addAction:[UIAlertAction actionWithTitle:@"Choose RRRating.pul…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+    KartPadRuntimeOverlayHost *strongSelf=weakSelf; if(!strongSelf)return;
+    strongSelf->_retroRatingImportProfile=profile;
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+    picker.delegate=strongSelf;
+    [strongSelf presentGhostPicker:picker importing:NO];
+  }]];
+  [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[self presentOverlayAlert:confirm];
+}
+- (void)confirmRetroFriendRestore {
+  UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"Restore Retro Rewind Friend List?" message:@"Choose RRFriend.pul (59,520 bytes) from your PC / Wheel Wizard backup (Wii/shared2/Pulsar/RRFriend/RRFriend.pul). It will replace the expanded Retro Rewind friend list on restart after backing up any existing file." preferredStyle:UIAlertControllerStyleAlert];
+  __weak KartPadRuntimeOverlayHost *weakSelf=self;
+  [confirm addAction:[UIAlertAction actionWithTitle:@"Choose RRFriend.pul…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+    KartPadRuntimeOverlayHost *strongSelf=weakSelf; if(!strongSelf)return;
+    strongSelf->_choosingRetroFriendImport=YES;
+    UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
+    picker.delegate=strongSelf;
+    [strongSelf presentGhostPicker:picker importing:NO];
+  }]];
+  [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[self presentOverlayAlert:confirm];
 }
 - (void)confirmSaveRestore:(NSString *)profile {
   UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"Restore Save Backup?" message:@"On restart, the imported save replaces this profile's progress. The current save is backed up first. Miis and console identity are unchanged." preferredStyle:UIAlertControllerStyleAlert];
@@ -5865,6 +5923,9 @@ extern "C" void KartPadMobileServiceMainMenu() {
       RuntimeConfigFile::SetAudioMuted(false);
       NSLog(@"[KartPadSound] cleared persisted runtime audio.muted flag after startup");
     }
+    // Re-apply 30/120 FPS performance settings after settings_overlay::InitializeRuntimeSettings()
+    // has run so saved 120 FPS Races stays active on cold launch (#632).
+    KartPadApplyPerformanceSettings();
   }
   static BOOL previewShown=![NSProcessInfo.processInfo.environment[@"KARTPAD_UI_PREVIEW"] isEqualToString:@"report"];
   if(!previewShown && gRuntimeOverlayHost && NSThread.isMainThread && g_gxFrameCount>120) {
@@ -6000,6 +6061,10 @@ extern "C" bool KartPadMobileReadClassicInputForPlayer(
                                    -1.0f, 1.0f);
   snapshot->leftStickY = std::clamp(static_cast<float>(adapted.leftStickY) / 127.0f,
                                    -1.0f, 1.0f);
+  snapshot->rightStickX = std::clamp(static_cast<float>(adapted.rightStickX) / 127.0f,
+                                    -1.0f, 1.0f);
+  snapshot->rightStickY = std::clamp(static_cast<float>(adapted.rightStickY) / 127.0f,
+                                    -1.0f, 1.0f);
   snapshot->connected = adapted.connected ? 1 : 0;
   return true;
 }

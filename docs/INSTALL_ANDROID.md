@@ -69,6 +69,23 @@ For **Retro Rewind**, tap **Set Up Game** on its card. KartPad 0.8.14 downloads 
 2.06 GB). Version 0.8.13 was built for 6.13.5. Updating the pack preserves
 your Retro Rewind saves and ghosts.
 
+## Invisible characters on Snapdragon phones
+
+If character bodies are invisible during gameplay (often leaving only a floating face or eyes on Character Select, while tracks, karts, items and the trophy screen look normal), your game data and Retro Rewind install are fine. This is a Qualcomm stock Vulkan driver bug affecting Adreno 6xx and 7xx phones (confirmed on Qualcomm's 512.762 driver series and also reported on newer Snapdragon 7 Gen 3 / Adreno 720 phones such as the Honor 400).
+
+The in-app **Character Graphics Test** options do not fix this on Qualcomm's stock driver. Switch to a custom **Turnip** driver inside KartPad instead:
+
+1. Open **⋯ → Speed & Graphics → GPU Driver** while in a game (or **Help → GPU Driver (Fix Invisible Characters)…** on the start screen in newer builds).
+2. Tap **Add Driver…** (or **Add / Manage…**) → **Download a Driver…**.
+3. Pick a Turnip release for your GPU:
+   - **Adreno 7xx (e.g. Galaxy S24 / S24 Ultra, Adreno 750):** start with **Mr. Purple's Turnip** → **T30**.
+   - **Adreno 710 / 720 (e.g. Honor 400 / Snapdragon 7 Gen 3):** start with **Mr. Purple's Turnip (T30)**; if T30 freezes or doesn't fix characters, try a recent build from **Turnip and Qualcomm (K11MCH1)**, which carries `a710/a720` patches.
+   - **Adreno 6xx (e.g. Moto G85, Adreno 619):** pick a Turnip build from **Turnip and Qualcomm (K11MCH1)** and stay on the **Classic** graphics engine.
+   - Skip **Mainline Turnip v32** on Adreno 7xx (known to freeze on Galaxy S24 Ultra).
+4. Tap **Use [driver]** when prompted and restart the game. Check the **GPU Driver** row after restarting to confirm it loaded.
+
+Trying drivers is safe: if a driver freezes or fails to start graphics, KartPad automatically reverts to your phone's driver on the next launch. See [known issues](KNOWN-ISSUES.md#graphics-android) for details.
+
 ### Using a disc image instead
 
 **Import or Reimport Wii Disc Image…** reads an ISO, WBFS or RVZ directly, but
@@ -119,12 +136,12 @@ Multiplayer and **Report a Problem…**. The full menu is in
   tricks and bike wheelies; physical controllers take priority.
 - **Render resolution:** start at **Display → Render Resolution → 1×** and
   raise it if your phone keeps up.
-- **Character graphics:** if characters are missing or white on a Snapdragon
-  phone, try a Turnip driver first: in a game, **⋯ → Speed & Graphics →
-  GPU Driver → Add Driver…**. It fixed the Galaxy S24 Ultra and Moto G85; see
-  [known issues](KNOWN-ISSUES.md#graphics-android). **Help → Character
-  Graphics Test…** on the game chooser has older workarounds for specific
-  Snapdragon GPUs; **Automatic** is right for most phones.
+- **Character graphics:** if characters are invisible, white or only showing
+  faces on a Snapdragon phone, install a custom Turnip driver first — see
+  [Invisible characters on Snapdragon phones](#invisible-characters-on-snapdragon-phones)
+  and [known issues](KNOWN-ISSUES.md#graphics-android). **Character Graphics
+  Test…** has older workarounds for specific Snapdragon GPUs (such as Adreno
+  8xx); **Automatic** is right for most phones.
 - **On launch:** on the chooser, choose whether KartPad asks every time or
   opens Original or Retro Rewind directly.
 

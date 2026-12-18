@@ -47,4 +47,12 @@ FOUNDATION_EXPORT NSData * _Nullable KartPadReadSave(NSString *profile, NSError 
 FOUNDATION_EXPORT BOOL KartPadStageSaveRestore(NSString *profile, NSData *data, NSError **error);
 FOUNDATION_EXPORT BOOL KartPadCancelSaveRestore(NSError **error);
 FOUNDATION_EXPORT BOOL KartPadHasPendingSaveRestore(void);
+
+// Retro Rewind 6.14+ companion imports (RRRating.pul v1/v2 & RRFriend.pul, #634).
+FOUNDATION_EXPORT BOOL KartPadStageRetroRating(NSString *profile, NSData *data, NSError **error);
+FOUNDATION_EXPORT BOOL KartPadCancelPendingRetroRating(NSError **error);
+FOUNDATION_EXPORT BOOL KartPadHasPendingRetroRating(void);
+FOUNDATION_EXPORT BOOL KartPadStageRetroFriend(NSData *data, NSError **error);
+FOUNDATION_EXPORT BOOL KartPadCancelPendingRetroFriend(NSError **error);
+FOUNDATION_EXPORT BOOL KartPadHasPendingRetroFriend(void);
 NS_ASSUME_NONNULL_END

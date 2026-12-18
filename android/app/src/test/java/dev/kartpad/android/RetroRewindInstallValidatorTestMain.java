@@ -122,9 +122,9 @@ public final class RetroRewindInstallValidatorTestMain {
 
     private static void testProductionContract() {
         var contract = RetroRewindInstallValidator.productionContract();
-        // The current official pack and release feed both report 6.14.0.
-        expect(contract.version.equals("6.14.0") &&
-                        RetroRewindRelease.VERSION.equals("6.14.0"),
+        // The current official pack and release feed both report 6.14.3.
+        expect(contract.version.equals("6.14.3") &&
+                        RetroRewindRelease.VERSION.equals("6.14.3"),
                 "production version drifted");
         expect(contract.root.equals("RetroRewind6"), "production root drifted");
         expect(contract.artifacts.size() == 2, "production artifact count drifted");

@@ -63,6 +63,11 @@ internal object KartPadRatingStorage {
  fun hasPending(files: File) = false
  fun applyPending(files: File): String? = null
 }
+internal object KartPadFriendStorage {
+ fun hasPending(files: File) = false
+ fun applyPending(files: File): String? = null
+ fun backupAndClearIfPresent(files: File) {}
+}
 ''',
             }
             for name, contents in stubs.items():

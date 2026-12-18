@@ -81,6 +81,9 @@ class KartPadProblemReportActivity : Activity() {
             column.addView(this)
         }
         label("Report a Problem").textSize = 24f
+        if (KartPadNativeRuntime.isLikelyAdreno() && KartPadGpuDriverSettings.selectedName(this) == null) {
+            label("Snapdragon tip: If characters are invisible (or only faces show), try a Turnip GPU driver first in ⋯ → Speed & Graphics → GPU Driver (or Help → GPU Driver on the start screen).")
+        }
         label("KartPad builds on WiiCompiled. Choose where to send your draft below.")
         label("").apply {
             text = android.text.Html.fromHtml("<a href='https://github.com/chrissotraidis/kartpad/blob/main/docs/REPORTING.md'>Reporting guide</a> · <a href='https://github.com/patchzyy/Wiicompiled'>About WiiCompiled</a>", android.text.Html.FROM_HTML_MODE_LEGACY)

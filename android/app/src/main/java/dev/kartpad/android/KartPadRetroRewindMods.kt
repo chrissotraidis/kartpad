@@ -50,7 +50,9 @@ internal object KartPadRetroRewindMods {
         ".szs", ".arc", ".u8", ".brres", ".brlyt", ".brlan",
         ".bmg", ".kmp", ".kcl", ".breff", ".breft", ".thp",
         ".tpl", ".brfnt", ".brstm", ".brsar", ".brwsd", ".brbnk", ".brseq",
+        ".silent",
     )
+    private val VOICE_OVERRIDE_PATTERN = Regex("""^.+\.(?:brwsd|brbnk)\.[a-z0-9_]+$""")
     private val DISC_TOP_LEVEL_DIRS = mapOf(
         "race" to "Race",
         "scene" to "Scene",
@@ -62,6 +64,15 @@ internal object KartPadRetroRewindMods {
         "layout" to "Layout",
         "model" to "Model",
         "msg" to "Msg",
+        "patches" to "patches",
+    )
+    private val CHARACTER_SUBDIR_MAP = mapOf(
+        "driver" to listOf("Scene", "Model", "Driver"),
+        "allkart" to listOf("Scene", "Model", "Kart"),
+        "map" to listOf("Race", "Map"),
+        "portrait" to listOf("Race", "Portrait"),
+        "sound" to listOf("sound"),
+        "miioutfitc" to listOf("Race", "Kart"),
     )
     private val WRAPPER_DIRS = setOf(
         "ct-mkwii", "mods", "my stuff", "mystuff", "retrorewind6", "files", "data",
@@ -291,7 +302,8 @@ internal object KartPadRetroRewindMods {
 
     internal fun isSupportedAssetFile(filename: String): Boolean {
         val lower = filename.lowercase(Locale.ROOT)
-        return ASSET_EXTENSIONS.any { lower.endsWith(it) }
+        if (ASSET_EXTENSIONS.any { lower.endsWith(it) }) return true
+        return VOICE_OVERRIDE_PATTERN.matches(lower)
     }
 
     internal fun isCodePatchFile(filename: String): Boolean {
@@ -314,6 +326,22 @@ internal object KartPadRetroRewindMods {
         if (discStart >= 0 && discStart < rawParts.size - 1) {
             val canonicalTop = DISC_TOP_LEVEL_DIRS.getValue(rawParts[discStart].lowercase(Locale.ROOT))
             val parts = listOf(canonicalTop) + rawParts.subList(discStart + 1, rawParts.size)
+            return ClassifiedPath(TargetBucket.DISC, parts)
+        }
+        val charStart = rawParts.indexOfFirst { it.equals("character", ignoreCase = true) }
+        if (charStart >= 0 && charStart < rawParts.size - 1) {
+            val rest = rawParts.subList(charStart + 1, rawParts.size)
+            val mappedPrefix = if (rest.size >= 2) CHARACTER_SUBDIR_MAP[rest[0].lowercase(Locale.ROOT)] else null
+            if (mappedPrefix != null) {
+                return ClassifiedPath(TargetBucket.DISC, mappedPrefix + rest.subList(1, rest.size))
+            }
+            if (rest.size == 1 && rest[0].lowercase(Locale.ROOT).endsWith(".szs")) {
+                return ClassifiedPath(TargetBucket.DISC, listOf("Race", "Kart", rest[0]))
+            }
+        }
+        val strmStart = rawParts.indexOfFirst { it.equals("strm", ignoreCase = true) }
+        if (strmStart >= 0 && strmStart < rawParts.size - 1) {
+            val parts = listOf("sound", "strm") + rawParts.subList(strmStart + 1, rawParts.size)
             return ClassifiedPath(TargetBucket.DISC, parts)
         }
         var start = 0
@@ -360,6 +388,12 @@ internal object KartPadRetroRewindMods {
                     builder.append("    <folder external=\"/")
                         .append(PACKS_DIR).append('/').append(escapedId)
                         .append("/byname\" recursive=\"true\" create=\"false\" />\n")
+                    // Also mount flat/My Stuff files under /patches with create="true" so
+                    // Retro Rewind Pulsar's IOOverrides discovers brand-new custom character
+                    // slots that do not exist on the base disc (#617).
+                    builder.append("    <folder disc=\"/patches\" external=\"/")
+                        .append(PACKS_DIR).append('/').append(escapedId)
+                        .append("/byname\" recursive=\"true\" create=\"true\" />\n")
                 }
                 builder.append("  </patch>\n")
             }

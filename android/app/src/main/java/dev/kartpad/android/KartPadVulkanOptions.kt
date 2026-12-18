@@ -11,6 +11,7 @@ import java.util.Locale
 internal object KartPadVulkanOptions {
     const val KEY_SKIP_UNREADY_PIPELINES = "skip_unready_pipelines"
     const val KEY_DISABLE_COPY_FILTER = "disable_copy_filter"
+    const val KEY_FRAME_INTERPOLATION_FPS = "frame_interpolation_fps"
 
     private val dawnCacheBases = listOf("dawn_cache.db", "dawn_cache_wiicompiled.db")
     private val shaderListBases = listOf("pipeline_cache.db", "pipeline_cache_wiicompiled.db")
@@ -53,11 +54,20 @@ internal object KartPadVulkanOptions {
     /**
      * Writes a boolean under `[video]` in `Config.toml` atomically, preserving all other lines.
      */
-    fun writeVideoBool(filesDir: File, key: String, value: Boolean): Boolean = runCatching {
+    fun writeVideoBool(filesDir: File, key: String, value: Boolean): Boolean =
+        writeVideoRaw(filesDir, key, if (value) "true" else "false")
+
+    /**
+     * Writes an integer under `[video]` in `Config.toml` atomically, preserving all other lines.
+     */
+    fun writeVideoInt(filesDir: File, key: String, value: Int): Boolean =
+        writeVideoRaw(filesDir, key, value.toString())
+
+    private fun writeVideoRaw(filesDir: File, key: String, rawValue: String): Boolean = runCatching {
         val file = configFile(filesDir)
         file.parentFile?.mkdirs()
         val lines = if (file.isFile) file.readLines(Charsets.UTF_8).toMutableList() else mutableListOf()
-        val entry = "$key = ${if (value) "true" else "false"}"
+        val entry = "$key = $rawValue"
         val keyRegex = Regex("""^\s*#?\s*${Regex.escape(key)}\s*=.*$""")
 
         var videoStart = -1
@@ -116,6 +126,9 @@ internal object KartPadVulkanOptions {
 
     fun setDisableCopyFilter(filesDir: File, disabled: Boolean): Boolean =
         writeVideoBool(filesDir, KEY_DISABLE_COPY_FILTER, disabled)
+
+    fun setFrameInterpolationFps(filesDir: File, fps: Int): Boolean =
+        writeVideoInt(filesDir, KEY_FRAME_INTERPOLATION_FPS, if (fps == 120) 120 else 0)
 
     fun inspectCaches(cacheDir: File): CacheStats {
         val dir = File(cacheDir, "KartPad")

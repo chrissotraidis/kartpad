@@ -74,6 +74,7 @@ open class KartPadChooserActivity : Activity() {
         darkMode = getSharedPreferences("kartpad_launcher", MODE_PRIVATE).getBoolean("dark_mode", true)
         setTheme(if (darkMode) android.R.style.Theme_Material_NoActionBar_Fullscreen else android.R.style.Theme_Material_Light_NoActionBar_Fullscreen)
         super.onCreate(savedInstanceState)
+        KartPadPhoneAdviceDialog.warmUp()
         exportSession = savedInstanceState?.getString("diagnostic_session")
         preferredLaunch = KartPadPreferredLaunch(
             savedInstanceState?.getBoolean(STATE_PREFERRED_CONSUMED) == true ||
@@ -826,6 +827,24 @@ open class KartPadChooserActivity : Activity() {
             }, layout(0))
         }
 
+        if (pausedProfile() == null && KartPadFriendStorage.hasPending(filesDir)) {
+            column.addView(Button(this).apply {
+                text = "Cancel Staged Friend List Restore…"
+                setOnClickListener {
+                    AlertDialog.Builder(this@KartPadChooserActivity)
+                        .setTitle("Cancel Staged Friend List Restore?")
+                        .setMessage("Remove the pending RRFriend.pul request so you can start the game again. Your current friend list and backups stay unchanged.")
+                        .setNegativeButton("Keep Restore", null)
+                        .setPositiveButton("Cancel Restore") { _, _ ->
+                            if (pausedProfile() == null) runCatching {
+                                KartPadFriendStorage.cancelPending(filesDir)
+                            }.onSuccess { visibility = View.GONE }
+                                .onFailure { showStatus("The staged friend-list restore could not be cancelled.") }
+                        }.show()
+                }
+            }, layout(0))
+        }
+
         if (pausedProfile() == null) column.addView(Button(this).apply {
             fun refresh() {
                 text = "Renderer Validation: " + if (KartPadRendererDiagnostics.enabled(context)) "On" else "Off"
@@ -850,12 +869,36 @@ open class KartPadChooserActivity : Activity() {
         }, layout(0))
 
 
+        val openChooserGpuDriver: (() -> Unit)? =
+            if (KartPadNativeRuntime.isLikelyAdreno() || KartPadGpuDriverSettings.selectedName(this) != null) {
+                {
+                    KartPadGpuDriverSettings.show(this@KartPadChooserActivity) {
+                        val chosen = KartPadGpuDriverSettings.selectedName(this@KartPadChooserActivity)
+                        showStatus(
+                            if (chosen != null) "GPU driver saved ($chosen). It takes effect when you open a game."
+                            else "GPU driver reset to phone's driver. It takes effect when you open a game.",
+                        )
+                    }
+                }
+            } else null
+        if (openChooserGpuDriver != null) {
+            column.addView(Button(this).apply {
+                text = "GPU Driver (Fix Invisible Characters)…"
+                isAllCaps = false
+                setTextColor(secondaryForeground)
+                setBackgroundColor(Color.TRANSPARENT)
+                setOnClickListener { openChooserGpuDriver() }
+            }, layout(0))
+        }
+
         column.addView(Button(this).apply {
             text = "Character Graphics Test…"
             isAllCaps = false
             setTextColor(secondaryForeground)
             setBackgroundColor(Color.TRANSPARENT)
-            setOnClickListener { KartPadCharacterGraphicsTestDialog.show(this@KartPadChooserActivity) }
+            setOnClickListener {
+                KartPadCharacterGraphicsTestDialog.show(this@KartPadChooserActivity, openChooserGpuDriver)
+            }
         }, layout(0))
 
         val scroll = ScrollView(this).apply { addView(column) }
@@ -865,6 +908,18 @@ open class KartPadChooserActivity : Activity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == KartPadGpuDriverSettings.REQUEST_PICK_ZIP) {
+            if (resultCode == RESULT_OK) {
+                KartPadGpuDriverSettings.onZipPicked(this, data?.data) {
+                    val chosen = KartPadGpuDriverSettings.selectedName(this)
+                    showStatus(
+                        if (chosen != null) "GPU driver saved ($chosen). It takes effect when you open a game."
+                        else "GPU driver reset to phone's driver. It takes effect when you open a game.",
+                    )
+                }
+            }
+            return
+        }
         if (requestCode == REQUEST_GAME_PACK) {
             val source = data?.data
             if (resultCode != RESULT_OK || source == null) {

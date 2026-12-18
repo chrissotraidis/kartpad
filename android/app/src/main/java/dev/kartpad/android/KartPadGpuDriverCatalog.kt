@@ -91,11 +91,15 @@ internal object KartPadGpuDriverCatalog {
             val (badge, recommended, rank) = when {
                 adreno != null && adreno in 700..799 && source.id == SOURCE_MR_PURPLE ->
                     Triple("Recommended for Adreno $adreno", true, 0)
+                adreno != null && adreno in 710..729 && source.id == SOURCE_K11MCH1 ->
+                    Triple("Good for Adreno $adreno (a710/a720)", true, 1)
+                adreno != null && adreno in 700..799 && build != null && build >= 762 && source.id == SOURCE_K11MCH1 ->
+                    Triple("Good alternative", false, 1)
                 adreno != null && adreno in 600..699 && source.id == SOURCE_K11MCH1 ->
                     Triple("Recommended for Adreno $adreno", true, 0)
                 adreno != null && adreno >= 800 && source.id == SOURCE_K11MCH1 ->
                     Triple("Experimental on Adreno $adreno", false, 1)
-                adreno != null && adreno in 600..799 && build == 762 && source.id == SOURCE_WHITEBELYASH ->
+                adreno != null && adreno in 600..799 && build != null && build >= 762 && source.id == SOURCE_WHITEBELYASH ->
                     Triple("Good alternative", false, 2)
                 else -> Triple(null, false, 10 + index)
             }
@@ -138,6 +142,11 @@ internal object KartPadGpuDriverCatalog {
                         hay.contains("a8xx") && !hay.contains("a7xx") -> {
                             warning = "⚠ Built for Adreno 8xx, not Adreno $adreno"
                             priority = 2
+                        }
+                        adreno in 710..729 && sourceId == SOURCE_K11MCH1 &&
+                            (hay.contains("a720") || hay.contains("a710") || hay.contains("turnip")) -> {
+                            badge = "★ Good match for Adreno $adreno"
+                            priority = 0
                         }
                     }
                 }

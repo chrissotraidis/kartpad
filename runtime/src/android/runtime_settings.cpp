@@ -8,6 +8,8 @@ namespace {
 std::mutex g_mutex;
 DisplaySettings g_settings;
 bool g_pending = false;
+int g_frameInterpolationFps = 0;
+bool g_frameInterpolationPending = false;
 
 }  // namespace
 
@@ -23,6 +25,21 @@ bool ConsumeDisplaySettings(DisplaySettings* settings) noexcept {
   if (!g_pending) return false;
   *settings = g_settings;
   g_pending = false;
+  return true;
+}
+
+void PublishFrameInterpolationFps(int fps) noexcept {
+  const std::lock_guard lock(g_mutex);
+  g_frameInterpolationFps = fps == 120 ? 120 : 0;
+  g_frameInterpolationPending = true;
+}
+
+bool ConsumeFrameInterpolationFps(int* fps) noexcept {
+  if (fps == nullptr) return false;
+  const std::lock_guard lock(g_mutex);
+  if (!g_frameInterpolationPending) return false;
+  *fps = g_frameInterpolationFps;
+  g_frameInterpolationPending = false;
   return true;
 }
 

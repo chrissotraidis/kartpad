@@ -1,5 +1,21 @@
 # Maintenance work and test board
 
+## 18 December · 0.8.15 (build 281) release candidate with Retro Rewind 6.14.3
+
+Prepared locally on `release/v0.8.15` (not yet published; **0.8.14** remains published Latest until Chris approves publication):
+
+- **Retro Rewind 6.14.3:** pinned `6.14.3-full.zip`, `Code.pul` (4,094 translated mod functions, 0 failures), `RetroRewind6.xml`, and updated the 30 FPS Races return hook (`0x81840B8C`) in the Android, iOS, and macOS runtimes.
+- **Definitive bug fixes:** `#632` (120 FPS cold relaunch on iOS & Android), `#633` (Android audio drops after background/resume + `#628` startup volume persistence), `#630` (Classic Controller right stick for Retro Rewind practice mode on Android/iOS/tvOS), `#617` (Retro Rewind custom character slot mods in `byname/`/`Character/`/`Patches/`/`strm/` + iOS `disc="/"` `create="true"` + `.silent`/suffixed voice files), and `#634`/`#234` (Retro Rewind 6.14 `RRRating.pul` v2 + legacy v1 migration, `RRFriend.pul` 59,520-byte transfer & stale cleanup, iOS & Android **Restore Retro Ratings…** / **Restore Retro Friends…**, offline-VR check warning).
+- **Still open for real-device confirmation after publishing:** ProMotion 120 Hz cold relaunch on physical iPhone/iPad (`#632`), Android 120 Hz Beta cold relaunch (`#632`), background/resume audio recovery on physical Android phones (`#633`), physical controller right-stick practice shortcuts (`#630`), real custom character mod packs in-game (`#617`), real PC/Wheel Wizard `RRRating.pul` + `RRFriend.pul` import on physical iPhone/Android (`#634`), Snapdragon Turnip on Honor 400 (`512.762+`), and a full two-player Retro WFC finish through results.
+
+## 15 December · Snapdragon invisible-characters discoverability (upcoming release)
+
+Following a Discord report of invisible character bodies (floating face only on Character Select, visible on the trophy screen) on an **Honor 400** (Snapdragon 7 Gen 3 / Adreno 720) running 0.8.14, we closed the discoverability gaps for the next release:
+
+- **In-app (`main`):** broadened `KartPadPhoneAdvice` one-time Turnip auto-advice from exact `512.762` to `512.762+` on Adreno 6xx/7xx; kept **Get a Driver…** available in **Recommended for This Phone** on all Adreno 6xx/7xx phones; added Adreno 710/720 guidance and `K11MCH1` source/asset promotion alongside Mr. Purple T30; added **Help → GPU Driver (Fix Invisible Characters)…** on the start screen (including `.zip` import); added a **GPU Driver…** shortcut and note in **Character Graphics Test…**; and added a Snapdragon Turnip tip in **Report a Problem** when the phone's stock driver is active.
+- **Docs:** added an uncollapsed Snapdragon invisible-characters tip to [README.md](../README.md), a dedicated troubleshooting section in [INSTALL_ANDROID.md](INSTALL_ANDROID.md#invisible-characters-on-snapdragon-phones), an explicit FAQ entry in [FAQ.md](FAQ.md), and updated [KNOWN-ISSUES.md](KNOWN-ISSUES.md) and [SETTINGS.md](SETTINGS.md).
+- **Still open in the field:** confirm which Turnip build (Mr. Purple T30 vs. K11MCH1) fixes the Honor 400 (Adreno 720) and record the exact Qualcomm driver build from its log.
+
 ## 13 December · 0.8.14 released (Latest) with Retro Rewind 6.14.0
 
 [Build 280](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.14) passed the fresh install, upgrade and eight-round checks. The Pixel 9 Pro XL ran both games on Beta with 30 FPS races and 60 FPS menus. See [results by check](releases/v0.8.14.md#results-by-check).

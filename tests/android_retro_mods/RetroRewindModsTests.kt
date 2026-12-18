@@ -42,20 +42,29 @@ fun main(args: Array<String>) {
     check(!KartPadRetroRewindMods.loadState(root).enabled)
     check(KartPadRetroRewindMods.menuDetail(root) == "Off")
 
-    // 2. Import flat CT-MKWii/Mods / My Stuff style character & HUD override ZIP.
+    // 2. Import flat CT-MKWii/Mods / My Stuff style character & HUD override ZIP, including
+    // Retro Rewind custom character slot layouts, .silent markers, and suffixed voices (#617).
     val flatModZip = zipBytes(
         listOf(
             "CT-MKWii/Mods/fk_kart-allkart.szs" to "szs-kart".toByteArray(),
+            "CT-MKWii/Mods/fk-8.brres" to "brres-slot".toByteArray(),
+            "CT-MKWii/Mods/Character/Driver/fk-9.brres" to "brres-char".toByteArray(),
+            "CT-MKWii/Mods/Character/Sound/GRP_VO_FK-8.brwsd.funky" to "voice".toByteArray(),
+            "CT-MKWii/Mods/Character/Sound/fk-8.silent" to byteArrayOf(0),
             "CT-MKWii/Mods/Scene/UI/Race_E.szs" to "szs-hud".toByteArray(),
             "CT-MKWii/Mods/README.txt" to "install notes".toByteArray(),
             "__MACOSX/._fk_kart-allkart.szs" to "mac-meta".toByteArray(),
         ),
     )
     val mod1 = KartPadRetroRewindMods.importFileStream(root, "CustomFunkyHUD.zip", ByteArrayInputStream(flatModZip))
-    check(mod1.mod.files == 2) { "Expected 2 asset files, got ${mod1.mod.files}" }
+    check(mod1.mod.files == 6) { "Expected 6 asset files, got ${mod1.mod.files}" }
     check(mod1.skipped == 1) { "Expected 1 skipped README.txt, got ${mod1.skipped}" }
     check(mod1.mod.hasByName && mod1.mod.hasDisc)
     check(File(root, "KartPad/RetroRewindMods/packs/${mod1.mod.id}/byname/fk_kart-allkart.szs").isFile)
+    check(File(root, "KartPad/RetroRewindMods/packs/${mod1.mod.id}/byname/fk-8.brres").isFile)
+    check(File(root, "KartPad/RetroRewindMods/packs/${mod1.mod.id}/disc/Scene/Model/Driver/fk-9.brres").isFile)
+    check(File(root, "KartPad/RetroRewindMods/packs/${mod1.mod.id}/disc/sound/GRP_VO_FK-8.brwsd.funky").isFile)
+    check(File(root, "KartPad/RetroRewindMods/packs/${mod1.mod.id}/disc/sound/fk-8.silent").isFile)
     check(File(root, "KartPad/RetroRewindMods/packs/${mod1.mod.id}/disc/Scene/UI/Race_E.szs").isFile)
 
     // 3. Import second single-file asset mod (.szs).

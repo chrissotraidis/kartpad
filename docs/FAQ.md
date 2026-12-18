@@ -259,6 +259,32 @@ or [iPhone/iPad](INSTALL_IPA.md#3-copy-it-to-the-device).
 </details>
 
 <details>
+<summary>Characters are invisible (only faces show, while tracks and karts look fine) on Android</summary>
+
+Your game data and Retro Rewind install are fine. This is a known Qualcomm
+stock Vulkan driver bug on Snapdragon (Adreno 6xx/7xx) phones — including
+Galaxy S24/S24 Ultra, Moto G85, OnePlus tablets and Snapdragon 7 Gen 3 /
+Adreno 720 phones like the Honor 400.
+
+Switch to a custom **Turnip** driver inside KartPad:
+
+1. Open **⋯ → Speed & Graphics → GPU Driver** while in a game (or **Help → GPU
+   Driver (Fix Invisible Characters)…** on the start screen in newer builds).
+2. Tap **Add Driver…** → **Download a Driver…**.
+3. Pick **Mr. Purple's Turnip (T30)** on Adreno 7xx. On **Adreno 710 / 720**
+   (such as Honor 400 / Snapdragon 7 Gen 3), if T30 freezes or doesn't fix
+   characters, try a recent build from **Turnip and Qualcomm (K11MCH1)**. On
+   **Adreno 6xx** (such as Moto G85), pick a Turnip build from **K11MCH1**.
+   Skip Mainline Turnip v32 on Adreno 7xx.
+4. Activate the driver and restart the game.
+
+If a driver fails to start, KartPad automatically reverts to your phone's
+driver on the next launch. See [Android troubleshooting](INSTALL_ANDROID.md#invisible-characters-on-snapdragon-phones)
+and [known issues](KNOWN-ISSUES.md#graphics-android).
+
+</details>
+
+<details>
 <summary>PadForge says "KartPad cannot be built for android yet"</summary>
 
 PadForge is PadMint's old name. From KartPad 0.7.1, only PadMint can read
