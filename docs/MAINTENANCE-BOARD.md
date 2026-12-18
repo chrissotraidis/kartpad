@@ -1,8 +1,8 @@
 # Maintenance work and test board
 
-## 18 December · 0.8.15 (build 281) release candidate with Retro Rewind 6.14.3
+## 18 December · 0.8.15 (build 281) released (Latest) with Retro Rewind 6.14.3
 
-Prepared locally on `release/v0.8.15` (not yet published; **0.8.14** remains published Latest until Chris approves publication):
+Published as **Latest** on 18 December from `ef152f28` ([#635](https://github.com/chrissotraidis/kartpad/pull/635)) at Chris's request; all 6 public release files downloaded anonymously from `/releases/latest` and matched `SHA256SUMS`:
 
 - **Retro Rewind 6.14.3:** pinned `6.14.3-full.zip`, `Code.pul` (4,094 translated mod functions, 0 failures), `RetroRewind6.xml`, and updated the 30 FPS Races return hook (`0x81840B8C`) in the Android, iOS, and macOS runtimes.
 - **Definitive bug fixes:** `#632` (120 FPS cold relaunch on iOS & Android), `#633` (Android audio drops after background/resume + `#628` startup volume persistence), `#630` (Classic Controller right stick for Retro Rewind practice mode on Android/iOS/tvOS), `#617` (Retro Rewind custom character slot mods in `byname/`/`Character/`/`Patches/`/`strm/` + iOS `disc="/"` `create="true"` + `.silent`/suffixed voice files), and `#634`/`#234` (Retro Rewind 6.14 `RRRating.pul` v2 + legacy v1 migration, `RRFriend.pul` 59,520-byte transfer & stale cleanup, iOS & Android **Restore Retro Ratings…** / **Restore Retro Friends…**, offline-VR check warning).
