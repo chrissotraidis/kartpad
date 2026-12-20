@@ -25,6 +25,9 @@ internal object KartPadDisplayRefresh {
     )
 
     @Volatile
+    private var lastWindowIdentity: Int? = null
+
+    @Volatile
     private var lastModeId: Int? = null
 
     @Volatile
@@ -56,6 +59,7 @@ internal object KartPadDisplayRefresh {
     fun reportState(): String = lastSummary
 
     internal fun resetForTest() {
+        lastWindowIdentity = null
         lastModeId = null
         lastSustained = null
         lastSummary = "unapplied"
@@ -68,14 +72,24 @@ internal object KartPadDisplayRefresh {
         sustainedPerformance: Boolean,
     ) {
         val window = activity.window ?: return
+        val windowIdentity = System.identityHashCode(window)
+        if (lastWindowIdentity != windowIdentity) {
+            lastWindowIdentity = windowIdentity
+            lastModeId = null
+            lastSustained = null
+        }
+
         var sustainedState = if (sustainedPerformance) "on" else "off"
         if (lastSustained != sustainedPerformance) {
+            val shouldInvokePowerHal = sustainedPerformance || lastSustained == true
             lastSustained = sustainedPerformance
-            runCatching {
-                window.setSustainedPerformanceMode(sustainedPerformance)
-            }.onFailure { error ->
-                sustainedState = "unsupported"
-                Log.w(TAG, "setSustainedPerformanceMode($sustainedPerformance) failed: ${error.message}")
+            if (shouldInvokePowerHal) {
+                runCatching {
+                    window.setSustainedPerformanceMode(sustainedPerformance)
+                }.onFailure { error ->
+                    sustainedState = "unsupported"
+                    Log.w(TAG, "setSustainedPerformanceMode($sustainedPerformance) failed: ${error.message}")
+                }
             }
         }
 

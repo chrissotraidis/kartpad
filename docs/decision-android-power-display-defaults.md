@@ -25,7 +25,7 @@ Code and artifact audits across `0.8.13 → 0.8.14 → 0.8.15` isolated four roo
 
 3. **Make `Match Display Refresh Rate` opt-in (`default = false`), while keeping 120 FPS Races and `Surface.setFrameRate` intact.**
    - Forcing `preferredDisplayModeId` to 60 Hz on 120–165 Hz panels turns any >16.67 ms Vulkan FIFO frame into a 33.3 ms (30 FPS) drop and conflicts with Android 15–17 Adaptive Refresh Rate (ARR).
-   - `KartPadDisplayRefresh.apply()` now leaves `preferredDisplayModeId` on `system` by default for 60 FPS play, still requests 120 Hz whenever Beta `120 FPS Races` is active (`#632`), and keeps `Surface.setFrameRate` active to prevent LTPO idle-touch drops (`#554`).
+   - `KartPadDisplayRefresh.apply()` now leaves `preferredDisplayModeId` on `system` by default for 60 FPS play, still requests 120 Hz whenever Beta `120 FPS Races` is active (`#632`), tracks `System.identityHashCode(window)` so Activity/Window recreation (e.g. foldable fold/unfold or relaunch in the same process) always re-applies state to the new `Window`, avoids invoking `window.setSustainedPerformanceMode(...)` on fresh windows when `sustainedPerformance == false`, and keeps `Surface.setFrameRate` active to prevent LTPO idle-touch drops (`#554`).
 
 4. **Keep a bounded 32-entry shader-module cache during active bursts and harden Android audio device-removal recovery.**
    - `0.8.14`'s `release_shader_module()` evicted every `wgpu::ShaderModule` immediately on `use_count() == 2`, forcing sequential pipelines sharing a `ShaderConfig` (e.g. 12-racer grids and leaderboard UI) to re-run WGSL/Tint lowering.
