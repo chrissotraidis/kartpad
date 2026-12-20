@@ -172,17 +172,21 @@ internal object KartPadTouchSettings {
         preferences(context).edit().putBoolean(PRECOMPILE_SHADERS_AT_LAUNCH, value).apply()
     }
 
-    /** Match window display mode (preferredDisplayModeId) to 60 Hz or 120 Hz (#566, #554). On by default. */
+    /** Match window display mode (preferredDisplayModeId) to 60 Hz or 120 Hz (#566, #554, #637). Off by default. */
     fun matchDisplayRefresh(context: Context): Boolean = preferences(context)
-        .getBoolean(MATCH_DISPLAY_REFRESH, true)
+        .getBoolean(MATCH_DISPLAY_REFRESH, false)
 
     fun setMatchDisplayRefresh(context: Context, value: Boolean) {
         preferences(context).edit().putBoolean(MATCH_DISPLAY_REFRESH, value).apply()
     }
 
-    /** Request Android's sustained performance mode for steady clocks over long sessions (#566). On by default. */
+    /**
+     * Request Android's sustained performance mode for steady clocks over long sessions (#566).
+     * Off by default because Android's Power HAL caps peak CPU/GPU frequencies immediately,
+     * causing slowdowns on handhelds and foldables (#637, #638).
+     */
     fun sustainedPerformance(context: Context): Boolean = preferences(context)
-        .getBoolean(SUSTAINED_PERFORMANCE, true)
+        .getBoolean(SUSTAINED_PERFORMANCE, false)
 
     fun setSustainedPerformance(context: Context, value: Boolean) {
         preferences(context).edit().putBoolean(SUSTAINED_PERFORMANCE, value).apply()

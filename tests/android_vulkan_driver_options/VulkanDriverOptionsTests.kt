@@ -31,6 +31,42 @@ fun main() {
     assertEq(4, KartPadDisplayRefresh.pickMode(1440, 3120, 120, modes)?.modeId, "falls back to fastest same-res on 60Hz panel")
     assertEq(null, KartPadDisplayRefresh.pickMode(720, 1280, 60, modes), "null when no same-res mode")
 
+    // 1b. KartPadDisplayRefresh.apply(): opt-in 60Hz lock + opt-in sustained perf, while 120 FPS still requests 120Hz.
+    val fakeDisplay = android.view.Display().apply {
+        mode = android.view.Display.Mode(3, 1080, 2340, 120f)
+        supportedModes = arrayOf(
+            android.view.Display.Mode(1, 1080, 2340, 60f),
+            android.view.Display.Mode(2, 1080, 2340, 90f),
+            android.view.Display.Mode(3, 1080, 2340, 120f),
+        )
+    }
+    val fakeWindow = android.view.Window()
+    val fakeActivity = object : android.app.Activity() {
+        override val window: android.view.Window = fakeWindow
+        override val display: android.view.Display = fakeDisplay
+    }
+    KartPadDisplayRefresh.resetForTest()
+    KartPadDisplayRefresh.apply(fakeActivity, matchDisplayRefresh = false, activeFrameInterpolationFps = 0, sustainedPerformance = false)
+    assertEq(0, fakeWindow.attributes.preferredDisplayModeId, "default leaves preferredDisplayModeId unset")
+    assertEq(false, fakeWindow.lastSustainedPerformance, "default leaves sustained performance off")
+    assertEq("system sustained=off", KartPadDisplayRefresh.reportState(), "default summary")
+
+    // Beta 120 FPS Races still requests 120Hz display mode even when Match Display Refresh Rate is off.
+    KartPadDisplayRefresh.apply(fakeActivity, matchDisplayRefresh = false, activeFrameInterpolationFps = 120, sustainedPerformance = false)
+    assertEq(3, fakeWindow.attributes.preferredDisplayModeId, "120 FPS Races picks 120Hz mode even with matchDisplayRefresh=false")
+    assertEq("120Hz(mode=3) sustained=off", KartPadDisplayRefresh.reportState(), "120 FPS summary")
+
+    // Opt-in 60Hz lock and sustained performance apply when explicitly enabled, then revert cleanly.
+    KartPadDisplayRefresh.apply(fakeActivity, matchDisplayRefresh = true, activeFrameInterpolationFps = 0, sustainedPerformance = true)
+    assertEq(1, fakeWindow.attributes.preferredDisplayModeId, "opt-in matchDisplayRefresh locks 60Hz")
+    assertEq(true, fakeWindow.lastSustainedPerformance, "opt-in sustainedPerformance enabled")
+    assertEq("60Hz(mode=1) sustained=on", KartPadDisplayRefresh.reportState(), "opt-in summary")
+
+    KartPadDisplayRefresh.apply(fakeActivity, matchDisplayRefresh = false, activeFrameInterpolationFps = 0, sustainedPerformance = false)
+    assertEq(0, fakeWindow.attributes.preferredDisplayModeId, "disabling matchDisplayRefresh restores system mode")
+    assertEq(false, fakeWindow.lastSustainedPerformance, "disabling sustainedPerformance clears hint")
+    assertEq("system sustained=off", KartPadDisplayRefresh.reportState(), "restored summary")
+
     // 2. KartPadThermalScaler: hysteresis, non-destructive scaling, and disable reset.
     KartPadThermalScaler.resetForTest()
     assertNear(2.0f, KartPadThermalScaler.effectiveScale(2.0f), "disabled preserves user scale")

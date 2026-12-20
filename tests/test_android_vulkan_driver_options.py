@@ -113,7 +113,8 @@ class WindowManager {
 }
 class Window {
  var attributes: WindowManager.LayoutParams = WindowManager.LayoutParams()
- fun setSustainedPerformanceMode(enable: Boolean) {}
+ var lastSustainedPerformance: Boolean? = null
+ fun setSustainedPerformanceMode(enable: Boolean) { lastSustainedPerformance = enable }
 }
 ''',
             }
@@ -204,6 +205,68 @@ class Window {
             '"disable_copy_filter"',
         ):
             self.assertIn(key, report)
+
+        # #637 / #638: Sustained Performance and Match Display Refresh default to opt-in (false),
+        # and GitHub Problem Reports surface active engine, driver, speed, and Vulkan/display state.
+        touch_settings = (SOURCE / "KartPadTouchSettings.kt").read_text()
+        self.assertIn(".getBoolean(MATCH_DISPLAY_REFRESH, false)", touch_settings)
+        self.assertIn(".getBoolean(SUSTAINED_PERFORMANCE, false)", touch_settings)
+        for expected in (
+            "Graphics engine:",
+            "GPU driver:",
+            "Speed preset:",
+            "Vulkan & display:",
+        ):
+            self.assertIn(expected, activity)
+
+    def test_pgo_release_guard_and_runtime_regression_fixes(self):
+        # build-game-pack.sh must fail fast when KARTPAD_ANDROID_REQUIRE_PGO=1 and PGO is omitted.
+        with tempfile.TemporaryDirectory(prefix="kartpad-pgo-guard-") as tmp:
+            t = Path(tmp)
+            shards_dir = t / "translation/build_shards"
+            shards_dir.mkdir(parents=True)
+            (shards_dir / "shards.cmake").write_text("# stub\n")
+            runtime_lib = t / "libmain.so"
+            runtime_lib.write_bytes(b"stub")
+            env = os.environ.copy()
+            env.pop("KARTPAD_GAME_PACK_PGO", None)
+            env["KARTPAD_ANDROID_REQUIRE_PGO"] = "1"
+            result = subprocess.run(
+                [
+                    "bash",
+                    str(ROOT / "scripts/build-game-pack.sh"),
+                    "android",
+                    str(t / "translation"),
+                    str(runtime_lib),
+                    str(t / "out.so"),
+                ],
+                capture_output=True,
+                text=True,
+                env=env,
+            )
+            script_text = (ROOT / "scripts/build-game-pack.sh").read_text()
+            self.assertIn("KARTPAD_ANDROID_REQUIRE_PGO", script_text)
+            self.assertIn("WARNING: building unprofiled Android game pack", script_text)
+            self.assertEqual(result.returncode, 64, result.stdout + result.stderr)
+            self.assertIn("KARTPAD_ANDROID_REQUIRE_PGO=1 requires KARTPAD_GAME_PACK_PGO=use=", result.stderr)
+
+        # All four runtimes keep bounded 32-entry shader-module burst caching and clear on prewarm drain & scene switch.
+        for platform in ("android", "ios", "macos", "tvos"):
+            pipe = (ROOT / f"vendor/runtimes/{platform}/aurora-main/lib/gx/pipeline.cpp").read_text()
+            cache = (ROOT / f"vendor/runtimes/{platform}/aurora-main/lib/gfx/pipeline_cache.cpp").read_text()
+            self.assertIn("constexpr size_t kShaderModuleCacheLimit = 32;", pipe, platform)
+            self.assertNotIn("release_shader_module(", pipe, platform)
+            self.assertIn("gx::clear_shader_module_cache();", cache, platform)
+
+        # Android audio recovery guards against recording-device removals and reset re-entrancy (#633, #637).
+        audio = (ROOT / "vendor/runtimes/android/runtime/src/audio_backend.cpp").read_text()
+        for marker in (
+            "event.adevice.recording",
+            "g_resettingAudioSubsystem",
+            "kSubsystemResetCooldownMs",
+            "ResettingAudioSubsystemGuard",
+        ):
+            self.assertIn(marker, audio)
 
 
 if __name__ == "__main__":

@@ -79,7 +79,8 @@ internal object KartPadDisplayRefresh {
             }
         }
 
-        val modePart = if (!matchDisplayRefresh) {
+        val requestMode = matchDisplayRefresh || activeFrameInterpolationFps >= 120
+        val modePart = if (!requestMode) {
             if (lastModeId != 0) {
                 runCatching {
                     val attrs = window.attributes

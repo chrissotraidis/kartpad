@@ -1,5 +1,14 @@
 # Maintenance work and test board
 
+## 20 December · Post-0.8.15 Android performance regression pass (#637, #638)
+
+Two Android slowdown reports arrived immediately after `0.8.15` (`#638` Retroid Pocket 5 Snapdragon 865 dropping from 60 FPS to 30–40 FPS on 8–12 racer tracks at `0.5x`; `#637` Motorola Razr Ultra 2025 Snapdragon 8 Elite slowing down every time at race starts, during races, and on leaderboards at `1.0x`). Root-cause audit isolated four concrete regressions and prepared fixes for `0.8.16` (see [decision-android-power-display-defaults.md](decision-android-power-display-defaults.md)):
+
+- **0.8.15 shipped without PGO:** `KartPad-v0.8.15-android.apk` contained an unprofiled `138,421,744`-byte `libkartpad_game.so` (vs. `120,665,792` bytes PGO-built in `0.8.14` and `116,696,688` bytes in `0.8.13`), losing ~12% game-thread CPU and ~13% code-size locality. Added `KARTPAD_ANDROID_REQUIRE_PGO=1` and unprofiled-pack warning to `scripts/build-game-pack.sh` and updated [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md).
+- **`Sustained Performance` and `Match Display Refresh Rate` defaulted to ON (0.8.14–0.8.15):** `Window.setSustainedPerformanceMode(true)` immediately caps peak CPU/GPU clocks via Android's Power HAL from launch, and forcing `preferredDisplayModeId` to 60 Hz on 120–165 Hz panels turns any >16.67 ms Vulkan FIFO frame into a 30 FPS drop. Both are now opt-in (`default = false`), while Beta `120 FPS Races` still requests 120 Hz (`#632`) and `Surface.setFrameRate` remains active against LTPO idle drops (`#554`).
+- **Immediate shader-module eviction (0.8.14–0.8.15):** `aurora-main/lib/gx/pipeline.cpp` evicted every `wgpu::ShaderModule` after a single `create_pipeline()`, forcing sequential pipelines sharing a `ShaderConfig` (12-racer grids, leaderboard UI) to re-run WGSL/Tint lowering. Restored a bounded 32-entry burst cache cleared on prewarm drain and `set_pipeline_scene()` transitions across all four runtimes (`#510`, `#614`, `#637`).
+- **Android audio recovery hardening (`#633`) & GitHub report diagnostics:** Guarded `AudioBackend::OnAndroidLifecycleEvent` against recording-device removals and teardown/reset re-entrancy with a 1 s cooldown (important for USB-C controller audio like Razer Kishi V2 Pro in `#637`), and surfaced Graphics Engine, GPU Driver, Speed settings, and Vulkan/display flags directly in `showReportProblem()`.
+
 ## 18 December · 0.8.15 (build 281) released (Latest) with Retro Rewind 6.14.3
 
 Published as **Latest** on 18 December from `ef152f28` ([#635](https://github.com/chrissotraidis/kartpad/pull/635)) at Chris's request; all 6 public release files downloaded anonymously from `/releases/latest` and matched `SHA256SUMS`:

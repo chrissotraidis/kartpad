@@ -44,7 +44,10 @@ For each release:
 
 1. Merge the release PR, then confirm `git rev-parse <merge>^{tree}` equals the
    tree you build from. Bump `version.json` (version and build) in the PR.
-2. **Android:** `KARTPAD_ANDROID_PACKAGE_FORMAT=aab
+2. **Android:** Build the game pack with PGO (`KARTPAD_ANDROID_REQUIRE_PGO=1
+   KARTPAD_GAME_PACK_PGO=use=<profile.profdata> scripts/build-game-pack.sh
+   android ...`) and verify the stripped `libkartpad_game.so` is profile-guided
+   (~120 MB, not ~138 MB). Then `KARTPAD_ANDROID_PACKAGE_FORMAT=aab
    KARTPAD_ANDROID_BUNDLED_GAME_PACK=<pack> scripts/build-android-app.sh
    <absolute output dir>`. Use an absolute output path; a relative one breaks
    the build-provenance step. The pack must match the printed pack fingerprint.
@@ -202,6 +205,15 @@ reaches players that a release check could have caught.
   build. *When to run them* now says when results carry over.
 - **Wrong player-check call (0.8.9 candidate).** The Android check stops with
   "published app does not exist" without the APK. Check 12 gives the exact calls.
+- **Unprofiled Android game pack and peak-clock-capping defaults (0.8.14–0.8.15, #637, #638).**
+  `0.8.14` turned `Window.setSustainedPerformanceMode(true)` and `preferredDisplayModeId`
+  60 Hz locking on by default without testing on a handheld or foldable (Android's Power HAL
+  caps peak CPU/GPU clocks immediately in sustained mode), and `0.8.15` omitted
+  `KARTPAD_GAME_PACK_PGO=use=...` when rebuilding `libkartpad_game.so` (138.4 MB unprofiled vs
+  120.7 MB PGO in 0.8.14, costing ~12% game-thread CPU). `Sustained Performance` and
+  `Match Display Refresh Rate` are now opt-in, and `scripts/build-game-pack.sh` supports
+  `KARTPAD_ANDROID_REQUIRE_PGO=1` (and warns on unprofiled Android packs). See
+  [decision-android-power-display-defaults.md](decision-android-power-display-defaults.md).
 - **Drivers chosen in 0.8.6–0.8.8 switched on by themselves (0.8.9).** The fix
   that made custom drivers load also made every driver players had chosen in
   earlier versions run for the first time, the moment they updated. On a

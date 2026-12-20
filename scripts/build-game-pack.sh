@@ -13,6 +13,7 @@
 # Maintainer Android builds may set KARTPAD_GAME_PACK_PGO (off by default):
 #   generate          instrumented pack for recording a profile (tools/android-perf)
 #   use=PROFILE       profile-guided pack from a private .profdata of that recording
+# Set KARTPAD_ANDROID_REQUIRE_PGO=1 in Android release builds to fail fast if PGO is omitted.
 # The profile is derived from running the game: keep it private like the pack.
 set -euo pipefail
 
@@ -22,6 +23,10 @@ source "$repo_root/scripts/android-toolchain-versions.sh"
 usage() { echo "usage: $0 android|ios TRANSLATION_ROOT APP_RUNTIME OUTPUT [WORK_DIR]" >&2; exit 64; }
 [[ $# -ge 4 && $# -le 5 && ( "$1" == android || "$1" == ios ) ]] || usage
 platform="$1"
+if [[ "$platform" == android && "${KARTPAD_ANDROID_REQUIRE_PGO:-0}" == "1" && "${KARTPAD_GAME_PACK_PGO:-}" != use=* ]]; then
+  echo "ERROR: KARTPAD_ANDROID_REQUIRE_PGO=1 requires KARTPAD_GAME_PACK_PGO=use=<profile.profdata>" >&2
+  exit 64
+fi
 translation_root="$(cd "$2" && pwd)"
 runtime_lib="$(cd "$(dirname "$3")" && pwd)/$(basename "$3")"
 output="$4"
@@ -55,9 +60,22 @@ fi
 
 pgo_flags=()
 case "${KARTPAD_GAME_PACK_PGO:-}" in
-  "") [[ "$platform" != android ]] || pgo_flags=("-DCMAKE_CXX_FLAGS_RELEASE=$release_flags") ;;
+  "")
+    if [[ "$platform" == android ]]; then
+      if [[ "${KARTPAD_ANDROID_REQUIRE_PGO:-0}" == "1" ]]; then
+        echo "ERROR: KARTPAD_ANDROID_REQUIRE_PGO=1 requires KARTPAD_GAME_PACK_PGO=use=<profile.profdata>" >&2
+        exit 64
+      fi
+      echo "WARNING: building unprofiled Android game pack (KARTPAD_GAME_PACK_PGO unset); release APKs must use PGO" >&2
+      pgo_flags=("-DCMAKE_CXX_FLAGS_RELEASE=$release_flags")
+    fi
+    ;;
   generate|use=*)
     [[ "$platform" == android ]] || { echo "ERROR: KARTPAD_GAME_PACK_PGO is for Android packs only" >&2; exit 64; }
+    if [[ "${KARTPAD_ANDROID_REQUIRE_PGO:-0}" == "1" && "$KARTPAD_GAME_PACK_PGO" != use=* ]]; then
+      echo "ERROR: KARTPAD_ANDROID_REQUIRE_PGO=1 requires KARTPAD_GAME_PACK_PGO=use=<profile.profdata>" >&2
+      exit 64
+    fi
     mkdir -p "$work"
     if [[ "$KARTPAD_GAME_PACK_PGO" == generate ]]; then
       # Retro Rewind's retro_mod shards take over 45 minutes each when

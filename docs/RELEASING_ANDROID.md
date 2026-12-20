@@ -18,7 +18,7 @@ Normal users should follow [installation](INSTALL_ANDROID.md) or
    record the actual ABI, minimum API, target SDK and non-debuggable status. Retain the unsigned AAB privately and audit it. Do not
    reuse the old candidate if native source changes after testing.
    From 0.8.6 the bundled game pack is profile-guided: build it with
-   `KARTPAD_GAME_PACK_PGO=use=private/pgo/<profile>.profdata
+   `KARTPAD_ANDROID_REQUIRE_PGO=1 KARTPAD_GAME_PACK_PGO=use=private/pgo/<profile>.profdata
    scripts/build-game-pack.sh android …`. Record a new profile whenever the
    translation, translator or compiler changes (`tools/android-perf`:
    `KARTPAD_GAME_PACK_PGO=generate`, Original and Retro Rewind races, then

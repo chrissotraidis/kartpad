@@ -1306,6 +1306,7 @@ class KartPadActivity : SDLActivity() {
             val hz = KartPadDisplayRefresh.targetFps(KartPadTouchSettings.activeFrameInterpolationFps(this))
             parts += "${hz} Hz lock"
         }
+        if (KartPadTouchSettings.sustainedPerformance(this)) parts += "Sustained perf"
         if (KartPadTouchSettings.thermalAutoScale(this)) parts += "Auto-cool"
         return if (parts.isEmpty()) "Vulkan pipelines, display refresh, thermal scaling and shader cache"
         else parts.joinToString(" · ")
@@ -1332,14 +1333,14 @@ class KartPadActivity : SDLActivity() {
             },
             MenuRow("Match Display Refresh Rate", R.drawable.ic_kartpad_display,
                 switchOn = KartPadTouchSettings.matchDisplayRefresh(this),
-                detail = "Locks 120 Hz screens to 60 Hz (or 120 Hz on 120 FPS Races) to reduce heat and pacing jitter.") {
+                detail = "Locks 120 Hz+ screens to 60 Hz to cut heat and battery use. Off by default to avoid 60 Hz vsync drops; 120 FPS Races still requests 120 Hz.") {
                 KartPadTouchSettings.setMatchDisplayRefresh(this, !KartPadTouchSettings.matchDisplayRefresh(this))
                 applyDisplayRefreshMode()
                 showVulkanOptionsMenu()
             },
             MenuRow("Sustained Performance", R.drawable.ic_kartpad_speedometer,
                 switchOn = KartPadTouchSettings.sustainedPerformance(this),
-                detail = "Asks Android for steady clocks over long sessions instead of burst-then-throttle.") {
+                detail = "Caps peak CPU/GPU clocks to avoid heat throttling over long sessions. Off by default for full speed.") {
                 KartPadTouchSettings.setSustainedPerformance(this, !KartPadTouchSettings.sustainedPerformance(this))
                 applyDisplayRefreshMode()
                 showVulkanOptionsMenu()
@@ -3446,9 +3447,14 @@ class KartPadActivity : SDLActivity() {
             2 -> "Fill Screen (Experimental)"
             else -> "Unknown"
         }
+        val speedPreset = KartPadTouchSettings.speedPreset(this)?.label ?: KartPadSpeedPreset.CUSTOM_LABEL
         val performance = buildString {
+            appendLine("Graphics engine: ${KartPadNativeRuntime.label(filesDir)}")
+            appendLine("GPU driver: ${KartPadGpuDriverSettings.reportState(this@KartPadActivity)}")
+            appendLine("Speed preset: $speedPreset (30 FPS Races=${KartPadTouchSettings.thirtyFpsRaces(this@KartPadActivity)}, Simpler Karts=${KartPadTouchSettings.simplerComputerKarts(this@KartPadActivity)}, 120 FPS=${KartPadTouchSettings.activeFrameInterpolationFps(this@KartPadActivity)})")
             appendLine("Configured render resolution: ${KartPadTouchSettings.resolutionScale(this@KartPadActivity)}x")
             appendLine("Configured aspect: $aspect")
+            appendLine("Vulkan & display: skip_unready=${KartPadVulkanOptions.skipUnreadyPipelines(filesDir)}, refresh=${KartPadDisplayRefresh.reportState()}, surface_hz=${KartPadSurfaceFrameRate.reportState()}, sustained=${KartPadTouchSettings.sustainedPerformance(this@KartPadActivity)}, thermal_scale=${KartPadThermalScaler.reportState(KartPadTouchSettings.thermalAutoScale(this@KartPadActivity))}")
             appendLine("Active character graphics test: ${KartPadCharacterGraphicsTest.active.label}")
             append("Active renderer validation: ${if (KartPadRendererDiagnostics.active) "On" else "Off"}")
         }
