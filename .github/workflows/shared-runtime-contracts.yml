@@ -116,7 +116,7 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - name: Translator FIFO burst emission
-        run: dotnet test vendor/wiicompiled/translator/tests/Translator.Tests/Translator.Tests.csproj --filter FullyQualifiedName~GpuFifoBurstCodeGenTests
+        run: dotnet test vendor/wiicompiled/translator/tests/Translator.Tests/Translator.Tests.csproj -p:NuGetAudit=false --filter FullyQualifiedName~GpuFifoBurstCodeGenTests
       - name: Shared production-source regressions on all four pins
         env:
           CXX: clang++

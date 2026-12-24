@@ -53,6 +53,10 @@ class V0816RuntimeHardeningTests(unittest.TestCase):
             self.assertIn("bool OS_HLE_NextSleepTimerDeadline(", os_sleep, f"{target} missing OS_HLE_NextSleepTimerDeadline")
             self.assertIn("OS_HLE_NextSleepTimerDeadline(&sleeper)", vi, f"{target} idle loop must wake on OSSleepTicks deadline")
 
+    def test_translator_build_disables_nuget_audit_warning_as_error(self) -> None:
+        pipeline = (ROOT / "builder/kartpad_builder/pipeline.py").read_text()
+        self.assertIn('"-p:NuGetAudit=false"', pipeline)
+
     def test_android_runtime_settings_peek_is_non_consuming(self) -> None:
         compiler = shutil.which("clang++") or shutil.which("c++")
         if not compiler:

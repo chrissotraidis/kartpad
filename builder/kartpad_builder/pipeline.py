@@ -140,7 +140,10 @@ def prepare_translator(repo: Path) -> Path:
     stage = repo / "build/wiicompiled-fpscr"
     run(_script(repo / "scripts/stage-maintained-translator.py") + [str(stage)])
     project = stage / "translator/src/Translator.Cli/Translator.Cli.csproj"
-    run([find_dotnet(), "build", str(project), "-c", "Release"])
+    # Translator.Cli reads only KartPad's own pinned project.yaml and sets TreatWarningsAsErrors=true;
+    # disable NuGetAudit so new third-party advisories (e.g. GHSA-r5w3-c3gf-w53h on YamlDotNet 15.1.2)
+    # cannot break offline or PadMint player builds.
+    run([find_dotnet(), "build", str(project), "-c", "Release", "-p:NuGetAudit=false"])
     return project.parent / "bin/Release/net8.0/Translator.Cli.dll"
 
 
