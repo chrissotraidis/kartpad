@@ -58,6 +58,7 @@ class KartPadActivity : SDLActivity() {
     private var touchSettingsDialog: AlertDialog? = null
     private var resetTouchLayoutDialog: AlertDialog? = null
     private var kartPadMenu: PopupWindow? = null
+    private var activeProgressDialog: AlertDialog? = null
     private var activityResumed = false
     private var activityHasFocus = false
     private var thermalMonitor: KartPadThermalMonitor? = null
@@ -89,10 +90,12 @@ class KartPadActivity : SDLActivity() {
             }
         }
     }
+    private val activityHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var cachedControllerMapping: IntArray? = null
     private val slowRaceOffer = KartPadSlowRaceOffer()
     private val slowRaceCheck = object : Runnable {
         override fun run() {
-            if (isFinishing || KartPadTouchSettings.thirtyFpsRaces(this@KartPadActivity) ||
+            if (isFinishing || isDestroyed || KartPadTouchSettings.thirtyFpsRaces(this@KartPadActivity) ||
                 KartPadSlowRaceOffer.offered(this@KartPadActivity)) return
             val slowRaceFps = slowRaceOffer.sample(nativeRaceFramesPerSecond())
             if (slowRaceFps != null) offerThirtyFpsRaces(slowRaceFps)
@@ -179,6 +182,7 @@ class KartPadActivity : SDLActivity() {
         if (BuildConfig.GAME_RUNTIME) {
             RetroRewindInstallStorage.recoverForLaunch(filesDir, requestedRuntimeProfile())
             if (!identityStartupChecked) {
+                KartPadVulkanOptions.applyPendingCacheClear(cacheDir, filesDir)
                 saveRestoreStartupError = KartPadProfileTransfer.applyPending(filesDir) { code ->
                     KartPadCountrySetting.setSavedCountry(this, code)
                 }
@@ -186,10 +190,20 @@ class KartPadActivity : SDLActivity() {
                 saveRestoreStartupError = saveRestoreStartupError ?: KartPadMiiStorage.applyPending(filesDir)
             }
             KartPadRuntimeResources.install(this)
-            KartPadTextureReplacements.recoverInterruptedImport(filesDir)
+            Thread({
+                runCatching { KartPadTextureReplacements.recoverInterruptedImport(filesDir) }
+            }, "KartPadTexRecover").apply {
+                isDaemon = true
+                start()
+            }
             configureRuntimeProfile()
             KartPadRetroRewindMods.syncForLaunch(filesDir, runtimeProfile)
-            shaderPrecompilePlan = KartPadShaderPrecompile.prepareForLaunch(this, runtimeProfile)
+            val launchEngine = KartPadNativeRuntime.resolveEngineForLaunch(filesDir)
+            shaderPrecompilePlan = if (!identityStartupChecked) {
+                KartPadShaderPrecompile.prepareForLaunch(this, runtimeProfile)
+            } else {
+                null
+            }
             if (!identityStartupChecked) {
                 KartPadPrivateServerSettings.configureLaunch(this)
                 KartPadCountrySetting.configureLaunch(this)
@@ -202,7 +216,7 @@ class KartPadActivity : SDLActivity() {
             // native libraries so C++ static initializers and Aurora startup see the saved
             // values on cold launch (#632, #628).
             val startup120Fps =
-                if (KartPadNativeRuntime.engine(filesDir) == KartPadNativeRuntime.WIICOMPILED &&
+                if (launchEngine == KartPadNativeRuntime.WIICOMPILED &&
                     !KartPadExitDiagnostics.previousRunCrashed(this) &&
                     KartPadTouchSettings.frameInterpolationFps(this) == 120
                 ) {
@@ -238,25 +252,37 @@ class KartPadActivity : SDLActivity() {
                     "You can turn it on again in Speed & Graphics.", android.widget.Toast.LENGTH_LONG).show()
         }
         // A minute of play means this start worked; see KartPadNativeRuntime.
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
-            {
-                KartPadNativeRuntime.markStarted(filesDir)
-                KartPadGpuDriverSettings.markStarted(this)
-            }, KartPadNativeRuntime.HEALTHY_RUN_MS)
-        // On the driver behind missing characters, point to Turnip once, after the game is up.
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+        activityHandler.postDelayed(
             {
                 if (!isFinishing && !isDestroyed) {
+                    KartPadNativeRuntime.markStarted(filesDir)
+                    KartPadGpuDriverSettings.markStarted(this)
+                }
+            }, KartPadNativeRuntime.HEALTHY_RUN_MS)
+        // On the driver behind missing characters, point to Turnip once, after the game is up.
+        activityHandler.postDelayed(
+            {
+                if (!isFinishing && !isDestroyed && activityResumed) {
                     KartPadPhoneAdviceDialog.showOnceIfDriverNeeded(this) { showGpuDriverSettings() }
                 }
             }, PHONE_ADVICE_DELAY_MS)
         // The runtime decides within seconds whether the chosen GPU driver loaded; say so if it didn't.
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+        activityHandler.postDelayed(
             {
-                if (!isFinishing && KartPadGpuDriverSettings.loadProblem(this) != null) {
-                    android.widget.Toast.makeText(this,
-                        "The GPU driver you chose didn't load, so this game uses the phone's driver. " +
-                            "Speed & Graphics → GPU Driver shows why.", android.widget.Toast.LENGTH_LONG).show()
+                if (!isFinishing && !isDestroyed) {
+                    val appContext = applicationContext
+                    Thread({
+                        val problem = runCatching { KartPadGpuDriverSettings.loadProblem(appContext) }.getOrNull()
+                        if (problem != null) {
+                            activityHandler.post {
+                                if (!isFinishing && !isDestroyed && activityResumed) {
+                                    android.widget.Toast.makeText(this,
+                                        "The GPU driver you chose didn't load, so this game uses the phone's driver. " +
+                                            "Speed & Graphics → GPU Driver shows why.", android.widget.Toast.LENGTH_LONG).show()
+                                }
+                            }
+                        }
+                    }, "KartPadDriverProblemCheck").apply { isDaemon = true }.start()
                 }
             }, 8_000)
         nativeEnableActivityRecreation()
@@ -290,7 +316,7 @@ class KartPadActivity : SDLActivity() {
         motionSteering = KartPadMotionSteering(this, onShakeTrick = {
             kartPadOverlay.triggerShakeTrick()
         }) { value ->
-            kartPadOverlay.post {
+            val applySample = {
                 if (kartPadOverlay.hasWindowFocus()) kartPadOverlay.setMotionSteering(value)
                 if (debugMotionSensorMode != null) {
                     Log.i(
@@ -298,6 +324,11 @@ class KartPadActivity : SDLActivity() {
                         "A4 motion sensor sample mode=$debugMotionSensorMode steering=$value",
                     )
                 }
+            }
+            if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                applySample()
+            } else {
+                kartPadOverlay.post(applySample)
             }
         }
         val debugTouchOverlay = BuildConfig.DEBUG &&
@@ -510,7 +541,8 @@ class KartPadActivity : SDLActivity() {
         if (!routed) {
             return super.dispatchKeyEvent(event)
         }
-        val mask = KartPadControllerKeys.classicMask(event.keyCode, KartPadControllerMapping.load(this))
+        val mapping = cachedControllerMapping ?: KartPadControllerMapping.load(this).also { cachedControllerMapping = it }
+        val mask = KartPadControllerKeys.classicMask(event.keyCode, mapping)
         routedControllerButtons = when (event.action) {
             KeyEvent.ACTION_DOWN -> routedControllerButtons or mask
             KeyEvent.ACTION_UP -> routedControllerButtons and mask.inv()
@@ -535,7 +567,10 @@ class KartPadActivity : SDLActivity() {
         KartPadDeviceRumble.setPaused(false)
         if (::motionSteering.isInitialized) motionSteering.start()
         if (BuildConfig.GAME_RUNTIME) KartPadRuntimeHealth.start(this, runtimeProfile)
-        if (BuildConfig.GAME_RUNTIME) window.decorView.postDelayed(slowRaceCheck, KartPadSlowRaceOffer.POLL_MS)
+        if (BuildConfig.GAME_RUNTIME) {
+            window.decorView.removeCallbacks(slowRaceCheck)
+            window.decorView.postDelayed(slowRaceCheck, KartPadSlowRaceOffer.POLL_MS)
+        }
         if (BuildConfig.GAME_RUNTIME && shaderPrecompileController?.phase != KartPadShaderPrecompileController.Phase.DONE &&
             shaderPrecompileOverlay?.visibility == View.VISIBLE) {
             window.decorView.removeCallbacks(shaderPrecompilePoll)
@@ -564,6 +599,7 @@ class KartPadActivity : SDLActivity() {
         KartPadRuntimeHealth.stop()
         window.decorView.removeCallbacks(slowRaceCheck)
         window.decorView.removeCallbacks(shaderPrecompilePoll)
+        if (::menuButton.isInitialized) menuButton.removeCallbacks(rehideMenu)
         kartPadMenu?.dismiss()
         if (::editorBar.isInitialized && editorBar.visibility == View.VISIBLE) {
             finishLayoutEditing(returnToSettings = false)
@@ -584,6 +620,22 @@ class KartPadActivity : SDLActivity() {
         }
         if (::motionSteering.isInitialized) motionSteering.stop()
         super.onPause()
+    }
+
+    override fun onDestroy() {
+        activityHandler.removeCallbacksAndMessages(null)
+        window?.decorView?.removeCallbacks(slowRaceCheck)
+        window?.decorView?.removeCallbacks(shaderPrecompilePoll)
+        if (::menuButton.isInitialized) menuButton.removeCallbacks(rehideMenu)
+        touchSettingsDialog?.dismiss()
+        touchSettingsDialog = null
+        resetTouchLayoutDialog?.dismiss()
+        resetTouchLayoutDialog = null
+        kartPadMenu?.dismiss()
+        kartPadMenu = null
+        runCatching { activeProgressDialog?.dismiss() }
+        activeProgressDialog = null
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -657,6 +709,7 @@ class KartPadActivity : SDLActivity() {
         kartPadMenu?.dismiss()
         if (::kartPadOverlay.isInitialized) kartPadOverlay.clearTouchInput()
         super.onConfigurationChanged(newConfig)
+        applyDisplayRefreshMode()
         if (::menuButton.isInitialized) menuButton.requestApplyInsets()
     }
 
@@ -1306,6 +1359,7 @@ class KartPadActivity : SDLActivity() {
             val hz = KartPadDisplayRefresh.targetFps(KartPadTouchSettings.activeFrameInterpolationFps(this))
             parts += "${hz} Hz lock"
         }
+        if (KartPadTouchSettings.sustainedPerformance(this)) parts += "Sustained perf"
         if (KartPadTouchSettings.thermalAutoScale(this)) parts += "Auto-cool"
         return if (parts.isEmpty()) "Vulkan pipelines, display refresh, thermal scaling and shader cache"
         else parts.joinToString(" · ")
@@ -1332,14 +1386,14 @@ class KartPadActivity : SDLActivity() {
             },
             MenuRow("Match Display Refresh Rate", R.drawable.ic_kartpad_display,
                 switchOn = KartPadTouchSettings.matchDisplayRefresh(this),
-                detail = "Locks 120 Hz screens to 60 Hz (or 120 Hz on 120 FPS Races) to reduce heat and pacing jitter.") {
+                detail = "Locks 120 Hz+ screens to 60 Hz to cut heat and battery use. Off by default to avoid 60 Hz vsync drops; 120 FPS Races still requests 120 Hz.") {
                 KartPadTouchSettings.setMatchDisplayRefresh(this, !KartPadTouchSettings.matchDisplayRefresh(this))
                 applyDisplayRefreshMode()
                 showVulkanOptionsMenu()
             },
             MenuRow("Sustained Performance", R.drawable.ic_kartpad_speedometer,
                 switchOn = KartPadTouchSettings.sustainedPerformance(this),
-                detail = "Asks Android for steady clocks over long sessions instead of burst-then-throttle.") {
+                detail = "Caps peak CPU/GPU clocks to avoid heat throttling over long sessions. Off by default for full speed.") {
                 KartPadTouchSettings.setSustainedPerformance(this, !KartPadTouchSettings.sustainedPerformance(this))
                 applyDisplayRefreshMode()
                 showVulkanOptionsMenu()
@@ -1387,16 +1441,20 @@ class KartPadActivity : SDLActivity() {
             .setTitle("Clear Vulkan Shader Cache")
             .setMessage(message)
             .setPositiveButton("Clear Vulkan Cache") { _, _ ->
-                val count = KartPadVulkanOptions.clearVulkanDriverCache(cacheDir)
-                val note = if (count > 0) "Cleared Vulkan driver cache ($count files). Restart to rebuild cleanly."
-                else "Vulkan driver cache is already empty."
-                android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show()
+                KartPadVulkanOptions.scheduleVulkanDriverCacheClear(cacheDir)
+                android.widget.Toast.makeText(
+                    this,
+                    "Vulkan driver cache will clear on next restart so pipelines rebuild cleanly.",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
             }
             .setNeutralButton("Clear All Caches") { _, _ ->
-                val count = KartPadVulkanOptions.clearAllShaderCaches(cacheDir, filesDir)
-                val note = if (count > 0) "Cleared all shader caches ($count files). Restart to rebuild cleanly."
-                else "All shader caches are already empty."
-                android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show()
+                KartPadVulkanOptions.scheduleAllShaderCachesClear(cacheDir)
+                android.widget.Toast.makeText(
+                    this,
+                    "All shader caches will clear on next restart so pipelines rebuild cleanly.",
+                    android.widget.Toast.LENGTH_LONG,
+                ).show()
             }
             .setNegativeButton("Cancel", null)
             .show()
@@ -1463,45 +1521,64 @@ class KartPadActivity : SDLActivity() {
     /** One-tap speed summary from live/recent telemetry (#339, #576, #609, #566). */
     private fun showSpeedCheckDialog() {
         val liveFps = if (BuildConfig.GAME_RUNTIME) runCatching { nativeRaceFramesPerSecond() }.getOrNull()?.takeIf { it > 0f } else null
-        val snapshot = KartPadSpeedCheck.evaluate(
-            filesDir = filesDir,
-            deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}",
-            appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-            speedPresetLabel = KartPadTouchSettings.speedPreset(this)?.label ?: KartPadSpeedPreset.CUSTOM_LABEL,
-            engineLabel = KartPadNativeRuntime.label(filesDir),
-            driverLabel = KartPadGpuDriverSettings.menuDetail(this),
-            resolutionScale = KartPadTouchSettings.resolutionScale(this),
-            thirtyFpsRaces = KartPadTouchSettings.thirtyFpsRaces(this),
-            simplerKarts = KartPadTouchSettings.simplerComputerKarts(this),
-            liveRaceFps = liveFps,
-        )
-        val builder = AlertDialog.Builder(this)
+        val speedPresetLabel = KartPadTouchSettings.speedPreset(this)?.label ?: KartPadSpeedPreset.CUSTOM_LABEL
+        val engineLabel = KartPadNativeRuntime.activeLabel(filesDir)
+        val driverLabel = KartPadGpuDriverSettings.menuDetail(this)
+        val resolutionScale = KartPadTouchSettings.resolutionScale(this)
+        val thirtyFpsRaces = KartPadTouchSettings.thirtyFpsRaces(this)
+        val simplerKarts = KartPadTouchSettings.simplerComputerKarts(this)
+        val progress = AlertDialog.Builder(this)
             .setTitle("Phone Speed Check")
-            .setMessage(snapshot.detail)
-            .setPositiveButton("Copy Result") { _, _ ->
-                val clipboard = getSystemService(android.content.ClipboardManager::class.java)
-                clipboard?.setPrimaryClip(
-                    android.content.ClipData.newPlainText("KartPad Speed Check", snapshot.clipboardLine),
-                )
-                android.widget.Toast.makeText(this, "Speed check result copied.", android.widget.Toast.LENGTH_SHORT).show()
+            .setMessage("Reading recent frame timings…")
+            .setCancelable(false)
+            .show()
+        activeProgressDialog = progress
+        Thread({
+            val snapshot = KartPadSpeedCheck.evaluate(
+                filesDir = filesDir,
+                deviceLabel = "${Build.MANUFACTURER} ${Build.MODEL}",
+                appVersion = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                speedPresetLabel = speedPresetLabel,
+                engineLabel = engineLabel,
+                driverLabel = driverLabel,
+                resolutionScale = resolutionScale,
+                thirtyFpsRaces = thirtyFpsRaces,
+                simplerKarts = simplerKarts,
+                liveRaceFps = liveFps,
+            )
+            runOnUiThread {
+                if (activeProgressDialog === progress) activeProgressDialog = null
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                runCatching { progress.dismiss() }
+                val builder = AlertDialog.Builder(this)
+                    .setTitle("Phone Speed Check")
+                    .setMessage(snapshot.detail)
+                    .setPositiveButton("Copy Result") { _, _ ->
+                        val clipboard = getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("KartPad Speed Check", snapshot.clipboardLine),
+                        )
+                        android.widget.Toast.makeText(this, "Speed check result copied.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                    .setNegativeButton("Done", null)
+                if (snapshot.recommendation == KartPadSpeedCheck.Recommendation.SMOOTHEST &&
+                    KartPadTouchSettings.speedPreset(this) != KartPadSpeedPreset.SMOOTHEST) {
+                    builder.setNeutralButton("Use Smoothest") { _, _ ->
+                        KartPadTouchSettings.setSpeedPreset(this, KartPadSpeedPreset.SMOOTHEST)
+                        applyDisplaySettings()
+                        android.widget.Toast.makeText(this, "Speed set to Smoothest.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                } else if (snapshot.recommendation == KartPadSpeedCheck.Recommendation.BALANCED &&
+                    KartPadTouchSettings.speedPreset(this) == KartPadSpeedPreset.BEST_QUALITY) {
+                    builder.setNeutralButton("Use Balanced") { _, _ ->
+                        KartPadTouchSettings.setSpeedPreset(this, KartPadSpeedPreset.BALANCED)
+                        applyDisplaySettings()
+                        android.widget.Toast.makeText(this, "Speed set to Balanced.", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }
+                builder.show()
             }
-            .setNegativeButton("Done", null)
-        if (snapshot.recommendation == KartPadSpeedCheck.Recommendation.SMOOTHEST &&
-            KartPadTouchSettings.speedPreset(this) != KartPadSpeedPreset.SMOOTHEST) {
-            builder.setNeutralButton("Use Smoothest") { _, _ ->
-                KartPadTouchSettings.setSpeedPreset(this, KartPadSpeedPreset.SMOOTHEST)
-                applyDisplaySettings()
-                android.widget.Toast.makeText(this, "Speed set to Smoothest.", android.widget.Toast.LENGTH_SHORT).show()
-            }
-        } else if (snapshot.recommendation == KartPadSpeedCheck.Recommendation.BALANCED &&
-            KartPadTouchSettings.speedPreset(this) == KartPadSpeedPreset.BEST_QUALITY) {
-            builder.setNeutralButton("Use Balanced") { _, _ ->
-                KartPadTouchSettings.setSpeedPreset(this, KartPadSpeedPreset.BALANCED)
-                applyDisplaySettings()
-                android.widget.Toast.makeText(this, "Speed set to Balanced.", android.widget.Toast.LENGTH_SHORT).show()
-            }
-        }
-        builder.show()
+        }, "KartPadSpeedCheck").apply { isDaemon = true; start() }
     }
 
     /** Shown once, after a race that ran mostly below 50 FPS; see KartPadSlowRaceOffer. */
@@ -1910,7 +1987,9 @@ class KartPadActivity : SDLActivity() {
     }
 
     private fun applyControllerMapping() {
-        nativeApplyControllerMapping(KartPadControllerMapping.load(this))
+        val mapping = KartPadControllerMapping.load(this)
+        cachedControllerMapping = mapping
+        nativeApplyControllerMapping(mapping)
         nativeApplyControllerAutoAccelerate(KartPadTouchSettings.controllerAutoAccelerate(this))
         applyControllerRumble()
     }
@@ -2381,9 +2460,23 @@ class KartPadActivity : SDLActivity() {
             AlertDialog.Builder(this).setTitle("Remove Custom Music?")
                 .setMessage("Retro Rewind goes back to its own music after a restart.")
                 .setPositiveButton("Remove") { _, _ ->
-                    runCatching { RetroRewindMusic.removeAll(filesDir) }
-                        .onSuccess { showParityBoundary("Custom Music Removed", "Restart KartPad to hear Retro Rewind's own music.") }
-                        .onFailure { showParityBoundary("Music Not Removed", it.message ?: "The music could not be removed.") }
+                    val progress = AlertDialog.Builder(this)
+                        .setTitle("Removing Custom Music")
+                        .setMessage("Clearing custom .brstm tracks…")
+                        .setCancelable(false)
+                        .show()
+                    activeProgressDialog = progress
+                    Thread({
+                        val result = runCatching { RetroRewindMusic.removeAll(filesDir) }
+                        runOnUiThread {
+                            if (activeProgressDialog === progress) activeProgressDialog = null
+                            if (isFinishing || isDestroyed) return@runOnUiThread
+                            runCatching { progress.dismiss() }
+                            result
+                                .onSuccess { showParityBoundary("Custom Music Removed", "Restart KartPad to hear Retro Rewind's own music.") }
+                                .onFailure { showParityBoundary("Music Not Removed", it.message ?: "The music could not be removed.") }
+                        }
+                    }, "KartPadMusicRemove").apply { isDaemon = true; start() }
                 }.setNegativeButton("Cancel", null).show()
         }
         dialog.show()
@@ -2459,18 +2552,30 @@ class KartPadActivity : SDLActivity() {
                         .setTitle("Remove HD Texture Replacements?")
                         .setMessage("All installed HD texture files will be removed and HD textures will be turned off. Game data, saves, and Retro Rewind are not affected.")
                         .setPositiveButton("Remove") { _, _ ->
-                            runCatching { KartPadTextureReplacements.removeAll(filesDir) }
-                                .onSuccess {
-                                    AlertDialog.Builder(this@KartPadActivity)
-                                        .setTitle("HD Textures Removed")
-                                        .setMessage("Restart KartPad to return to standard textures.")
-                                        .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
-                                        .setNegativeButton("Later", null)
-                                        .show()
+                            val progress = AlertDialog.Builder(this@KartPadActivity)
+                                .setTitle("Removing HD Textures")
+                                .setMessage("Please wait while HD texture files are removed…")
+                                .setCancelable(false)
+                                .show()
+                            activeProgressDialog = progress
+                            Thread {
+                                val result = runCatching { KartPadTextureReplacements.removeAll(filesDir) }
+                                runOnUiThread {
+                                    if (isFinishing || isDestroyed) return@runOnUiThread
+                                    if (activeProgressDialog === progress) activeProgressDialog = null
+                                    runCatching { if (progress.isShowing) progress.dismiss() }
+                                    result.onSuccess {
+                                        AlertDialog.Builder(this@KartPadActivity)
+                                            .setTitle("HD Textures Removed")
+                                            .setMessage("Restart KartPad to return to standard textures.")
+                                            .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                                            .setNegativeButton("Later", null)
+                                            .show()
+                                    }.onFailure {
+                                        showParityBoundary("HD Textures Not Removed", it.message ?: "The texture files could not be removed.")
+                                    }
                                 }
-                                .onFailure {
-                                    showParityBoundary("HD Textures Not Removed", it.message ?: "The texture files could not be removed.")
-                                }
+                            }.start()
                         }
                         .setNegativeButton("Cancel", null)
                         .show()
@@ -2510,7 +2615,8 @@ class KartPadActivity : SDLActivity() {
                 }
             }
             runOnUiThread {
-                progress.dismiss()
+                runCatching { progress.dismiss() }
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess { showTextureImportSuccess(it.addedTextures, it.addedMips, it.skipped, null) }
                     .onFailure { showTextureImportFailure(it) }
             }
@@ -2550,7 +2656,8 @@ class KartPadActivity : SDLActivity() {
                 }
             }
             runOnUiThread {
-                progress.dismiss()
+                runCatching { progress.dismiss() }
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (addedTextures == 0 && addedMips == 0) {
                     showTextureImportFailure(failure ?: IllegalArgumentException("No valid HD texture replacements were found."))
                 } else {
@@ -2623,7 +2730,8 @@ class KartPadActivity : SDLActivity() {
                     .onFailure { if (failure == null) failure = it.message }
             }
             runOnUiThread {
-                progress.dismiss()
+                runCatching { progress.dismiss() }
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 val skippedNote = if (skipped == 0) "" else
                     " Skipped $skipped ${if (skipped == 1) "file" else "files"} that aren't .brstm music with a simple name."
                 if (added == 0) {
@@ -2696,9 +2804,22 @@ class KartPadActivity : SDLActivity() {
                         .setTitle("Remove ${mod.name}?")
                         .setMessage("This mod will be removed. Retro Rewind music and saves are not affected.")
                         .setPositiveButton("Remove") { _, _ ->
-                            runCatching { KartPadRetroRewindMods.removeMod(filesDir, mod.id) }
-                                .onSuccess { showRetroMods() }
-                                .onFailure { showParityBoundary("Mod Not Removed", it.message ?: "The mod could not be removed.") }
+                            val progress = AlertDialog.Builder(this@KartPadActivity)
+                                .setTitle("Removing Mod")
+                                .setMessage("Please wait while ${mod.name} is removed…")
+                                .setCancelable(false)
+                                .show()
+                            activeProgressDialog = progress
+                            Thread {
+                                val result = runCatching { KartPadRetroRewindMods.removeMod(filesDir, mod.id) }
+                                runOnUiThread {
+                                    if (isFinishing || isDestroyed) return@runOnUiThread
+                                    if (activeProgressDialog === progress) activeProgressDialog = null
+                                    runCatching { if (progress.isShowing) progress.dismiss() }
+                                    result.onSuccess { showRetroMods() }
+                                        .onFailure { showParityBoundary("Mod Not Removed", it.message ?: "The mod could not be removed.") }
+                                }
+                            }.start()
                         }
                         .setNegativeButton("Cancel") { _, _ -> showRetroMods() }
                         .show()
@@ -2742,16 +2863,30 @@ class KartPadActivity : SDLActivity() {
                         .setTitle("Remove All Retro Rewind Mods?")
                         .setMessage("All imported mod files will be removed. Retro Rewind music, game data, and saves are not affected.")
                         .setPositiveButton("Remove") { _, _ ->
-                            runCatching { KartPadRetroRewindMods.removeAll(filesDir) }
-                                .onSuccess {
-                                    AlertDialog.Builder(this@KartPadActivity)
-                                        .setTitle("Retro Rewind Mods Removed")
-                                        .setMessage("Restart KartPad to return to standard Retro Rewind assets.")
-                                        .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
-                                        .setNegativeButton("Later", null)
-                                        .show()
+                            val progress = AlertDialog.Builder(this@KartPadActivity)
+                                .setTitle("Removing Retro Rewind Mods")
+                                .setMessage("Please wait while mod files are removed…")
+                                .setCancelable(false)
+                                .show()
+                            activeProgressDialog = progress
+                            Thread {
+                                val result = runCatching { KartPadRetroRewindMods.removeAll(filesDir) }
+                                runOnUiThread {
+                                    if (isFinishing || isDestroyed) return@runOnUiThread
+                                    if (activeProgressDialog === progress) activeProgressDialog = null
+                                    runCatching { if (progress.isShowing) progress.dismiss() }
+                                    result.onSuccess {
+                                        AlertDialog.Builder(this@KartPadActivity)
+                                            .setTitle("Retro Rewind Mods Removed")
+                                            .setMessage("Restart KartPad to return to standard Retro Rewind assets.")
+                                            .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                                            .setNegativeButton("Later", null)
+                                            .show()
+                                    }.onFailure {
+                                        showParityBoundary("Mods Not Removed", it.message ?: "The mods could not be removed.")
+                                    }
                                 }
-                                .onFailure { showParityBoundary("Mods Not Removed", it.message ?: "The mods could not be removed.") }
+                            }.start()
                         }
                         .setNegativeButton("Cancel", null)
                         .show()
@@ -2791,7 +2926,8 @@ class KartPadActivity : SDLActivity() {
                 }
             }
             runOnUiThread {
-                progress.dismiss()
+                runCatching { progress.dismiss() }
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess { imported ->
                     val skippedNote = if (imported.skipped > 0) {
                         " Skipped ${imported.skipped} non-asset ${if (imported.skipped == 1) "file" else "files"}."
@@ -2842,7 +2978,8 @@ class KartPadActivity : SDLActivity() {
                 }
             }
             runOnUiThread {
-                progress.dismiss()
+                runCatching { progress.dismiss() }
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (addedMods == 0) {
                     showParityBoundary("Mod Not Added", safeRetroModError(failure ?: IllegalArgumentException("No supported Retro Rewind asset overrides were found.")))
                 } else {
@@ -2932,7 +3069,10 @@ class KartPadActivity : SDLActivity() {
         content.addView(Button(this).apply {
             text = "Restore Save Backup…"
             contentDescription = "Restore $title save backup"
-            isEnabled = !pending && !KartPadRatingStorage.hasPending(filesDir) && !KartPadFriendStorage.hasPending(filesDir)
+            isEnabled = !pending &&
+                !KartPadSaveStorage.hasPendingProfileTransfer(filesDir) &&
+                !KartPadRatingStorage.hasPending(filesDir) &&
+                (profile != "original" || !KartPadFriendStorage.hasPending(filesDir))
             setOnClickListener {
                 AlertDialog.Builder(this@KartPadActivity)
                     .setTitle("Restore $title?")
@@ -2954,11 +3094,16 @@ class KartPadActivity : SDLActivity() {
         })
         if (profile != "original") content.addView(Button(this).apply {
             text = "Restore Retro Ratings…"
-            isEnabled = validSave && !KartPadSaveStorage.hasPending(filesDir)
+            isEnabled = (validSave || KartPadSaveStorage.hasPending(filesDir, profile)) &&
+                !KartPadSaveStorage.hasPendingProfileTransfer(filesDir) &&
+                !KartPadSaveStorage.hasPendingGhost(filesDir) &&
+                !KartPadSaveStorage.hasPendingRetroGhost(filesDir) &&
+                !KartPadSaveStorage.hasPending(filesDir, "original") &&
+                !KartPadIdentityStorage.hasPending(filesDir)
             setOnClickListener {
                 AlertDialog.Builder(this@KartPadActivity)
                     .setTitle("Restore Ratings for $title?")
-                    .setMessage("Restore your raw save and restart first. Choose RRRating.pul from your PC / Wheel Wizard backup (Wii/shared2/Pulsar/RRRating/RRRating.pul or legacy RetroRewind6/RRRating.pul). Matched ratings will be applied in 6.14 format on restart with a backup; unrelated ratings stay unchanged. Verify offline before racing online.")
+                    .setMessage("Choose RRRating.pul from your PC / Wheel Wizard backup (Wii/shared2/Pulsar/RRRating/RRRating.pul or legacy RetroRewind6/RRRating.pul). You can stage rksys.dat, RRRating.pul, and RRFriend.pul together before one restart. Matched ratings will be applied in 6.14 format on restart with a backup; unrelated ratings stay unchanged. Verify offline before racing online.")
                     .setNegativeButton("Cancel", null)
                     .setPositiveButton("Choose Ratings…") { _, _ ->
                         saveDocumentProfile = profile
@@ -2972,7 +3117,11 @@ class KartPadActivity : SDLActivity() {
         })
         if (profile != "original") content.addView(Button(this).apply {
             text = "Restore Retro Friends…"
-            isEnabled = !KartPadSaveStorage.hasPending(filesDir)
+            isEnabled = !KartPadSaveStorage.hasPendingProfileTransfer(filesDir) &&
+                !KartPadSaveStorage.hasPendingGhost(filesDir) &&
+                !KartPadSaveStorage.hasPendingRetroGhost(filesDir) &&
+                !KartPadSaveStorage.hasPending(filesDir, "original") &&
+                !KartPadIdentityStorage.hasPending(filesDir)
             setOnClickListener {
                 AlertDialog.Builder(this@KartPadActivity)
                     .setTitle("Restore Retro Rewind Friend List?")
@@ -3120,8 +3269,8 @@ class KartPadActivity : SDLActivity() {
                     }
                 }
                 runOnUiThread {
+                    runCatching { progress.dismiss() }
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    progress.dismiss()
                     result.onSuccess { summary ->
                         if (summary is KartPadProfileTransfer.ExportSummary) {
                             val included = summary.components.mapNotNull { KartPadProfileTransfer.COMPONENT_LABELS[it] }.joinToString("\n• ", prefix = "• ")
@@ -3153,24 +3302,29 @@ class KartPadActivity : SDLActivity() {
             retroGhostSelection = null
             if (resultCode != RESULT_OK) return
             val uri = data?.data ?: return
-            val result = runCatching {
-                val selection = org.json.JSONObject(selected ?: error("Choose the Retro destination again. No files were changed."))
-                val importing = requestCode == REQUEST_IMPORT_RETRO_GHOST
-                if (importing) require(!KartPadSaveStorage.hasPending(filesDir) && !KartPadIdentityStorage.hasPending(filesDir) && !KartPadMiiStorage.hasPending(filesDir)) { "Apply or cancel the pending data change first." }
-                val ghost = if (importing) contentResolver.openInputStream(uri)?.use { it.readBytesBounded(0x2800) }
-                    ?: error("The ghost could not be opened.") else null
-                val bytes = nativeRetroGhostTransfer(retroGhostRoot(), selection.getInt("track"), selection.getInt("variant"), selection.getInt("mode"), selection.getString("identity"), selection.optString("filename").takeIf { !importing }, ghost)
-                    ?: error("The ghost transfer could not be completed.")
-                if (!importing) contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
-                    ?: error("The destination could not be opened.")
-            }
-            result.onFailure { showParityBoundary("Retro Ghost Transfer Failed", it.message ?: "No existing ghosts or saves were changed.") }
-                .onSuccess {
-                    if (requestCode == REQUEST_IMPORT_RETRO_GHOST) AlertDialog.Builder(this)
+            val importing = requestCode == REQUEST_IMPORT_RETRO_GHOST
+            val root = retroGhostRoot()
+            runSafTransferAsync(
+                title = if (importing) "Importing Retro Ghost…" else "Exporting Retro Ghost…",
+                message = if (importing) "Reading and validating .rkg ghost…" else "Saving .rkg ghost…",
+                work = {
+                    val selection = org.json.JSONObject(selected ?: error("Choose the Retro destination again. No files were changed."))
+                    if (importing) require(!KartPadSaveStorage.hasPending(filesDir) && !KartPadIdentityStorage.hasPending(filesDir) && !KartPadMiiStorage.hasPending(filesDir)) { "Apply or cancel the pending data change first." }
+                    val ghost = if (importing) contentResolver.openInputStream(uri)?.use { it.readBytesBounded(0x2800) }
+                        ?: error("The ghost could not be opened.") else null
+                    val bytes = nativeRetroGhostTransfer(root, selection.getInt("track"), selection.getInt("variant"), selection.getInt("mode"), selection.getString("identity"), selection.optString("filename").takeIf { !importing }, ghost)
+                        ?: error("The ghost transfer could not be completed.")
+                    if (!importing) contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
+                        ?: error("The destination could not be opened.")
+                },
+                onSuccess = {
+                    if (importing) AlertDialog.Builder(this)
                         .setTitle("Retro Ghost Import Scheduled").setMessage("Restart to add this comparison ghost. Existing ghost files, leaderboard records and both Retro saves are unchanged.")
                         .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }.setNegativeButton("Later", null).show()
                     else showParityBoundary("Ghost Exported", "The .rkg file was saved to your chosen location.")
-                }
+                },
+                onFailure = { showParityBoundary("Retro Ghost Transfer Failed", it.message ?: "No existing ghosts or saves were changed.") },
+            )
             return
         }
         if (requestCode == KartPadGpuDriverSettings.REQUEST_PICK_ZIP) {
@@ -3222,32 +3376,40 @@ class KartPadActivity : SDLActivity() {
         if (requestCode == REQUEST_IMPORT_GHOST || requestCode == REQUEST_EXPORT_GHOST) {
             if (resultCode != RESULT_OK) return
             val uri = data?.data ?: return
-            if (ghostLicense !in 0..3) { showParityBoundary("Choose License Again", "The ghost selection could not be recovered. No save was changed."); return }
-            val result = runCatching {
-                val save = KartPadSaveStorage.readActive(filesDir)
-                if (requestCode == REQUEST_IMPORT_GHOST) {
-                    val ghost = contentResolver.openInputStream(uri)?.use { it.readBytesBounded(0x2800) }
-                        ?: error("The ghost could not be opened.")
-                    val updated = nativeGhostTransfer(save, ghost, ghostLicense, 0, false)
-                        ?: error("The ghost failed format, course, input or checksum validation.")
-                    val course = (java.nio.ByteBuffer.wrap(ghost).getInt(4) ushr 2) and 63
-                    val slot = GHOST_COURSE_IDS.indexOf(course)
-                    KartPadSaveStorage.writePendingGhost(filesDir, save, updated, ghostLicense, slot)
-                } else {
-                    val ghost = nativeGhostTransfer(save, null, ghostLicense, ghostSlot, ghostDownloaded)
-                        ?: error("The selected ghost is unavailable or invalid.")
-                    contentResolver.openOutputStream(uri, "wt")?.use { it.write(ghost) }
-                        ?: error("The destination could not be opened.")
-                }
-            }
+            val license = ghostLicense
+            val slot = ghostSlot
+            val downloaded = ghostDownloaded
             ghostLicense = -1; ghostSlot = -1
-            result.onFailure { showParityBoundary("Ghost Transfer Failed", it.message ?: "The transfer failed.") }
-                .onSuccess {
-                    if (requestCode == REQUEST_IMPORT_GHOST) AlertDialog.Builder(this)
+            if (license !in 0..3) { showParityBoundary("Choose License Again", "The ghost selection could not be recovered. No save was changed."); return }
+            val importing = requestCode == REQUEST_IMPORT_GHOST
+            runSafTransferAsync(
+                title = if (importing) "Importing Ghost…" else "Exporting Ghost…",
+                message = if (importing) "Reading and validating .rkg ghost…" else "Saving .rkg ghost…",
+                work = {
+                    val save = KartPadSaveStorage.readActive(filesDir)
+                    if (importing) {
+                        val ghost = contentResolver.openInputStream(uri)?.use { it.readBytesBounded(0x2800) }
+                            ?: error("The ghost could not be opened.")
+                        val updated = nativeGhostTransfer(save, ghost, license, 0, false)
+                            ?: error("The ghost failed format, course, input or checksum validation.")
+                        val course = (java.nio.ByteBuffer.wrap(ghost).getInt(4) ushr 2) and 63
+                        val targetSlot = GHOST_COURSE_IDS.indexOf(course)
+                        KartPadSaveStorage.writePendingGhost(filesDir, save, updated, license, targetSlot)
+                    } else {
+                        val ghost = nativeGhostTransfer(save, null, license, slot, downloaded)
+                            ?: error("The selected ghost is unavailable or invalid.")
+                        contentResolver.openOutputStream(uri, "wt")?.use { it.write(ghost) }
+                            ?: error("The destination could not be opened.")
+                    }
+                },
+                onSuccess = {
+                    if (importing) AlertDialog.Builder(this)
                         .setTitle("Ghost Import Scheduled").setMessage("Restart now to apply the comparison ghost with a save backup. Your personal-best records are unchanged.")
                         .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }.setNegativeButton("Later", null).show()
                     else showParityBoundary("Ghost Exported", "The .rkg file was saved to your chosen location.")
-                }
+                },
+                onFailure = { showParityBoundary("Ghost Transfer Failed", it.message ?: "The transfer failed.") },
+            )
             return
         }
         val saveProfile = if (requestCode == REQUEST_EXPORT_SAVE || requestCode == REQUEST_IMPORT_SAVE || requestCode == REQUEST_IMPORT_RATINGS || requestCode == REQUEST_IMPORT_FRIENDS) {
@@ -3262,135 +3424,197 @@ class KartPadActivity : SDLActivity() {
         } else null
         if (requestCode == REQUEST_IMPORT_RATINGS && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            runCatching {
-                val bytes = contentResolver.openInputStream(uri)?.use { stream ->
-                    val buffer = ByteArray(KartPadRatingCompanion.FILE_BYTES + 1)
-                    var count = 0
-                    while (count < buffer.size) {
-                        val read = stream.read(buffer, count, buffer.size - count)
-                        if (read < 0) break
-                        check(read > 0) { "The rating file could not be read." }
-                        count += read
-                    }
-                    require(count <= KartPadRatingCompanion.FILE_BYTES) { "Unsupported rating file length." }
-                    buffer.copyOf(count)
-                } ?: error("The rating file could not be opened.")
-                KartPadRatingStorage.stage(filesDir, requireNotNull(saveProfile), bytes)
-            }.onSuccess {
-                AlertDialog.Builder(this)
-                    .setTitle("Rating Restore Scheduled")
-                    .setMessage("Matched ratings for ${KartPadSaveStorage.title(requireNotNull(saveProfile))} will be restored before gameplay starts, with a backup. Verify offline before going online. Miis are unchanged.")
-                    .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
-                    .setNegativeButton("Later", null).show()
-            }.onFailure { error ->
-                showParityBoundary("Rating Restore Failed", if (error is IllegalArgumentException)
-                    error.message ?: "The rating file could not be validated."
-                    else "The rating restore could not be staged.")
-            }
+            val targetProfile = requireNotNull(saveProfile)
+            runSafTransferAsync(
+                title = "Importing Ratings…",
+                message = "Reading and validating RRRating.pul…",
+                work = {
+                    val bytes = contentResolver.openInputStream(uri)?.use { stream ->
+                        val buffer = ByteArray(KartPadRatingCompanion.FILE_BYTES + 1)
+                        var count = 0
+                        while (count < buffer.size) {
+                            val read = stream.read(buffer, count, buffer.size - count)
+                            if (read < 0) break
+                            check(read > 0) { "The rating file could not be read." }
+                            count += read
+                        }
+                        require(count <= KartPadRatingCompanion.FILE_BYTES) { "Unsupported rating file length." }
+                        buffer.copyOf(count)
+                    } ?: error("The rating file could not be opened.")
+                    KartPadRatingStorage.stage(filesDir, targetProfile, bytes)
+                },
+                onSuccess = {
+                    AlertDialog.Builder(this)
+                        .setTitle("Rating Restore Scheduled")
+                        .setMessage("Matched ratings for ${KartPadSaveStorage.title(targetProfile)} will be restored before gameplay starts, with a backup. Verify offline before going online. Miis are unchanged.")
+                        .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                        .setNegativeButton("Later", null).show()
+                },
+                onFailure = { error ->
+                    showParityBoundary("Rating Restore Failed", if (error is IllegalArgumentException)
+                        error.message ?: "The rating file could not be validated."
+                        else "The rating restore could not be staged.")
+                },
+            )
             return
         }
         if (requestCode == REQUEST_IMPORT_FRIENDS && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            runCatching {
-                val bytes = contentResolver.openInputStream(uri)?.use { stream ->
-                    val buffer = ByteArray(KartPadRatingCompanion.FRIEND_LIST_BYTES + 1)
-                    var count = 0
-                    while (count < buffer.size) {
-                        val read = stream.read(buffer, count, buffer.size - count)
-                        if (read < 0) break
-                        check(read > 0) { "The friend-list file could not be read." }
-                        count += read
-                    }
-                    require(count == KartPadRatingCompanion.FRIEND_LIST_BYTES) {
-                        "A Retro Rewind friend list (RRFriend.pul) must be exactly ${KartPadRatingCompanion.FRIEND_LIST_BYTES} bytes."
-                    }
-                    buffer.copyOf(count)
-                } ?: error("The friend-list file could not be opened.")
-                KartPadFriendStorage.stage(filesDir, bytes)
-            }.onSuccess {
-                AlertDialog.Builder(this)
-                    .setTitle("Friend List Restore Scheduled")
-                    .setMessage("RRFriend.pul will replace the expanded Retro Rewind friend list on restart after backing up any existing file.")
-                    .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
-                    .setNegativeButton("Later", null).show()
-            }.onFailure { error ->
-                showParityBoundary("Friend List Restore Failed", if (error is IllegalArgumentException)
-                    error.message ?: "The friend-list file could not be validated."
-                    else "The friend-list restore could not be staged.")
-            }
+            runSafTransferAsync(
+                title = "Importing Friend List…",
+                message = "Reading and validating RRFriend.pul…",
+                work = {
+                    val bytes = contentResolver.openInputStream(uri)?.use { stream ->
+                        val buffer = ByteArray(KartPadRatingCompanion.FRIEND_LIST_BYTES + 1)
+                        var count = 0
+                        while (count < buffer.size) {
+                            val read = stream.read(buffer, count, buffer.size - count)
+                            if (read < 0) break
+                            check(read > 0) { "The friend-list file could not be read." }
+                            count += read
+                        }
+                        require(count == KartPadRatingCompanion.FRIEND_LIST_BYTES) {
+                            "A Retro Rewind friend list (RRFriend.pul) must be exactly ${KartPadRatingCompanion.FRIEND_LIST_BYTES} bytes."
+                        }
+                        buffer.copyOf(count)
+                    } ?: error("The friend-list file could not be opened.")
+                    KartPadFriendStorage.stage(filesDir, bytes)
+                },
+                onSuccess = {
+                    AlertDialog.Builder(this)
+                        .setTitle("Friend List Restore Scheduled")
+                        .setMessage("RRFriend.pul will replace the expanded Retro Rewind friend list on restart after backing up any existing file.")
+                        .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                        .setNegativeButton("Later", null).show()
+                },
+                onFailure = { error ->
+                    showParityBoundary("Friend List Restore Failed", if (error is IllegalArgumentException)
+                        error.message ?: "The friend-list file could not be validated."
+                        else "The friend-list restore could not be staged.")
+                },
+            )
             return
         }
         if (requestCode == REQUEST_EXPORT_SAVE && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            runCatching {
-                val save = KartPadSaveStorage.readActive(filesDir, requireNotNull(saveProfile))
-                contentResolver.openOutputStream(uri, "wt")
-                    ?.use { it.write(save) } ?: error("The selected destination could not be opened.")
-            }.onSuccess {
-                showParityBoundary("Save Backup Exported", "The validated ${KartPadSaveStorage.title(requireNotNull(saveProfile))} save backup was exported.")
-            }.onFailure {
-                showParityBoundary("Save Export Failed", "The save backup could not be exported.")
-            }
+            val targetProfile = requireNotNull(saveProfile)
+            runSafTransferAsync(
+                title = "Exporting Save…",
+                message = "Saving rksys.dat backup…",
+                work = {
+                    val save = KartPadSaveStorage.readActive(filesDir, targetProfile)
+                    contentResolver.openOutputStream(uri, "wt")
+                        ?.use { it.write(save) } ?: error("The selected destination could not be opened.")
+                },
+                onSuccess = {
+                    showParityBoundary("Save Backup Exported", "The validated ${KartPadSaveStorage.title(targetProfile)} save backup was exported.")
+                },
+                onFailure = {
+                    showParityBoundary("Save Export Failed", "The save backup could not be exported.")
+                },
+            )
             return
         }
         if (requestCode == REQUEST_IMPORT_SAVE && resultCode == RESULT_OK) {
             val uri = data?.data ?: return
-            runCatching {
-                val input = contentResolver.openInputStream(uri)
-                    ?: error("The selected save could not be opened.")
-                val save = input.use { stream ->
-                    val buffer = ByteArray(KartPadSaveStorage.SAVE_BYTES + 1)
-                    var count = 0
-                    while (count < buffer.size) {
-                        val read = stream.read(buffer, count, buffer.size - count)
-                        if (read < 0) break
-                        count += read
+            val targetProfile = requireNotNull(saveProfile)
+            runSafTransferAsync(
+                title = "Importing Save…",
+                message = "Reading and validating rksys.dat…",
+                work = {
+                    val input = contentResolver.openInputStream(uri)
+                        ?: error("The selected save could not be opened.")
+                    val save = input.use { stream ->
+                        val buffer = ByteArray(KartPadSaveStorage.SAVE_BYTES + 1)
+                        var count = 0
+                        while (count < buffer.size) {
+                            val read = stream.read(buffer, count, buffer.size - count)
+                            if (read < 0) break
+                            check(read > 0) { "The selected save could not be read." }
+                            count += read
+                        }
+                        require(count == KartPadSaveStorage.SAVE_BYTES) {
+                            "A Mario Kart Wii save must be exactly ${KartPadSaveStorage.SAVE_BYTES} bytes."
+                        }
+                        buffer.copyOf(count)
                     }
-                    require(count == KartPadSaveStorage.SAVE_BYTES) {
-                        "A Mario Kart Wii save must be exactly ${KartPadSaveStorage.SAVE_BYTES} bytes."
-                    }
-                    buffer.copyOf(count)
-                }
-                KartPadSaveStorage.writePending(filesDir, save, requireNotNull(saveProfile))
-            }.onSuccess {
-                val isRetro = saveProfile == "retro_rewind" || saveProfile == "retro_rewind_separate"
-                val baseMsg = "The validated ${KartPadSaveStorage.title(requireNotNull(saveProfile))} save will replace only that profile after restarting. KartPad will retain a backup of its current save automatically."
-                val retroWarning = if (isRetro) {
-                    "\n\nAfter restarting, check your VR and friends offline first. Any previous local RRFriend.pul will be backed up and cleared so your imported save's friends appear. If your VR shows 5000, import your PC RRRating.pul before racing online so 5000 VR is not reported to Retro WFC."
-                } else ""
-                AlertDialog.Builder(this)
-                    .setTitle("Save Restore Scheduled")
-                    .setMessage(baseMsg + retroWarning)
-                    .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
-                    .setNegativeButton("Later", null)
-                    .show()
-            }.onFailure { error ->
-                showParityBoundary(
-                    "Save Restore Failed",
-                    if (error is IllegalArgumentException && !error.message.isNullOrBlank()) {
-                        error.message!!
-                    } else {
-                        "The selected save could not be validated."
-                    },
-                )
-            }
+                    KartPadSaveStorage.writePending(filesDir, save, targetProfile)
+                },
+                onSuccess = {
+                    val isRetro = targetProfile == "retro_rewind" || targetProfile == "retro_rewind_separate"
+                    val baseMsg = "The validated ${KartPadSaveStorage.title(targetProfile)} save will replace only that profile after restarting. KartPad will retain a backup of its current save automatically."
+                    val retroWarning = if (isRetro) {
+                        "\n\nAfter restarting, check your VR and friends offline first. Any previous local RRFriend.pul will be backed up and cleared so your imported save's friends appear. If your VR shows 5000, import your PC RRRating.pul before racing online so 5000 VR is not reported to Retro WFC."
+                    } else ""
+                    AlertDialog.Builder(this)
+                        .setTitle("Save Restore Scheduled")
+                        .setMessage(baseMsg + retroWarning)
+                        .setPositiveButton("Restart Now") { _, _ -> restartToGameSelector() }
+                        .setNegativeButton("Later", null)
+                        .show()
+                },
+                onFailure = { error ->
+                    showParityBoundary(
+                        "Save Restore Failed",
+                        if (error is IllegalArgumentException && !error.message.isNullOrBlank()) {
+                            error.message!!
+                        } else {
+                            "The selected save could not be validated."
+                        },
+                    )
+                },
+            )
             return
         }
         if (requestCode != REQUEST_IMPORT_MII || resultCode != RESULT_OK) return
         val uri = data?.data ?: return
-        runCatching {
-            val mii = readMiiDocument(uri)
-            val working = KartPadMiiStorage.readWorking(filesDir)
-            KartPadMiiStorage.writePending(
-                filesDir, nativeImportMii(working, mii),
-            )
-        }.onSuccess {
-            showMiiChangeReady("The selected Mii will be imported.")
-        }.onFailure { error ->
-            showParityBoundary(
-                "Mii Import Failed",
-                safeMiiError(error, "The selected Mii could not be imported."),
-            )
+        runSafTransferAsync(
+            title = "Importing Mii…",
+            message = "Reading and validating Mii file…",
+            work = {
+                val mii = readMiiDocument(uri)
+                val working = KartPadMiiStorage.readWorking(filesDir)
+                KartPadMiiStorage.writePending(
+                    filesDir, nativeImportMii(working, mii),
+                )
+            },
+            onSuccess = {
+                showMiiChangeReady("The selected Mii will be imported.")
+            },
+            onFailure = { error ->
+                showParityBoundary(
+                    "Mii Import Failed",
+                    safeMiiError(error, "The selected Mii could not be imported."),
+                )
+            },
+        )
+    }
+
+    private fun runSafTransferAsync(
+        title: String,
+        message: String,
+        work: () -> Unit,
+        onSuccess: () -> Unit,
+        onFailure: (Throwable) -> Unit,
+    ) {
+        runCatching { activeProgressDialog?.dismiss() }
+        val progress = AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage(message)
+            .setCancelable(false)
+            .show()
+        activeProgressDialog = progress
+        Thread({
+            val result = runCatching(work)
+            runOnUiThread {
+                runCatching { progress.dismiss() }
+                if (activeProgressDialog === progress) activeProgressDialog = null
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                result.onSuccess { onSuccess() }.onFailure(onFailure)
+            }
+        }, "KartPadSafTransfer").apply {
+            isDaemon = true
+            start()
         }
     }
 
@@ -3403,6 +3627,7 @@ class KartPadActivity : SDLActivity() {
             while (count < buffer.size) {
                 val read = stream.read(buffer, count, buffer.size - count)
                 if (read < 0) break
+                check(read > 0) { "The selected Mii file could not be read." }
                 count += read
             }
             require(count == MII_FILE_BYTES) {
@@ -3446,9 +3671,17 @@ class KartPadActivity : SDLActivity() {
             2 -> "Fill Screen (Experimental)"
             else -> "Unknown"
         }
+        val speedPreset = KartPadTouchSettings.speedPreset(this)?.label ?: KartPadSpeedPreset.CUSTOM_LABEL
+        val activeEngine = KartPadNativeRuntime.activeLabel(filesDir)
+        val configuredEngine = KartPadNativeRuntime.label(filesDir)
+        val engineSummary = if (configuredEngine == activeEngine) activeEngine else "$activeEngine (next restart: $configuredEngine)"
         val performance = buildString {
+            appendLine("Graphics engine: $engineSummary")
+            appendLine("GPU driver: ${KartPadGpuDriverSettings.reportState(this@KartPadActivity)}")
+            appendLine("Speed preset: $speedPreset (30 FPS Races=${KartPadTouchSettings.thirtyFpsRaces(this@KartPadActivity)}, Simpler Karts=${KartPadTouchSettings.simplerComputerKarts(this@KartPadActivity)}, 120 FPS=${KartPadTouchSettings.activeFrameInterpolationFps(this@KartPadActivity)})")
             appendLine("Configured render resolution: ${KartPadTouchSettings.resolutionScale(this@KartPadActivity)}x")
             appendLine("Configured aspect: $aspect")
+            appendLine("Vulkan & display: skip_unready=${KartPadVulkanOptions.skipUnreadyPipelines(filesDir)}, refresh=${KartPadDisplayRefresh.reportState()}, surface_hz=${KartPadSurfaceFrameRate.reportState()}, sustained=${KartPadTouchSettings.sustainedPerformance(this@KartPadActivity)}, thermal_scale=${KartPadThermalScaler.reportState(KartPadTouchSettings.thermalAutoScale(this@KartPadActivity))}")
             appendLine("Active character graphics test: ${KartPadCharacterGraphicsTest.active.label}")
             append("Active renderer validation: ${if (KartPadRendererDiagnostics.active) "On" else "Off"}")
         }

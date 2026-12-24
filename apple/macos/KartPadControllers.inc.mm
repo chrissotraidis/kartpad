@@ -243,13 +243,13 @@ static NSString *KPProfileKey(SDL_Gamepad *pad) {
     [self.keyboardOnlyViews addObject:axisHeading];
     NSArray *axisNames=@[@"Left X +",@"Left X −",@"Left Y +",@"Left Y −",@"Right X +",@"Right X −",@"Right Y +",@"Right Y −",@"Left trigger",@"Right trigger"];
     for(int i=0;i<PAD_AXIS_COUNT;++i) {
-      CGFloat x=200+(i%2)*280,y=218-(i/2)*30;
+      CGFloat x=200+(i%2)*280,y=218-(i/2)*25;
       NSTextField *axisLabel=[self label:axisNames[i] frame:NSMakeRect(x,y,90,22)];
       [self.keyboardOnlyViews addObject:axisLabel];
-      NSButton *key=[self button:@"Unbound" action:@selector(remap:) frame:NSMakeRect(x+92,y-2,100,26)];
+      NSButton *key=[self button:@"Unbound" action:@selector(remap:) frame:NSMakeRect(x+92,y-2,100,24)];
       key.tag=100+i; [self.keyboardAxes addObject:key];
       [self.keyboardOnlyViews addObject:key];
-      NSButton *clear=[self button:@"Clear" action:@selector(clear:) frame:NSMakeRect(x+196,y-2,50,26)]; clear.tag=100+i; [self.keyboardOnlyViews addObject:clear];
+      NSButton *clear=[self button:@"Clear" action:@selector(clear:) frame:NSMakeRect(x+196,y-2,50,24)]; clear.tag=100+i; [self.keyboardOnlyViews addObject:clear];
     }
     self.mappingHint=[self label:@"Two bindings per action: either works. Click + Add, release controls, then press a button or pull a trigger."
       frame:NSMakeRect(20,218,740,22)];
@@ -524,7 +524,19 @@ static NSString *KPProfileKey(SDL_Gamepad *pad) {
         self.profiles[KPProfileKey(pad)] ? @"custom" : @"existing/default"]);
     }
   }
-  if(!self.panel.visible)return;
+  if(!self.panel.visible) {
+    if(self.backgroundHintOwned) {
+      if(self.previousBackgroundHint) SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, self.previousBackgroundHint.UTF8String);
+      else SDL_ResetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
+      self.backgroundHintOwned=NO;
+    }
+    return;
+  }
+  if(!self.backgroundHintOwned) {
+    const char *hint=SDL_GetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS);
+    self.previousBackgroundHint=hint ? [NSString stringWithUTF8String:hint] : nil;
+    self.backgroundHintOwned=YES;
+  }
   SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, NSApp.active ? "1" : "0");
   [ids insertObject:@"keyboard" atIndex:0];
   NSArray *old=[self.devices.itemArray valueForKey:@"representedObject"];
@@ -541,9 +553,9 @@ static NSString *KPProfileKey(SDL_Gamepad *pad) {
       self.devices.lastItem.representedObject=number;
     }
     if(self.selectedID!=(SDL_JoystickID)-1 && ![ids containsObject:@(self.selectedID)]) { self.selectedID=(SDL_JoystickID)-1; self.capture=-1; }
-    for(NSMenuItem *item in self.devices.itemArray) if(([item.representedObject isEqual:@"keyboard"] && self.keyboardSelected) || [item.representedObject unsignedIntValue]==self.selectedID) [self.devices selectItem:item];
+    for(NSMenuItem *item in self.devices.itemArray) if(([item.representedObject isEqual:@"keyboard"] && self.keyboardSelected) || ([item.representedObject isKindOfClass:NSNumber.class] && [item.representedObject unsignedIntValue]==self.selectedID)) [self.devices selectItem:item];
   }
-  if(self.keyboardSelected) { [self refreshKeyboardLabels]; self.profileLabel.stringValue=@"Keyboard · built-in keyboard bindings"; self.player.enabled=NO; self.mappingHint.hidden=YES; self.status.hidden=YES; for(NSView *view in self.controllerOnlyViews) view.hidden=YES; for(NSView *view in self.keyboardOnlyViews) view.hidden=NO; for(NSButton *button in self.bindings) button.enabled=YES; return; }
+  if(self.keyboardSelected) { [self refreshKeyboardLabels]; self.profileLabel.stringValue=@"Keyboard · built-in keyboard bindings"; self.player.enabled=NO; self.mappingHint.hidden=YES; self.status.hidden=NO; self.status.frame=NSMakeRect(20,62,740,48); self.status.maximumNumberOfLines=2; for(NSView *view in self.controllerOnlyViews) view.hidden=YES; for(NSView *view in self.keyboardOnlyViews) view.hidden=NO; for(NSButton *button in self.bindings) button.enabled=YES; return; }
   self.mappingHint.hidden=NO; self.status.hidden=NO; self.status.frame=NSMakeRect(20,72,740,70); self.status.maximumNumberOfLines=3; for(NSView *view in self.controllerOnlyViews) view.hidden=NO; for(NSView *view in self.keyboardOnlyViews) view.hidden=YES;
   for(NSButton *button in self.altBindings) button.hidden=NO;
   SDL_Gamepad *pad=[self selectedPad]; int port=[self port];

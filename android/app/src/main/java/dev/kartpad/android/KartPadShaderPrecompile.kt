@@ -190,7 +190,7 @@ internal object KartPadShaderPrecompile {
      * Never throws; on any storage/SQLite error it safely falls back without blocking game startup.
      */
     fun prepareForLaunch(context: Context, runtimeProfile: String): LaunchPlan {
-        val engine = KartPadNativeRuntime.engine(context.filesDir)
+        val engine = KartPadNativeRuntime.activeEngine(context.filesDir)
         val budget = budgetForMemory(deviceTotalMemoryBytes(context))
         val cacheDir = File(context.cacheDir, "KartPad")
         val classicDb = File(cacheDir, "pipeline_cache.db")
@@ -209,9 +209,11 @@ internal object KartPadShaderPrecompile {
         if (engine == KartPadNativeRuntime.WIICOMPILED) {
             val betaDb = File(cacheDir, "pipeline_cache_wiicompiled.db")
             val seedBeta = File(context.filesDir, "KartPad/RuntimeResources/a2-v1/pipeline/initial_pipeline_cache_wiicompiled.db")
-            val expected = runCatching {
+            val rowCount = runCatching {
                 countCacheRows(if (betaDb.isFile) betaDb else seedBeta)
             }.getOrDefault(0)
+            // Match aurora-wiicompiled's Android mobile launch prewarm cap (128 <6 GB, 512 >=6 GB).
+            val expected = minOf(rowCount, budget.defaultBootBudget)
             return LaunchPlan(
                 enabled = true,
                 runtimeProfile = runtimeProfile,

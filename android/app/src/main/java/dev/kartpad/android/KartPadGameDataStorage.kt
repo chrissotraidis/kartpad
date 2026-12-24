@@ -20,6 +20,7 @@ internal object KartPadGameDataStorage {
     private const val MAX_DEPTH = 64
     private const val MAX_ENTRIES = 100_000
     private const val MAX_BYTES = 8L * 1024L * 1024L * 1024L
+    private const val MAX_FST_BYTES = 16 * 1024 * 1024
     private const val MAIN_DOL_SHA256 =
         "80d18895b39c63bd80f457398bfcbb91b7d16ac116a41a88967e954080155b05"
     private const val STATIC_R_SHA256 =
@@ -148,9 +149,25 @@ internal object KartPadGameDataStorage {
                 ?: throw IllegalArgumentException("The selected zip could not be opened.")
             try {
                 ZipInputStream(input.buffered()).use { zip ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     while (true) {
                         val entry = zip.nextEntry ?: break
-                        val parts = entry.name.trimEnd('/').split('/')
+                        counter.seenEntries += 1
+                        require(counter.seenEntries <= MAX_ENTRIES) { "The zip contains too many files." }
+                        val isDirectory = entry.isDirectory || entry.name.endsWith("\\")
+                        val normalized = entry.name.replace('\\', '/').trimEnd('/')
+                        if (normalized.isEmpty() && isDirectory) {
+                            while (true) {
+                                val count = zip.read(buffer)
+                                if (count < 0) break
+                                counter.decompressedBytes += count
+                                require(counter.decompressedBytes <= MAX_BYTES) {
+                                    "The zip exceeds KartPad's import limit."
+                                }
+                            }
+                            continue
+                        }
+                        val parts = normalized.split('/')
                         require(parts.size <= MAX_DEPTH && parts.all {
                             it.isNotBlank() && it != "." && it != ".." &&
                                 '\\' !in it && '\u0000' !in it
@@ -158,11 +175,29 @@ internal object KartPadGameDataStorage {
                         // Dolphin's other partitions and macOS metadata aren't game data.
                         val gameStart = parts.indexOfFirst { it == "files" || it == "sys" }
                         val before = if (gameStart < 0) parts else parts.subList(0, gameStart)
-                        if (before.any { it == "UPDATE" || it == "CHANNEL" || it == "__MACOSX" }) continue
+                        if (before.any { it == "UPDATE" || it == "CHANNEL" || it == "__MACOSX" }) {
+                            while (true) {
+                                val count = zip.read(buffer)
+                                if (count < 0) break
+                                counter.decompressedBytes += count
+                                require(counter.decompressedBytes <= MAX_BYTES) {
+                                    "The zip exceeds KartPad's import limit."
+                                }
+                            }
+                            continue
+                        }
                         counter.entries += 1
                         require(counter.entries <= MAX_ENTRIES) { "The zip contains too many files." }
                         val output = File(staging, parts.joinToString("/"))
-                        if (entry.isDirectory) {
+                        if (isDirectory) {
+                            while (true) {
+                                val count = zip.read(buffer)
+                                if (count < 0) break
+                                counter.decompressedBytes += count
+                                require(counter.decompressedBytes <= MAX_BYTES) {
+                                    "The zip exceeds KartPad's import limit."
+                                }
+                            }
                             check(output.isDirectory || output.mkdirs()) { "A game-data directory could not be created." }
                             continue
                         }
@@ -170,13 +205,15 @@ internal object KartPadGameDataStorage {
                             check(parent.isDirectory || parent.mkdirs()) { "A game-data directory could not be created." }
                         }
                         FileOutputStream(output).use { stream ->
-                            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                             while (true) {
                                 val count = zip.read(buffer)
                                 if (count < 0) break
                                 stream.write(buffer, 0, count)
                                 counter.bytes += count
-                                require(counter.bytes <= MAX_BYTES) { "The zip exceeds KartPad's import limit." }
+                                counter.decompressedBytes += count
+                                require(counter.bytes <= MAX_BYTES && counter.decompressedBytes <= MAX_BYTES) {
+                                    "The zip exceeds KartPad's import limit."
+                                }
                             }
                         }
                         if (parts.size >= 2 && parts.takeLast(2) == listOf("sys", "main.dol")) {
@@ -321,8 +358,23 @@ internal object KartPadGameDataStorage {
      */
     internal fun incompleteFilesError(root: File): String? {
         val damaged = "The game data's file table (sys/fst.bin) is damaged. Import your game data again."
-        val fst = runCatching { File(root, "sys/fst.bin").readBytes() }
-            .getOrElse { return "KartPad could not read sys/fst.bin." }
+        val fstFile = File(root, "sys/fst.bin")
+        if (fstFile.length() > MAX_FST_BYTES) return damaged
+        val fst = runCatching {
+            fstFile.inputStream().use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buffer = ByteArray(64 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read < 0) break
+                    total += read
+                    if (total > MAX_FST_BYTES) return damaged
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray()
+            }
+        }.getOrElse { return "KartPad could not read sys/fst.bin." }
         fun be32(at: Int): Long = ((fst[at].toLong() and 0xff) shl 24) or ((fst[at + 1].toLong() and 0xff) shl 16) or
             ((fst[at + 2].toLong() and 0xff) shl 8) or (fst[at + 3].toLong() and 0xff)
         if (fst.size < 12) return damaged
@@ -346,6 +398,7 @@ internal object KartPadGameDataStorage {
             val path = directories.last().second + name
             val size = be32(index * 12 + 8)
             if ((word ushr 24) != 0L) {
+                if (directories.size > MAX_DEPTH) return damaged
                 directories.addLast(size to "$path/")
             } else {
                 listed += 1
@@ -467,7 +520,12 @@ internal object KartPadGameDataStorage {
         digest.digest().joinToString("") { "%02x".format(it) }
     }
 
-    private class CopyCounter(var entries: Int = 0, var bytes: Long = 0)
+    private class CopyCounter(
+        var entries: Int = 0,
+        var seenEntries: Int = 0,
+        var bytes: Long = 0,
+        var decompressedBytes: Long = 0,
+    )
 
     private data class TreeNode(
         val id: String,
@@ -507,7 +565,11 @@ internal object KartPadGameDataStorage {
             val result = mutableListOf<TreeNode>()
             resolver.query(uri, columns, null, null, null)?.use { cursor ->
                 while (cursor.moveToNext()) {
-                    result += TreeNode(cursor.getString(0), cursor.getString(1), cursor.getString(2))
+                    val id: String? = cursor.getString(0)
+                    val name: String? = cursor.getString(1)
+                    val mime: String? = cursor.getString(2)
+                    if (id == null || name == null || mime == null) continue
+                    result += TreeNode(id, name, mime)
                 }
             } ?: throw IllegalArgumentException("The selected folder could not be read.")
             return result

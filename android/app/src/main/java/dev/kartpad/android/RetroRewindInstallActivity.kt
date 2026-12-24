@@ -300,7 +300,7 @@ internal class RetroRewindInstallActivity : Activity() {
     private fun renderNotInstalled() {
         logState("not-installed")
         status.text = "Retro Rewind is not installed"
-        detail.text = "The download is about 1.84 GiB. Installation requires about 4.2 GiB free on shared app storage."
+        detail.text = "The download is about 1.92 GiB. Installation requires about 4.4 GiB free on shared app storage."
         progress.visibility = View.GONE
         primary.text = "Download official pack"
         primary.contentDescription = primary.text

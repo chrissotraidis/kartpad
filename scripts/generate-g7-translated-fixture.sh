@@ -13,7 +13,7 @@ mkdir -p "${output_root}"
 
 "${dotnet_bin}" run --project "${repo_root}/tools/FixtureDolGenerator/FixtureDolGenerator.csproj" \
   -c Release -- "${output_root}/fixture.dol"
-"${dotnet_bin}" build "${upstream}/translator/src/Translator.Cli/Translator.Cli.csproj" -c Release
+"${dotnet_bin}" build "${upstream}/translator/src/Translator.Cli/Translator.Cli.csproj" -c Release -p:NuGetAudit=false
 translator="${upstream}/translator/src/Translator.Cli/bin/Release/net8.0/Translator.Cli.dll"
 "${dotnet_bin}" "${translator}" translate-recursive 0x80001000 --project "${manifest}"
 

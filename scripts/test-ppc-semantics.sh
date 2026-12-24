@@ -48,6 +48,7 @@ cmp fixtures/g6/dolphin-estimates.txt build/dolphin-float-oracle.txt
 dotnet_bin=/opt/homebrew/opt/dotnet@8/bin/dotnet
 "$dotnet_bin" test \
   build/wiicompiled-fpscr/translator/tests/Translator.Tests/Translator.Tests.csproj \
+  -p:NuGetAudit=false \
   -c Release
 
 echo 'G6 PPC semantic differential: pass'

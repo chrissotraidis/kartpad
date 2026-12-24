@@ -25,9 +25,7 @@ NSInteger ClampedShakeSensitivity(NSInteger level) {
 }
 
 double WrappedAngle(double value) {
-  while (value > M_PI) value -= 2.0 * M_PI;
-  while (value < -M_PI) value += 2.0 * M_PI;
-  return value;
+  return std::remainder(value, 2.0 * M_PI);
 }
 
 }  // namespace
@@ -47,7 +45,8 @@ float KartPadMotionSteeringValue(const double angle, const double center,
                                  const float sensitivity,
                                  const BOOL inverted) noexcept {
   if (!std::isfinite(angle) || !std::isfinite(center)) return 0.0f;
-  const float boundedSensitivity = std::clamp(sensitivity, 0.5f, 2.0f);
+  const float boundedSensitivity =
+      std::isfinite(sensitivity) ? std::clamp(sensitivity, 0.5f, 2.0f) : 1.0f;
   const double delta = WrappedAngle(angle - center);
   constexpr double kDeadZone = 0.045;
   const double fullLock = 0.70 / boundedSensitivity;
@@ -92,6 +91,9 @@ KartPadShakeAction KartPadShakeActionForSample(
   std::atomic<double> _centerAngle;
   std::atomic<float> _steering;
   std::atomic_bool _calibrated;
+  std::atomic_bool _enabled;
+  std::atomic_bool _inverted;
+  std::atomic<float> _sensitivity;
   std::atomic_bool _shakeTricksEnabled;
   std::atomic_bool _shakeArmed;
   std::atomic<double> _lastShakeTimestamp;
@@ -123,6 +125,16 @@ KartPadShakeAction KartPadShakeActionForSample(
     _steering.store(0.0f);
     _calibrated.store(false);
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    _enabled.store([defaults boolForKey:kEnabledKey]);
+    _inverted.store([defaults boolForKey:kInvertedKey]);
+    if ([defaults objectForKey:kSensitivityKey] == nil) {
+      [defaults setFloat:1.0f forKey:kSensitivityKey];
+      _sensitivity.store(1.0f);
+    } else {
+      const float rawSensitivity = [defaults floatForKey:kSensitivityKey];
+      _sensitivity.store(std::isfinite(rawSensitivity)
+          ? std::clamp(rawSensitivity, 0.5f, 2.0f) : 1.0f);
+    }
     _shakeTricksEnabled.store([defaults boolForKey:kShakeTricksEnabledKey]);
     _shakeArmed.store(false);
     _lastShakeTimestamp.store(-1.0);
@@ -131,9 +143,6 @@ KartPadShakeAction KartPadShakeActionForSample(
         ? kDefaultShakeSensitivity
         : [defaults integerForKey:kShakeSensitivityKey];
     _shakeTrigger.store(KartPadShakeTriggerAcceleration(level));
-    if ([defaults objectForKey:kSensitivityKey] == nil) {
-      [defaults setFloat:1.0f forKey:kSensitivityKey];
-    }
   }
   return self;
 }
@@ -147,11 +156,12 @@ KartPadShakeAction KartPadShakeActionForSample(
 }
 
 - (BOOL)isEnabled {
-  return [NSUserDefaults.standardUserDefaults boolForKey:kEnabledKey];
+  return _enabled.load(std::memory_order_relaxed);
 }
 
 - (void)setEnabled:(BOOL)enabled {
   [NSUserDefaults.standardUserDefaults setBool:enabled forKey:kEnabledKey];
+  _enabled.store(enabled, std::memory_order_relaxed);
   if (enabled || self.shakeTricksEnabled) {
     [self start];
   } else {
@@ -162,22 +172,23 @@ KartPadShakeAction KartPadShakeActionForSample(
 }
 
 - (BOOL)isInverted {
-  return [NSUserDefaults.standardUserDefaults boolForKey:kInvertedKey];
+  return _inverted.load(std::memory_order_relaxed);
 }
 
 - (void)setInverted:(BOOL)inverted {
   [NSUserDefaults.standardUserDefaults setBool:inverted forKey:kInvertedKey];
+  _inverted.store(inverted, std::memory_order_relaxed);
 }
 
 - (float)sensitivity {
-  const float value = [NSUserDefaults.standardUserDefaults floatForKey:kSensitivityKey];
-  return std::clamp(value, 0.5f, 2.0f);
+  return _sensitivity.load(std::memory_order_relaxed);
 }
 
 - (void)setSensitivity:(float)sensitivity {
-  [NSUserDefaults.standardUserDefaults
-      setFloat:std::clamp(sensitivity, 0.5f, 2.0f)
-        forKey:kSensitivityKey];
+  const float clamped =
+      std::isfinite(sensitivity) ? std::clamp(sensitivity, 0.5f, 2.0f) : 1.0f;
+  [NSUserDefaults.standardUserDefaults setFloat:clamped forKey:kSensitivityKey];
+  _sensitivity.store(clamped, std::memory_order_relaxed);
 }
 
 - (BOOL)isShakeTricksEnabled {
@@ -288,6 +299,7 @@ KartPadShakeAction KartPadShakeActionForSample(
 - (void)stop {
 #if TARGET_OS_IOS
   [_motionManager stopDeviceMotionUpdates];
+  [_motionQueue waitUntilAllOperationsAreFinished];
 #endif
   _steering.store(0.0f, std::memory_order_relaxed);
   _calibrated.store(false, std::memory_order_relaxed);

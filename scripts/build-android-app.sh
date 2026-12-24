@@ -90,6 +90,23 @@ if [[ -n "$bundled_pack" ]]; then
   echo "Built-in game pack: $bundled_pack"
 fi
 
+# Dual-engine Android builds also bundle the WiiCompiled Beta graphics runtime
+# (libmain_wiicompiled.so). Callers may provide a prebuilt directory via
+# KARTPAD_ANDROID_WIICOMPILED_RUNTIME or ORG_GRADLE_PROJECT_kartpadWiiCompiledRuntime;
+# otherwise AAB builds compile it automatically when aurora-wiicompiled is present.
+wiicompiled_args=()
+wiicompiled_runtime="${KARTPAD_ANDROID_WIICOMPILED_RUNTIME:-${ORG_GRADLE_PROJECT_kartpadWiiCompiledRuntime:-}}"
+include_wiicompiled="${KARTPAD_ANDROID_INCLUDE_WIICOMPILED:-$([[ "$package_format" == aab ]] && echo 1 || echo 0)}"
+if [[ -z "$wiicompiled_runtime" && "$include_wiicompiled" == 1 && -f "$runtime_source/aurora-wiicompiled/CMakeLists.txt" ]]; then
+  wiicompiled_runtime="$stage/wiicompiled-runtime"
+  "$repo_root/scripts/build-android-wiicompiled-runtime.sh" \
+    "$runtime_source" "$wiicompiled_runtime" "$pack_fingerprint"
+fi
+if [[ -n "$wiicompiled_runtime" ]]; then
+  wiicompiled_args=(-PkartpadWiiCompiledRuntime="$wiicompiled_runtime")
+  echo "WiiCompiled Beta runtime: $wiicompiled_runtime"
+fi
+
 "$repo_root/android/gradlew" --project-dir "$repo_root/android" --no-daemon \
   -PkartpadGamePackApp=true \
   -PkartpadPackFingerprint="$pack_fingerprint" \
@@ -97,6 +114,7 @@ fi
   -PkartpadAndroidNativeTarget=KartPadDual \
   -PkartpadDiscIoJniRoot="$discio_jni_root" \
   ${bundled_args[@]+"${bundled_args[@]}"} \
+  ${wiicompiled_args[@]+"${wiicompiled_args[@]}"} \
   ":app:$package_task"
 
 [[ -f "$package_path" ]] || { echo "ERROR: Gradle did not produce $package_path" >&2; exit 1; }

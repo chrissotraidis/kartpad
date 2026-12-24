@@ -35,7 +35,12 @@ BOOL KartPadLoadUserCommonKey(NSError **error) {
   NSString *documents = NSSearchPathForDirectoriesInDomains(
       NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
   NSString *path = [documents stringByAppendingPathComponent:@"common-key.bin"];
-  NSData *data = [NSData dataWithContentsOfFile:path];
+  NSDictionary<NSFileAttributeKey, id> *attrs =
+      [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
+  NSData *data = (attrs != nil &&
+                  [attrs[NSFileType] isEqualToString:NSFileTypeRegular] &&
+                  [attrs fileSize] == 16)
+      ? [NSData dataWithContentsOfFile:path] : nil;
   if (data.length != 16) {
     if (error != nullptr) {
       *error = KartPadExtractionError(
@@ -58,6 +63,85 @@ void KartPadReportExtractionProgress(KartPadDiscExtractionProgress progress,
   dispatch_async(dispatch_get_main_queue(), ^{
     progress(status, std::clamp(fraction, 0.0, 1.0));
   });
+}
+
+constexpr unsigned kKartPadMaxDiscExportDepth = 64;
+constexpr u64 kKartPadMaxDiscExportEntries = 100'000;
+constexpr u64 kKartPadMaxDiscExportBytes = 8ULL * 1024 * 1024 * 1024;
+constexpr u64 kKartPadDiscExportReserveBytes = 64ULL * 1024 * 1024;
+
+struct CheckedExportContext {
+  u64 totalExpected = 1;
+  u64 entriesExported = 0;
+  u64 bytesExported = 0;
+  KartPadDiscExtractionProgress progress = nil;
+};
+
+bool IsValidDiscEntryName(const std::string& rawName) {
+  if (rawName.empty() || rawName.find('\0') != std::string::npos ||
+      rawName.find('/') != std::string::npos ||
+      rawName.find('\\') != std::string::npos) {
+    return false;
+  }
+  const fs::path name(rawName);
+  return !name.empty() && name != "." && name != ".." && name == name.filename();
+}
+
+// Dolphin's ExportDirectory logs individual failures but returns void and keeps
+// visiting entries. Use a checked recursive exporter mirroring Android's
+// ExportCheckedDirectory with depth, entry-count, and cumulative byte caps.
+bool ExportCheckedDirectory(const DiscIO::Volume& volume,
+                            const DiscIO::Partition& partition,
+                            const DiscIO::FileInfo& directory,
+                            const fs::path& destination,
+                            const std::string& relativePrefix,
+                            CheckedExportContext& ctx,
+                            unsigned depth = 0) {
+  if (depth > kKartPadMaxDiscExportDepth) return false;
+  std::error_code error;
+  fs::create_directories(destination, error);
+  if (error) return false;
+  for (const auto& entry : directory) {
+    if (ctx.entriesExported >= kKartPadMaxDiscExportEntries) return false;
+    const std::string rawName = entry.GetName();
+    if (!IsValidDiscEntryName(rawName)) return false;
+    ctx.entriesExported += 1;
+    const fs::path path = destination / fs::path(rawName);
+    const std::string relativePath = relativePrefix.empty()
+        ? rawName : (relativePrefix + "/" + rawName);
+    if (entry.IsDirectory()) {
+      if (!ExportCheckedDirectory(volume, partition, entry, path, relativePath,
+                                  ctx, depth + 1)) {
+        return false;
+      }
+    } else {
+      const u64 declaredSize = entry.GetSize();
+      if (declaredSize > kKartPadMaxDiscExportBytes ||
+          ctx.bytesExported > kKartPadMaxDiscExportBytes - declaredSize) {
+        return false;
+      }
+      if (!DiscIO::ExportFile(volume, partition, &entry, path.string())) {
+        return false;
+      }
+      std::error_code sizeError;
+      const u64 actualSize = fs::file_size(path, sizeError);
+      if (sizeError || actualSize > kKartPadMaxDiscExportBytes ||
+          ctx.bytesExported > kKartPadMaxDiscExportBytes - actualSize) {
+        return false;
+      }
+      ctx.bytesExported += actualSize;
+    }
+    if (ctx.progress != nil &&
+        (ctx.entriesExported == ctx.totalExpected || ctx.entriesExported % 16 == 0)) {
+      const double fraction = 0.10 + 0.85 *
+          static_cast<double>(ctx.entriesExported) /
+          static_cast<double>(ctx.totalExpected);
+      NSString *status = relativePath.empty()
+          ? @"Extracting game files" : @(relativePath.c_str());
+      KartPadReportExtractionProgress(ctx.progress, status, fraction);
+    }
+  }
+  return true;
 }
 
 }  // namespace
@@ -102,12 +186,43 @@ void KartPadReportExtractionProgress(KartPadDiscExtractionProgress progress,
     return NO;
   }
 
+  const auto& discRoot = filesystem->GetRoot();
+  const u64 entries = discRoot.GetTotalChildren();
+  const u64 bytes = discRoot.GetTotalSize();
+  if (entries > kKartPadMaxDiscExportEntries || bytes > kKartPadMaxDiscExportBytes) {
+    if (error != nullptr) {
+      *error = KartPadExtractionError(8, @"The disc exceeds KartPad's import limit.");
+    }
+    return NO;
+  }
+
   std::error_code filesystemError;
   const fs::path root = destination.fileSystemRepresentation;
   fs::create_directories(root / "files", filesystemError);
   if (filesystemError) {
     if (error != nullptr) {
       *error = KartPadExtractionError(4, @"Could not create the extraction directory.");
+    }
+    return NO;
+  }
+
+  const auto space = fs::space(root, filesystemError);
+  if (filesystemError) {
+    if (error != nullptr) {
+      *error = KartPadExtractionError(9, @"Available game-data storage could not be checked.");
+    }
+    return NO;
+  }
+  const u64 required = bytes + kKartPadDiscExportReserveBytes + entries * 4096ULL;
+  if (space.available < required) {
+    const u64 missingMiB = (required - space.available + 1024ULL * 1024ULL - 1) /
+                           (1024ULL * 1024ULL);
+    if (error != nullptr) {
+      *error = KartPadExtractionError(
+          10, [NSString stringWithFormat:
+                  @"Not enough free storage to import this disc. Free at least %llu MiB more "
+                  @"and try again. Your existing game data and saves are unchanged.",
+                  static_cast<unsigned long long>(missingMiB)]);
     }
     return NO;
   }
@@ -120,26 +235,16 @@ void KartPadReportExtractionProgress(KartPadDiscExtractionProgress progress,
     return NO;
   }
 
-  const u64 total = std::max<u64>(1, filesystem->GetRoot().GetTotalChildren());
-  std::atomic<u64> completed{0};
+  CheckedExportContext ctx{};
+  ctx.totalExpected = std::max<u64>(1, entries);
+  ctx.progress = progress;
   KartPadReportExtractionProgress(progress, @"Extracting game files", 0.10);
-  DiscIO::ExportDirectory(
-      *volume, partition, filesystem->GetRoot(), true, "", (root / "files").string(),
-      [&completed, total, progress](const std::string &path) {
-        const u64 current = ++completed;
-        if (progress != nil && (current == total || current % 16 == 0)) {
-          const double fraction = 0.10 + 0.85 *
-              static_cast<double>(current) / static_cast<double>(total);
-          NSString *status = path.empty() ? @"Extracting game files" : @(path.c_str());
-          KartPadReportExtractionProgress(progress, status, fraction);
-        }
-        return false;
-      });
-
-  if (completed.load() != total ||
-      !fs::exists(root / "files" / "rel" / "StaticR.rel")) {
+  if (!ExportCheckedDirectory(*volume, partition, discRoot, root / "files", "", ctx) ||
+      !fs::is_regular_file(root / "files" / "rel" / "StaticR.rel")) {
     if (error != nullptr) {
-      *error = KartPadExtractionError(6, @"Game-file extraction was incomplete.");
+      *error = KartPadExtractionError(
+          6, @"Game-file extraction was incomplete. Check free storage and the selected disc image, "
+             @"then try again.");
     }
     return NO;
   }

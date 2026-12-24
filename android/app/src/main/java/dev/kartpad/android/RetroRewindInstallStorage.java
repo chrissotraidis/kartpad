@@ -133,6 +133,15 @@ final class RetroRewindInstallStorage {
         Path installed = support.resolve(INSTALLED_DIRECTORY);
         if (exists(installed)) {
             requireDirectory(installed, "Retro Rewind installed root is invalid");
+            // Clean up any leftover rollback directories from a prior interrupted update cleanup
+            // so gigabytes are not permanently leaked and multi-rollback ambiguity cannot accumulate.
+            for (Path staleRollback : rollbacks) {
+                try {
+                    deleteTree(staleRollback);
+                } catch (IOException ignored) {
+                    // Best-effort cleanup; active install remains valid.
+                }
+            }
         } else if (rollbacks.size() == 1) {
             atomicMove(rollbacks.get(0), installed);
         }
@@ -214,7 +223,11 @@ final class RetroRewindInstallStorage {
         }
 
         if (movedExisting) {
-            deleteTree(rollback);
+            try {
+                deleteTree(rollback);
+            } catch (IOException ignored) {
+                // Active install is already live; startup recovery will clean up the leftover rollback.
+            }
         }
     }
 

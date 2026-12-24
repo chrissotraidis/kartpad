@@ -106,7 +106,7 @@ internal object KartPadUpdateInstaller {
         info.signingInfo?.apkContentsSigners.orEmpty().map { it.toCharsString() }.toSet()
 
     /** Hands the verified APK to Android's installer; the result arrives as [ACTION_STATUS]. */
-    fun install(context: Context, apk: File) {
+    fun install(context: Context, apk: File, onSessionCreated: (Int) -> Unit = {}): Int {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -115,6 +115,7 @@ internal object KartPadUpdateInstaller {
             }
         }
         val sessionId = installer.createSession(params)
+        onSessionCreated(sessionId)
         installer.openSession(sessionId).use { session ->
             session.openWrite("KartPad.apk", 0, apk.length()).use { output ->
                 apk.inputStream().use { it.copyTo(output, 256 * 1024) }
@@ -125,6 +126,7 @@ internal object KartPadUpdateInstaller {
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0)
             session.commit(PendingIntent.getBroadcast(context, sessionId, status, flags).intentSender)
         }
+        return sessionId
     }
 
     private fun read(url: String, limit: Long): ByteArray {

@@ -69,8 +69,10 @@ Java_dev_kartpad_android_KartPadActivity_nativeEnableActivityRecreation(
 extern "C" JNIEXPORT void JNICALL
 Java_dev_kartpad_android_KartPadActivity_nativeApplySoundLevels(
     JNIEnv*, jobject, jfloat music, jfloat sounds) {
-  const float musicLevel = std::clamp(static_cast<float>(music), 0.0f, 1.0f);
-  const float soundsLevel = std::clamp(static_cast<float>(sounds), 0.0f, 1.0f);
+  const float rawMusic = static_cast<float>(music);
+  const float rawSounds = static_cast<float>(sounds);
+  const float musicLevel = std::isfinite(rawMusic) ? std::clamp(rawMusic, 0.0f, 1.0f) : 1.0f;
+  const float soundsLevel = std::isfinite(rawSounds) ? std::clamp(rawSounds, 0.0f, 1.0f) : 1.0f;
   AudioBackend::Instance().SetMuted(false);
   MusicAttenuation::SetMusicVolume(musicLevel);
   MusicAttenuation::SetSoundEffectsVolume(soundsLevel);
@@ -223,8 +225,14 @@ Java_dev_kartpad_android_KartPadActivity_nativeApplyControllerRumble(
       const jmethodID setActive = env->GetStaticMethodID(local, "setActive", "(Z)V");
       if (setActive != nullptr) {
         g_deviceRumbleSetActive.store(setActive, std::memory_order_release);
-        g_deviceRumbleClass.store(static_cast<jclass>(env->NewGlobalRef(local)),
-                                  std::memory_order_release);
+        auto globalRef = static_cast<jclass>(env->NewGlobalRef(local));
+        if (globalRef != nullptr) {
+          jclass expected = nullptr;
+          if (!g_deviceRumbleClass.compare_exchange_strong(
+                  expected, globalRef, std::memory_order_acq_rel, std::memory_order_acquire)) {
+            env->DeleteGlobalRef(globalRef);
+          }
+        }
       }
       env->DeleteLocalRef(local);
     }
@@ -234,11 +242,11 @@ Java_dev_kartpad_android_KartPadActivity_nativeApplyControllerRumble(
 }
 
 void kartpad::android::SetDeviceRumble(const bool active) noexcept {
-  if (g_deviceRumbleActive.exchange(active, std::memory_order_acq_rel) == active) return;
   const jclass target = g_deviceRumbleClass.load(std::memory_order_acquire);
   const jmethodID setActive = g_deviceRumbleSetActive.load(std::memory_order_acquire);
   auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
   if (target == nullptr || setActive == nullptr || env == nullptr) return;
+  if (g_deviceRumbleActive.exchange(active, std::memory_order_acq_rel) == active) return;
   env->CallStaticVoidMethod(target, setActive, active ? JNI_TRUE : JNI_FALSE);
   if (env->ExceptionCheck()) env->ExceptionClear();
 }

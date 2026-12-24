@@ -8,9 +8,15 @@ using kartpad::ghost::retro::TransferStorage;
 std::string Text(JNIEnv* env, jstring value) {
   Require(value != nullptr, "Missing Retro ghost selection");
   const auto type = env->GetObjectClass(value);
-  const auto method = type ? env->GetMethodID(type, "getBytes", "(Ljava/lang/String;)[B") : nullptr;
-  const auto encoding = env->NewStringUTF("UTF-8");
-  const auto bytes = method ? static_cast<jbyteArray>(env->CallObjectMethod(value, method, encoding)) : nullptr;
+  const auto method = (type && !env->ExceptionCheck())
+      ? env->GetMethodID(type, "getBytes", "(Ljava/lang/String;)[B")
+      : nullptr;
+  const auto encoding = (method && !env->ExceptionCheck())
+      ? env->NewStringUTF("UTF-8")
+      : nullptr;
+  const auto bytes = (method && encoding && !env->ExceptionCheck())
+      ? static_cast<jbyteArray>(env->CallObjectMethod(value, method, encoding))
+      : nullptr;
   if (encoding) env->DeleteLocalRef(encoding);
   if (type) env->DeleteLocalRef(type);
   Require(bytes != nullptr && !env->ExceptionCheck(), "Retro ghost selection could not be read");
@@ -42,9 +48,15 @@ jstring JavaText(JNIEnv* env, const std::string& text) {
   if (!bytes) return nullptr;
   env->SetByteArrayRegion(bytes, 0, text.size(), reinterpret_cast<const jbyte*>(text.data()));
   const auto type = env->FindClass("java/lang/String");
-  const auto constructor = type ? env->GetMethodID(type, "<init>", "([BLjava/lang/String;)V") : nullptr;
-  const auto encoding = env->NewStringUTF("UTF-8");
-  auto result = constructor ? static_cast<jstring>(env->NewObject(type, constructor, bytes, encoding)) : nullptr;
+  const auto constructor = (type && !env->ExceptionCheck())
+      ? env->GetMethodID(type, "<init>", "([BLjava/lang/String;)V")
+      : nullptr;
+  const auto encoding = (constructor && !env->ExceptionCheck())
+      ? env->NewStringUTF("UTF-8")
+      : nullptr;
+  auto result = (constructor && encoding && !env->ExceptionCheck())
+      ? static_cast<jstring>(env->NewObject(type, constructor, bytes, encoding))
+      : nullptr;
   env->DeleteLocalRef(bytes); if (encoding) env->DeleteLocalRef(encoding);
   if (type) env->DeleteLocalRef(type);
   return result;

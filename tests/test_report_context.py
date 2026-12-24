@@ -103,12 +103,16 @@ object KartPadTouchSettings {
  fun thermalAutoScale(context: android.content.Context) = false
 }
 object KartPadRendererDiagnostics { fun enabled(context: android.content.Context) = true }
-object KartPadNativeRuntime { fun engine(filesDir: java.io.File) = "classic" }
+object KartPadNativeRuntime {
+ fun engine(filesDir: java.io.File) = "classic"
+ fun activeEngine(filesDir: java.io.File) = "classic"
+}
 object KartPadGpuDriverSettings { fun reportState(context: android.content.Context): String = "system" }
 object KartPadTextureReplacements {
  data class Summary(val textures: Int)
  fun isEnabled(filesDir: java.io.File) = false
  fun summary(filesDir: java.io.File) = Summary(0)
+ fun cachedSummary(filesDir: java.io.File): Summary? = Summary(0)
 }
 object KartPadRetroRewindMods {
  data class State(val enabled: Boolean, val enabledCount: Int)

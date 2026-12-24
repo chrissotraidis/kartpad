@@ -122,8 +122,28 @@ internal object KartPadThermalScaler {
         }
     }
 
+    @Volatile private var lastHeadroomMs: Long = -10_000L
+    @Volatile private var lastHeadroomValue: Float = Float.NaN
+
+    internal fun sampleThermalHeadroom(power: PowerManager?): Float? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || power == null) return null
+        val elapsed = android.os.SystemClock.elapsedRealtime()
+        if (elapsed - lastHeadroomMs >= 10_000L) {
+            synchronized(this) {
+                if (elapsed - lastHeadroomMs >= 10_000L) {
+                    lastHeadroomMs = elapsed
+                    val value = runCatching { power.getThermalHeadroom(0) }.getOrNull()
+                    lastHeadroomValue = if (value != null && value.isFinite()) value else Float.NaN
+                }
+            }
+        }
+        return lastHeadroomValue.takeIf { it.isFinite() }
+    }
+
     @Synchronized
     internal fun resetForTest() {
+        lastHeadroomMs = -10_000L
+        lastHeadroomValue = Float.NaN
         enabled = false
         step = 0
         coolSamples = 0
@@ -182,24 +202,35 @@ internal class KartPadThermalMonitor(
     private val onThermalNotice: (String) -> Unit = {},
 ) {
     private val powerManager = context.getSystemService(PowerManager::class.java)
-    private val handler = Handler(Looper.getMainLooper())
-    private var running = false
-    private var polling = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var workerThread: android.os.HandlerThread? = null
+    @Volatile private var workerHandler: Handler? = null
+    @Volatile private var running = false
+    @Volatile private var polling = false
+    @Volatile private var pollGeneration = 0L
+    private var activeTick: Runnable? = null
     private var statusListener: PowerManager.OnThermalStatusChangedListener? = null
 
-    private val tick = object : Runnable {
-        override fun run() {
-            if (!running || !polling) return
-            sample()
-            handler.postDelayed(this, KartPadThermalScaler.POLL_INTERVAL_MS)
+    private fun scheduleTick(handler: Handler, generation: Long) {
+        val runnable = object : Runnable {
+            override fun run() {
+                if (!running || !polling || pollGeneration != generation) return
+                sample()
+                if (!running || !polling || pollGeneration != generation) return
+                handler.postDelayed(this, KartPadThermalScaler.POLL_INTERVAL_MS)
+            }
         }
+        activeTick = runnable
+        handler.postDelayed(runnable, KartPadThermalScaler.POLL_INTERVAL_MS)
     }
 
     private fun sample() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         if (!KartPadThermalScaler.isEnabled()) return
         val manager = powerManager ?: return
-        val headroom = runCatching { manager.getThermalHeadroom(0) }.getOrNull() ?: return
+        // Share the process-wide 10 s headroom sample with KartPadRuntimeHealth so we never
+        // collide with Android's 10 s ThermalManagerService rate limit or block the UI thread.
+        val headroom = KartPadThermalScaler.sampleThermalHeadroom(manager) ?: return
         val previousFactor = KartPadThermalScaler.currentFactor()
         if (KartPadThermalScaler.recordHeadroom(headroom)) {
             val nextFactor = KartPadThermalScaler.currentFactor()
@@ -207,14 +238,15 @@ internal class KartPadThermalMonitor(
                 "KartPadThermal",
                 "thermal factor=$nextFactor headroom=$headroom",
             )
-            onFactorChanged()
-            if (nextFactor < previousFactor) {
+            val noticeMsg = if (nextFactor < previousFactor) {
                 val pct = (nextFactor * 100f).roundToInt()
                 KartPadThermalNotice.messageForScaleStepDown(pct, android.os.SystemClock.elapsedRealtime())
-                    ?.let { msg ->
-                        Log.i("KartPadThermal", "notice_shown=scale_step factor_pct=$pct")
-                        onThermalNotice(msg)
-                    }
+                    ?.also { Log.i("KartPadThermal", "notice_shown=scale_step factor_pct=$pct") }
+            } else null
+            mainHandler.post {
+                if (!running) return@post
+                onFactorChanged()
+                if (noticeMsg != null) onThermalNotice(noticeMsg)
             }
         }
     }
@@ -231,17 +263,32 @@ internal class KartPadThermalMonitor(
         val wantPoll = running && KartPadThermalScaler.isEnabled() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         if (wantPoll && !polling) {
             polling = true
-            handler.postDelayed(tick, KartPadThermalScaler.POLL_INTERVAL_MS)
+            val generation = ++pollGeneration
+            val thread = workerThread ?: android.os.HandlerThread("KartPadThermal").also {
+                it.start()
+                workerThread = it
+                workerHandler = Handler(it.looper)
+            }
+            val handler = workerHandler ?: Handler(thread.looper).also { workerHandler = it }
+            scheduleTick(handler, generation)
         } else if (!wantPoll && polling) {
             polling = false
-            handler.removeCallbacks(tick)
+            pollGeneration++
+            activeTick?.let { workerHandler?.removeCallbacks(it) }
+            activeTick = null
         }
     }
 
     fun stop() {
         running = false
         polling = false
-        handler.removeCallbacks(tick)
+        pollGeneration++
+        activeTick?.let { workerHandler?.removeCallbacks(it) }
+        activeTick = null
+        workerHandler = null
+        workerThread?.quitSafely()
+        workerThread = null
+        mainHandler.removeCallbacksAndMessages(null)
         unregisterStatusListener()
     }
 
@@ -259,7 +306,7 @@ internal class KartPadThermalMonitor(
                 nowMs = android.os.SystemClock.elapsedRealtime(),
             ) ?: return@OnThermalStatusChangedListener
             Log.i("KartPadThermal", "thermal_status=$status notice_shown=status scaling=$scalingEnabled")
-            handler.post {
+            mainHandler.post {
                 if (running) onThermalNotice(message)
             }
         }

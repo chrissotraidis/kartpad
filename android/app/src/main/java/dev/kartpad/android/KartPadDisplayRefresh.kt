@@ -25,10 +25,25 @@ internal object KartPadDisplayRefresh {
     )
 
     @Volatile
+    private var lastWindowIdentity: Int? = null
+
+    @Volatile
+    private var lastDisplayKey: String? = null
+
+    @Volatile
     private var lastModeId: Int? = null
 
     @Volatile
+    private var lastModeHz: Int = 0
+
+    @Volatile
+    private var lastTargetFps: Int = 0
+
+    @Volatile
     private var lastSustained: Boolean? = null
+
+    @Volatile
+    private var lastSustainedUnsupported: Boolean = false
 
     @Volatile
     private var lastSummary: String = "unapplied"
@@ -56,8 +71,13 @@ internal object KartPadDisplayRefresh {
     fun reportState(): String = lastSummary
 
     internal fun resetForTest() {
+        lastWindowIdentity = null
+        lastDisplayKey = null
         lastModeId = null
+        lastModeHz = 0
+        lastTargetFps = 0
         lastSustained = null
+        lastSustainedUnsupported = false
         lastSummary = "unapplied"
     }
 
@@ -68,18 +88,38 @@ internal object KartPadDisplayRefresh {
         sustainedPerformance: Boolean,
     ) {
         val window = activity.window ?: return
-        var sustainedState = if (sustainedPerformance) "on" else "off"
-        if (lastSustained != sustainedPerformance) {
-            lastSustained = sustainedPerformance
-            runCatching {
-                window.setSustainedPerformanceMode(sustainedPerformance)
-            }.onFailure { error ->
-                sustainedState = "unsupported"
-                Log.w(TAG, "setSustainedPerformanceMode($sustainedPerformance) failed: ${error.message}")
-            }
+        val windowIdentity = System.identityHashCode(window)
+        if (lastWindowIdentity != windowIdentity) {
+            lastWindowIdentity = windowIdentity
+            lastDisplayKey = null
+            lastModeId = null
+            lastModeHz = 0
+            lastTargetFps = 0
+            lastSustained = null
+            lastSustainedUnsupported = false
         }
 
-        val modePart = if (!matchDisplayRefresh) {
+        if (lastSustained != sustainedPerformance) {
+            val shouldInvokePowerHal = sustainedPerformance || lastSustained == true
+            lastSustained = sustainedPerformance
+            lastSustainedUnsupported = false
+            if (shouldInvokePowerHal) {
+                runCatching {
+                    window.setSustainedPerformanceMode(sustainedPerformance)
+                }.onFailure { error ->
+                    lastSustainedUnsupported = true
+                    Log.w(TAG, "setSustainedPerformanceMode($sustainedPerformance) failed: ${error.message}")
+                }
+            }
+        }
+        val sustainedState = when {
+            lastSustainedUnsupported -> "unsupported"
+            sustainedPerformance -> "on"
+            else -> "off"
+        }
+
+        val requestMode = matchDisplayRefresh || activeFrameInterpolationFps >= 120
+        val modePart = if (!requestMode) {
             if (lastModeId != 0) {
                 runCatching {
                     val attrs = window.attributes
@@ -89,11 +129,16 @@ internal object KartPadDisplayRefresh {
                         window.attributes = attrs
                     }
                     lastModeId = 0
+                    lastModeHz = 0
+                    lastTargetFps = 0
+                    lastDisplayKey = null
                 }
             }
             "system"
         } else {
             val target = targetFps(activeFrameInterpolationFps)
+            var currentDisplayKey: String? = null
+            var reusedCachedMode = false
             val chosen = runCatching {
                 @Suppress("DEPRECATION")
                 val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -102,21 +147,36 @@ internal object KartPadDisplayRefresh {
                     activity.windowManager.defaultDisplay
                 }
                 val current = display?.mode ?: return@runCatching null
+                // Foldable cover/inner panels can reuse numeric modeId=1 on different displays
+                // without recreating the Activity; include displayId + physical dimensions (#637).
+                currentDisplayKey = "${display.displayId}:${current.physicalWidth}x${current.physicalHeight}"
+                val cachedModeId = lastModeId
+                if (cachedModeId != null && cachedModeId != 0 &&
+                    lastDisplayKey == currentDisplayKey && lastTargetFps == target
+                ) {
+                    reusedCachedMode = true
+                    return@runCatching null
+                }
                 val supported = display.supportedModes.map {
                     ModeInfo(it.modeId, it.physicalWidth, it.physicalHeight, it.refreshRate)
                 }
                 pickMode(current.physicalWidth, current.physicalHeight, target, supported)
             }.getOrNull()
 
-            if (chosen != null) {
-                if (lastModeId != chosen.modeId) {
+            if (reusedCachedMode) {
+                "${lastModeHz}Hz(mode=${lastModeId})"
+            } else if (chosen != null) {
+                if (lastModeId != chosen.modeId || lastDisplayKey != currentDisplayKey || lastTargetFps != target) {
                     runCatching {
                         val attrs = window.attributes
                         attrs.preferredDisplayModeId = chosen.modeId
                         attrs.preferredRefreshRate = chosen.refreshRate
                         window.attributes = attrs
                         lastModeId = chosen.modeId
-                        Log.i(TAG, "preferredDisplayModeId=${chosen.modeId} hz=${chosen.refreshRate} target=${target}")
+                        lastModeHz = chosen.refreshRate.toInt()
+                        lastTargetFps = target
+                        lastDisplayKey = currentDisplayKey
+                        Log.i(TAG, "preferredDisplayModeId=${chosen.modeId} hz=${chosen.refreshRate} target=${target} display=$currentDisplayKey")
                     }.onFailure { error ->
                         Log.w(TAG, "preferredDisplayModeId failed: ${error.message}")
                     }

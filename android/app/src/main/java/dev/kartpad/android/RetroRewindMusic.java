@@ -23,6 +23,8 @@ import java.util.zip.ZipInputStream;
  */
 final class RetroRewindMusic {
     static final long MAX_TRACK_BYTES = 64L << 20;
+    static final int MAX_ZIP_ENTRIES = 4096;
+    static final long MAX_ZIP_TOTAL_BYTES = 2L * 1024L * 1024L * 1024L;
     private static final Pattern TRACK_NAME =
             Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.-]{0,79}\\.brstm", Pattern.CASE_INSENSITIVE);
     private static final byte[] MAGIC = {'R', 'S', 'T', 'M'};
@@ -71,17 +73,39 @@ final class RetroRewindMusic {
             }
             Path directory = prepareDirectory(filesDirectory);
             if (!zip) {
-                return writeTrack(directory, baseName(displayName), input)
+                return writeTrack(directory, baseName(displayName), input, null, 0L)
                         ? new Result(1, 0) : new Result(0, 1);
             }
             int added = 0;
             int skipped = 0;
-            ZipInputStream archive = new ZipInputStream(input);
-            for (ZipEntry entry; (entry = archive.getNextEntry()) != null; ) {
-                if (entry.isDirectory() || entry.getName().contains("__MACOSX")) continue;
-                String name = baseName(entry.getName());
-                if (!name.toLowerCase(Locale.ROOT).endsWith(".brstm")) continue;
-                if (writeTrack(directory, name, archive)) added += 1; else skipped += 1;
+            int seenEntries = 0;
+            long[] totalBytes = {0L};
+            try (ZipInputStream archive = new ZipInputStream(input)) {
+                for (ZipEntry entry; (entry = archive.getNextEntry()) != null; ) {
+                    seenEntries += 1;
+                    if (seenEntries > MAX_ZIP_ENTRIES) {
+                        throw new IOException("That ZIP contains too many files.");
+                    }
+                    if (entry.isDirectory()) {
+                        drainBounded(archive, totalBytes, MAX_ZIP_TOTAL_BYTES);
+                        continue;
+                    }
+                    if (entry.getName().contains("__MACOSX")) {
+                        drainBounded(archive, totalBytes, MAX_ZIP_TOTAL_BYTES);
+                        continue;
+                    }
+                    String name = baseName(entry.getName());
+                    if (!name.toLowerCase(Locale.ROOT).endsWith(".brstm")) {
+                        drainBounded(archive, totalBytes, MAX_ZIP_TOTAL_BYTES);
+                        continue;
+                    }
+                    if (writeTrack(directory, name, archive, totalBytes, MAX_ZIP_TOTAL_BYTES)) {
+                        added += 1;
+                    } else {
+                        drainBounded(archive, totalBytes, MAX_ZIP_TOTAL_BYTES);
+                        skipped += 1;
+                    }
+                }
             }
             if (added == 0 && skipped == 0) {
                 throw new IOException("That ZIP has no .brstm music files.");
@@ -125,8 +149,24 @@ final class RetroRewindMusic {
         return directory;
     }
 
+    private static void drainBounded(InputStream input, long[] cumulativeBytes, long cumulativeLimit)
+            throws IOException {
+        byte[] buffer = new byte[16 * 1024];
+        for (int read; (read = input.read(buffer)) >= 0; ) {
+            cumulativeBytes[0] += read;
+            if (cumulativeBytes[0] > cumulativeLimit) {
+                throw new IOException("That music ZIP exceeds KartPad's 2 GB import limit.");
+            }
+        }
+    }
+
     /** Writes through a temporary file; returns false for a name or file that isn't music. */
-    private static boolean writeTrack(Path directory, String name, InputStream input)
+    private static boolean writeTrack(
+            Path directory,
+            String name,
+            InputStream input,
+            long[] cumulativeBytes,
+            long cumulativeLimit)
             throws IOException {
         if (!TRACK_NAME.matcher(name).matches()) return false;
         Path temporary = directory.resolve(".import-" + UUID.randomUUID() + ".tmp");
@@ -136,6 +176,12 @@ final class RetroRewindMusic {
                 byte[] buffer = new byte[64 * 1024];
                 long total = 0;
                 for (int read; (read = input.read(buffer)) > 0; ) {
+                    if (cumulativeBytes != null) {
+                        cumulativeBytes[0] += read;
+                        if (cumulativeBytes[0] > cumulativeLimit) {
+                            throw new IOException("That music ZIP exceeds KartPad's 2 GB import limit.");
+                        }
+                    }
                     if (total < MAGIC.length) {
                         for (int index = 0; index < read && total + index < MAGIC.length; index++) {
                             if (buffer[index] != MAGIC[(int) total + index]) return false;

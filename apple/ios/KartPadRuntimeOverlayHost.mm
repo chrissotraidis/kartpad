@@ -22,6 +22,7 @@
 #include "runtime_config.h"
 #include "kartpad/graphics/bloom_setting.hpp"
 
+#import <AVFoundation/AVFoundation.h>
 #import <SDL3/SDL_properties.h>
 #import <SDL3/SDL_video.h>
 #import <CommonCrypto/CommonDigest.h>
@@ -48,6 +49,11 @@ extern "C" void RuntimeSetLowDetailComputerKarts(bool enabled) noexcept;
 extern "C" void aurora_set_frame_interpolation_fps(uint32_t targetFps);
 extern "C" void aurora_set_skip_unready_pipelines(bool enabled);
 extern "C" void aurora_set_disable_copy_filter(bool disabled);
+// Weak-linked audio session hooks implemented in iOS audio_backend.cpp (#633);
+// weak default definitions allow standalone ObjC test harnesses to link cleanly,
+// while the strong C definitions in audio_backend.cpp override them in the app.
+extern "C" __attribute__((weak)) void KartPadIosAudioHandleInterruption(int began);
+extern "C" __attribute__((weak)) void KartPadIosAudioHandleRouteChange(void) {}
 static NSString *const kKartPadThirtyFpsRacesKey = @"KartPadThirtyFpsRaces";
 static NSString *const kKartPadSimplerComputerKartsKey = @"KartPadSimplerComputerKarts";
 static NSString *const kKartPadFrameInterpolationFpsKey = @"KartPadFrameInterpolationFps";
@@ -224,6 +230,7 @@ static BOOL KartPadActive120FpsRacesEnabled() {
 - (void)handleWillResignActive:(NSNotification *)notification {
   (void)notification;
   [NSUserDefaults.standardUserDefaults setBool:NO forKey:kKartPadFrameInterpolationArmedKey];
+  [NSUserDefaults.standardUserDefaults synchronize];
   [self setActive120Hz:NO];
 }
 - (void)handleDidBecomeActive:(NSNotification *)notification {
@@ -241,7 +248,9 @@ static BOOL KartPadActive120FpsRacesEnabled() {
       return;
     }
     if (self.displayLink != nil) return;
-    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+    UIWindowScene *primaryScene = KartPadPrimaryApplicationWindowScene();
+    UIScreen *targetScreen = primaryScene.screen ?: UIScreen.mainScreen;
+    CADisplayLink *link = [targetScreen displayLinkWithTarget:self selector:@selector(tick:)];
     if (@available(iOS 15.0, *)) {
       link.preferredFrameRateRange = CAFrameRateRangeMake(80.0f, 120.0f, 120.0f);
     } else {
@@ -263,6 +272,9 @@ static void KartPadApplyPerformanceSettings() {
     [defaults setInteger:0 forKey:kKartPadFrameInterpolationFpsKey];
   }
   BOOL want120 = KartPadActive120FpsRacesEnabled();
+  if (!want120 && [defaults boolForKey:kKartPadFrameInterpolationArmedKey]) {
+    [defaults setBool:NO forKey:kKartPadFrameInterpolationArmedKey];
+  }
   RuntimeSetThirtyFpsRaces(thirtyFps);
   RuntimeSetLowDetailComputerKarts(simplerKarts);
   aurora_set_frame_interpolation_fps(want120 ? 120u : 0u);
@@ -282,8 +294,10 @@ static void KartPadReconcile120FpsStartupGuard() {
   }
   if (KartPadActive120FpsRacesEnabled()) {
     [defaults setBool:YES forKey:kKartPadFrameInterpolationArmedKey];
+    [defaults synchronize];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
       [NSUserDefaults.standardUserDefaults setBool:NO forKey:kKartPadFrameInterpolationArmedKey];
+      [NSUserDefaults.standardUserDefaults synchronize];
     });
   }
 }
@@ -639,9 +653,20 @@ NSString *KartPadValidateExtractedRoot(NSString *root, NSError **error) {
     }
   }
 
-  NSData *boot = [NSData dataWithContentsOfFile:
-      [root stringByAppendingPathComponent:@"sys/boot.bin"] options:0 error:error];
+  NSString *bootPath = [root stringByAppendingPathComponent:@"sys/boot.bin"];
+  NSFileHandle *bootHandle = [NSFileHandle fileHandleForReadingAtPath:bootPath];
+  if (bootHandle == nil) {
+    return @"KartPad could not read sys/boot.bin.";
+  }
+  NSData *boot = nil;
+  NSError *bootReadError = nil;
+  @try {
+    boot = [bootHandle readDataUpToLength:0x21 error:&bootReadError];
+  } @finally {
+    [bootHandle closeFile];
+  }
   if (boot == nil) {
+    if (error != nullptr && bootReadError != nil) *error = bootReadError;
     return @"KartPad could not read sys/boot.bin.";
   }
   if (boot.length < 0x20) {
@@ -843,6 +868,151 @@ BOOL KartPadInstalledGameDataIsValid() {
   return YES;
 }
 
+constexpr NSUInteger kKartPadMaxCopyDepth = 64;
+constexpr uint64_t kKartPadMaxCopyEntries = 100000ULL;
+constexpr uint64_t kKartPadMaxCopyBytes = 8ULL * 1024ULL * 1024ULL * 1024ULL;
+
+BOOL KartPadCopyExtractedTreeRecursive(NSFileManager *files,
+                                       NSString *sourceDir,
+                                       NSString *destDir,
+                                       NSString *stagingPrefix,
+                                       NSUInteger depth,
+                                       uint64_t *copiedEntries,
+                                       uint64_t *copiedBytes,
+                                       NSError **error) {
+  if (depth > kKartPadMaxCopyDepth) {
+    if (error != nullptr) {
+      *error = KartPadGameDataError(6, @"The selected game data folder nests too deeply.");
+    }
+    return NO;
+  }
+  NSString *canonicalDest = [NSURL fileURLWithPath:destDir].standardizedURL.path;
+  if (depth > 0 && (canonicalDest == nil || ![canonicalDest hasPrefix:stagingPrefix])) {
+    if (error != nullptr) {
+      *error = KartPadGameDataError(6, @"The selected game data folder contains an unsafe path.");
+    }
+    return NO;
+  }
+  if (![files createDirectoryAtPath:destDir withIntermediateDirectories:NO
+                         attributes:nil error:error]) {
+    return NO;
+  }
+  NSArray<NSString *> *entries = [files contentsOfDirectoryAtPath:sourceDir error:error];
+  if (entries == nil) return NO;
+  const unichar nul = 0;
+  NSString *nulStr = [NSString stringWithCharacters:&nul length:1];
+  NSError *loopError = nil;
+  BOOL failed = NO;
+  for (NSString *entry in entries) {
+    @autoreleasepool {
+      if (*copiedEntries >= kKartPadMaxCopyEntries) {
+        loopError = KartPadGameDataError(6, @"The selected game data folder exceeds KartPad's file-count limit.");
+        failed = YES;
+      } else if (entry.length == 0 || [entry isEqualToString:@"."] || [entry isEqualToString:@".."] ||
+                 [entry containsString:@"/"] || [entry containsString:@"\\"] ||
+                 [entry rangeOfString:nulStr].location != NSNotFound) {
+        loopError = KartPadGameDataError(6, @"The selected game data folder contains an unsafe filename.");
+        failed = YES;
+      } else {
+        *copiedEntries += 1;
+        NSString *srcPath = [sourceDir stringByAppendingPathComponent:entry];
+        NSString *dstPath = [destDir stringByAppendingPathComponent:entry];
+        NSString *canonicalDstPath = [NSURL fileURLWithPath:dstPath].standardizedURL.path;
+        if (canonicalDstPath == nil || ![canonicalDstPath hasPrefix:stagingPrefix]) {
+          loopError = KartPadGameDataError(6, @"The selected game data folder contains an unsafe path.");
+          failed = YES;
+        } else {
+          NSURL *srcURL = [NSURL fileURLWithPath:srcPath];
+          NSNumber *isSymlink = nil;
+          [srcURL getResourceValue:&isSymlink forKey:NSURLIsSymbolicLinkKey error:nil];
+          NSError *itemError = nil;
+          NSDictionary<NSFileAttributeKey, id> *attrs =
+              [files attributesOfItemAtPath:srcPath error:&itemError];
+          if (attrs == nil) {
+            loopError = itemError;
+            failed = YES;
+          } else {
+            NSString *fileType = attrs[NSFileType];
+            if (isSymlink.boolValue || [fileType isEqualToString:NSFileTypeSymbolicLink]) {
+              loopError = KartPadGameDataError(6, @"Symbolic links are not permitted in imported game data.");
+              failed = YES;
+            } else if ([fileType isEqualToString:NSFileTypeDirectory]) {
+              if (!KartPadCopyExtractedTreeRecursive(files, srcPath, dstPath, stagingPrefix,
+                                                     depth + 1, copiedEntries, copiedBytes, &itemError)) {
+                loopError = itemError;
+                failed = YES;
+              }
+            } else if ([fileType isEqualToString:NSFileTypeRegular]) {
+              const uint64_t size = [attrs fileSize];
+              if (size > kKartPadMaxCopyBytes || *copiedBytes > kKartPadMaxCopyBytes - size) {
+                loopError = KartPadGameDataError(6, @"The selected game data folder exceeds KartPad's size limit.");
+                failed = YES;
+              } else if (![files copyItemAtPath:srcPath toPath:dstPath error:&itemError]) {
+                loopError = itemError;
+                failed = YES;
+              } else {
+                *copiedBytes += size;
+              }
+            } else {
+              loopError = KartPadGameDataError(6, @"Unsupported special file in imported game data.");
+              failed = YES;
+            }
+          }
+        }
+      }
+    }
+    if (failed) {
+      if (error != nullptr) *error = loopError;
+      return NO;
+    }
+  }
+  return YES;
+}
+
+BOOL KartPadCopyExtractedTree(NSFileManager *files, NSString *sourceRoot,
+                              NSString *staging, NSError **error) {
+  NSURL *rootURL = [NSURL fileURLWithPath:sourceRoot];
+  NSNumber *rootSymlink = nil;
+  [rootURL getResourceValue:&rootSymlink forKey:NSURLIsSymbolicLinkKey error:nil];
+  NSDictionary<NSFileAttributeKey, id> *rootAttrs =
+      [files attributesOfItemAtPath:sourceRoot error:error];
+  if (rootAttrs == nil) return NO;
+  if (rootSymlink.boolValue || ![rootAttrs[NSFileType] isEqualToString:NSFileTypeDirectory]) {
+    if (error != nullptr) {
+      *error = KartPadGameDataError(6, @"The selected game data root must be a regular folder.");
+    }
+    return NO;
+  }
+  NSString *standardizedStaging = [NSURL fileURLWithPath:staging].standardizedURL.path;
+  if (standardizedStaging == nil) {
+    if (error != nullptr) {
+      *error = KartPadGameDataError(6, @"The game data staging path is invalid.");
+    }
+    return NO;
+  }
+  NSString *stagingPrefix = [standardizedStaging hasSuffix:@"/"]
+      ? standardizedStaging
+      : [standardizedStaging stringByAppendingString:@"/"];
+  uint64_t copiedEntries = 0;
+  uint64_t copiedBytes = 0;
+  return KartPadCopyExtractedTreeRecursive(files, sourceRoot, staging, stagingPrefix,
+                                           0, &copiedEntries, &copiedBytes, error);
+}
+
+}  // namespace
+
+@interface KartPadBoundedTreeCopier : NSObject
++ (BOOL)copyItemAtPath:(NSString *)sourceRoot toPath:(NSString *)staging error:(NSError **)error;
+@end
+
+@implementation KartPadBoundedTreeCopier
++ (BOOL)copyItemAtPath:(NSString *)sourceRoot toPath:(NSString *)staging error:(NSError **)error {
+  return KartPadCopyExtractedTree(NSFileManager.defaultManager, sourceRoot, staging, error);
+}
+@end
+
+namespace {
+
 NSError *KartPadPerformGameDataImport(NSURL *url,
                                       KartPadDiscExtractionProgress progress) {
   BOOL securityScoped = [url startAccessingSecurityScopedResource];
@@ -871,7 +1041,7 @@ NSError *KartPadPerformGameDataImport(NSURL *url,
           workError = KartPadGameDataError(1, validationError);
         }
         if (workError == nil) {
-          [files copyItemAtPath:sourceRoot toPath:staging error:&workError];
+          [KartPadBoundedTreeCopier copyItemAtPath:sourceRoot toPath:staging error:&workError];
         }
       }
     }];
@@ -1466,6 +1636,7 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
 @property(nonatomic, assign) BOOL receivedRetroDownload;
 @property(nonatomic, assign) BOOL retroVersionChecked;
 @property(nonatomic, assign) BOOL gamePackReady;
+@property(nonatomic, assign) BOOL checkingSelectedMode;
 @property(nonatomic, assign) NSInteger lastRetroDownloadPercent;
 - (BOOL)run;
 - (void)showOptions;
@@ -1474,7 +1645,8 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
 - (void)presentGameDataFolderPicker;
 - (void)showRetroRewindOptions;
 - (void)checkRetroRewindVersionAndContinue;
-- (void)showRetroVersionCheckFailure:(NSString *)detail;
+- (void)showRetroVersionCheckFailure:(NSString *)detail
+                      installedValid:(BOOL)installedValid;
 - (void)showKartPadUpdateRequiredForRetroVersion:(NSString *)latest;
 @end
 
@@ -1502,7 +1674,8 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
   [self.root presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)showRetroVersionCheckFailure:(NSString *)detail {
+- (void)showRetroVersionCheckFailure:(NSString *)detail
+                      installedValid:(BOOL)installedValid {
   UIAlertController *alert = [UIAlertController
       alertControllerWithTitle:@"Could Not Check for Updates"
                        message:detail
@@ -1517,7 +1690,7 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
       [self checkRetroRewindVersionAndContinue];
     });
   }]];
-  if (KartPadInstalledRetroRewindIsValid()) {
+  if (installedValid) {
     [alert addAction:[UIAlertAction actionWithTitle:@"Launch Installed Version"
                                                style:UIAlertActionStyleDefault
                                              handler:^(UIAlertAction *action) {
@@ -1578,6 +1751,10 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
         ? (NSHTTPURLResponse *)response : nil;
     NSString *latest = error == nil && http.statusCode == 200
         ? KartPadLatestRetroVersionFromManifest(data) : nil;
+    // Validate installed Retro Rewind off the main thread so a slow cold check
+    // never blocks UIKit if the version feed fails.
+    const BOOL installedRetroValid =
+        latest == nil ? KartPadInstalledRetroRewindIsValid() : NO;
     dispatch_async(dispatch_get_main_queue(), ^{
       KartPadFirstLaunchHost *strongSelf = weakSelf;
       if (strongSelf == nil) return;
@@ -1586,7 +1763,8 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
         if (latest == nil) {
           NSString *detail = error.localizedDescription ?:
               @"The official Retro Rewind version feed returned an invalid response. Online play requires the current release.";
-          [strongSelf showRetroVersionCheckFailure:detail];
+          [strongSelf showRetroVersionCheckFailure:detail
+                                    installedValid:installedRetroValid];
           return;
         }
         NSString *supported = KartPadRetroRewindInstaller.requiredVersion;
@@ -1604,25 +1782,48 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
 }
 
 - (void)completeSelectedMode {
+  if (self.checkingSelectedMode) {
+    return;
+  }
   if (!self.gamePackReady) {
     [self showGamePackRequired];
     return;
   }
-  if (!KartPadInstalledGameDataIsValid()) {
-    [self showOptions];
-    return;
-  }
-  if (self.selectedRetroRewind && !self.retroVersionChecked) {
-    [self checkRetroRewindVersionAndContinue];
-    return;
-  }
-  if (self.selectedRetroRewind && !KartPadInstalledRetroRewindIsValid()) {
-    [self showRetroRewindOptions];
-    return;
-  }
-  gKartPadRetroRewindSelected = self.selectedRetroRewind;
-  self.succeeded = YES;
-  self.finished = YES;
+  self.checkingSelectedMode = YES;
+  self.root.view.userInteractionEnabled = NO;
+  const BOOL selectedRetro = self.selectedRetroRewind;
+  const BOOL retroVersionChecked = self.retroVersionChecked;
+  __weak KartPadFirstLaunchHost *weakSelf = self;
+  dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    const BOOL gameDataValid = KartPadInstalledGameDataIsValid();
+    const BOOL retroValid =
+        (gameDataValid && selectedRetro && retroVersionChecked)
+            ? KartPadInstalledRetroRewindIsValid()
+            : NO;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      KartPadFirstLaunchHost *strongSelf = weakSelf;
+      if (strongSelf == nil) return;
+      strongSelf.checkingSelectedMode = NO;
+      strongSelf.root.view.userInteractionEnabled = YES;
+      if (!gameDataValid) {
+        strongSelf.root.gameDataReady = NO;
+        [strongSelf showOptions];
+        return;
+      }
+      strongSelf.root.gameDataReady = YES;
+      if (selectedRetro && !retroVersionChecked) {
+        [strongSelf checkRetroRewindVersionAndContinue];
+        return;
+      }
+      if (selectedRetro && !retroValid) {
+        [strongSelf showRetroRewindOptions];
+        return;
+      }
+      gKartPadRetroRewindSelected = selectedRetro;
+      strongSelf.succeeded = YES;
+      strongSelf.finished = YES;
+    });
+  });
 }
 
 - (void)installRetroRewindArchive:(NSURL *)archiveURL
@@ -1764,9 +1965,8 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
  totalBytesWritten:(int64_t)totalBytesWritten
  totalBytesExpectedToWrite:(int64_t)totalBytesExpectedToWrite {
   (void)session;
-  (void)downloadTask;
   (void)bytesWritten;
-  if (self.retroProgressAlert == nil) return;
+  if (downloadTask != self.retroDownloadTask || self.retroProgressAlert == nil) return;
   const int64_t expected = totalBytesExpectedToWrite > 0
       ? totalBytesExpectedToWrite
       : (int64_t)KartPadRetroRewindInstaller.officialArchiveBytes;
@@ -1784,7 +1984,24 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
       downloadTask:(NSURLSessionDownloadTask *)downloadTask
  didFinishDownloadingToURL:(NSURL *)location {
   (void)session;
-  (void)downloadTask;
+  if (downloadTask != self.retroDownloadTask || self.retroProgressAlert == nil) {
+    return;
+  }
+  NSHTTPURLResponse *http = [downloadTask.response isKindOfClass:NSHTTPURLResponse.class]
+      ? (NSHTTPURLResponse *)downloadTask.response : nil;
+  if (http != nil && http.statusCode != 200) {
+    self.receivedRetroDownload = YES;
+    const NSInteger code = http.statusCode;
+    [self.retroProgressAlert dismissViewControllerAnimated:YES completion:^{
+      self.retroProgressAlert = nil;
+      [self showMessage:@"Retro Rewind Download Failed"
+                 detail:[NSString stringWithFormat:@"The download server returned HTTP %ld.", (long)code]
+             completion:^{
+        [self showRetroRewindOptions];
+      }];
+    }];
+    return;
+  }
   NSString *temporaryName = [NSString stringWithFormat:
       @"KartPad-RetroRewind-%@-%@.zip",
       KartPadRetroRewindInstaller.requiredVersion, NSUUID.UUID.UUIDString];
@@ -1811,8 +2028,8 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
  didCompleteWithError:(NSError *)error {
-  (void)task;
   [session finishTasksAndInvalidate];
+  if (task != self.retroDownloadTask) return;
   self.retroDownloadTask = nil;
   self.retroDownloadSession = nil;
   if (error == nil || self.receivedRetroDownload ||
@@ -1855,6 +2072,7 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
             }];
             return;
           }
+          strongSelf.root.gameDataReady = YES;
           [strongSelf completeSelectedMode];
         });
       });
@@ -2109,10 +2327,11 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
       [strongSelf showGamePackRequired];
       return;
     }
-    if (!gameDataReady) {
+    if (!KartPadInstalledGameDataIsValid()) {
       [strongSelf showOptions];
       return;
     }
+    strongSelf.root.gameDataReady = YES;
     [strongSelf completeSelectedMode];
   };
   NSString *requestedProfile = [NSUserDefaults.standardUserDefaults
@@ -2202,6 +2421,10 @@ static void KartPadApplySoundLevels(BOOL persist) {
     RuntimeConfigFile::SetUiVolume(sounds);
   }
   NSLog(@"[KartPadSound] music=%.2f sounds=%.2f muted=false", music, sounds);
+}
+
+extern "C" __attribute__((weak)) void KartPadIosAudioHandleInterruption(int began) {
+  (void)began;
 }
 
 @interface KartPadSoundSettingsController : UIViewController
@@ -3461,6 +3684,19 @@ static void KartPadApplySoundLevels(BOOL persist) {
   }];
 }
 
+static void KartPadRunAfterAlertDismissal(UIAlertController *alert, void (^action)(void)) {
+  if (action == nil) return;
+  if (alert != nil && alert.isBeingDismissed && alert.transitionCoordinator != nil) {
+    [alert.transitionCoordinator animateAlongsideTransition:nil
+        completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+          (void)context;
+          dispatch_async(dispatch_get_main_queue(), action);
+        }];
+    return;
+  }
+  dispatch_async(dispatch_get_main_queue(), action);
+}
+
 - (void)chooseReportDestinationWithID:(NSString *)reportID
                                answers:(NSDictionary<NSString *, NSString *> *)answers {
   UIAlertController *choice = [UIAlertController alertControllerWithTitle:@"Where should this report go?"
@@ -3468,40 +3704,47 @@ static void KartPadApplySoundLevels(BOOL persist) {
       preferredStyle:UIAlertControllerStyleAlert];
   [choice addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
   __weak KartPadGameOverlay *weakSelf = self;
+  __weak UIAlertController *weakChoice = choice;
   [choice addAction:[UIAlertAction actionWithTitle:@"KartPad" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-    [choice dismissViewControllerAnimated:YES completion:^{
+    (void)action;
+    KartPadRunAfterAlertDismissal(weakChoice, ^{
       [weakSelf openGitHubReportWithID:reportID answers:answers upstream:NO];
-    }];
+    });
   }]];
   [choice addAction:[UIAlertAction actionWithTitle:@"WiiCompiled" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-    [choice dismissViewControllerAnimated:YES completion:^{
+    (void)action;
+    KartPadRunAfterAlertDismissal(weakChoice, ^{
       UIAlertController *kind = [UIAlertController alertControllerWithTitle:@"WiiCompiled Report"
           message:@"Choose a report type. Only confirm upstream checks you have actually tested."
           preferredStyle:UIAlertControllerStyleAlert];
+      __weak UIAlertController *weakKind = kind;
       NSArray<NSString *> *titles = @[@"Crash or Freeze", @"Other Bug", @"Performance"];
       NSArray<NSString *> *templates = @[@"1-crash-report.yml", @"2-bug-report.yml", @"4-performance.yml"];
       for (NSUInteger index = 0; index < titles.count; ++index) {
         NSString *reportTemplate = templates[index];
-        [kind addAction:[UIAlertAction actionWithTitle:titles[index] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        [kind addAction:[UIAlertAction actionWithTitle:titles[index] style:UIAlertActionStyleDefault handler:^(UIAlertAction *innerAction) {
+          (void)innerAction;
           NSMutableDictionary *typedAnswers = [answers mutableCopy];
           typedAnswers[@"upstreamTemplate"] = reportTemplate;
-          [kind dismissViewControllerAnimated:YES completion:^{
+          KartPadRunAfterAlertDismissal(weakKind, ^{
             [weakSelf openGitHubReportWithID:reportID answers:typedAnswers upstream:YES];
-          }];
+          });
         }]];
       }
-      [kind addAction:[UIAlertAction actionWithTitle:@"Back" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
-        [kind dismissViewControllerAnimated:YES completion:^{
+      [kind addAction:[UIAlertAction actionWithTitle:@"Back" style:UIAlertActionStyleCancel handler:^(UIAlertAction *innerAction) {
+        (void)innerAction;
+        KartPadRunAfterAlertDismissal(weakKind, ^{
           [weakSelf chooseReportDestinationWithID:reportID answers:answers];
-        }];
+        });
       }]];
       [KartPadVisibleViewController(weakSelf.window) presentViewController:kind animated:YES completion:nil];
-    }];
+    });
   }]];
   [choice addAction:[UIAlertAction actionWithTitle:@"Search Both Trackers" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-    [choice dismissViewControllerAnimated:YES completion:^{
+    (void)action;
+    KartPadRunAfterAlertDismissal(weakChoice, ^{
       [weakSelf presentReportBrowserURL:[NSURL URLWithString:@"https://github.com/search?q=is%3Aissue+repo%3Achrissotraidis%2Fkartpad+repo%3Apatchzyy%2FWiicompiled&type=issues"]];
-    }];
+    });
   }]];
   [KartPadVisibleViewController(self.window) presentViewController:choice animated:YES completion:nil];
 }
@@ -3796,6 +4039,8 @@ static void KartPadApplySoundLevels(BOOL persist) {
   NSString *_retroRatingImportProfile;
   NSUInteger _ghostLicense;
   NSDictionary *_retroGhostSelection;
+  NSURL *_pendingExportTempDir;
+  BOOL _pausedInMenu;
 }
 
 - (instancetype)initWithSDLWindow:(SDL_Window *)window {
@@ -3876,6 +4121,19 @@ static void KartPadApplySoundLevels(BOOL persist) {
                      selector:@selector(userDidTakeScreenshot:)
                          name:UIApplicationUserDidTakeScreenshotNotification
                        object:nil];
+  AVAudioSession *audioSession = [AVAudioSession sharedInstance];
+  [notifications addObserver:self
+                     selector:@selector(audioSessionDidInterrupt:)
+                         name:AVAudioSessionInterruptionNotification
+                       object:audioSession];
+  [notifications addObserver:self
+                     selector:@selector(audioSessionRouteDidChange:)
+                         name:AVAudioSessionRouteChangeNotification
+                       object:audioSession];
+  [notifications addObserver:self
+                     selector:@selector(audioSessionMediaServicesWereReset:)
+                         name:AVAudioSessionMediaServicesWereResetNotification
+                       object:audioSession];
   SunPadDiagnosticsStart();
   NSLog(@"[KartPad] exact SunPad runtime overlay installed");
   return self;
@@ -4026,25 +4284,40 @@ static void KartPadApplySoundLevels(BOOL persist) {
 // UIAlertAction handlers run before UIKit finishes dismissing their alert.
 // Present the next screen only after that transition completes.
 - (void)presentOverlayAlert:(UIAlertController *)alert {
+  [self presentOverlayAlert:alert completion:nil];
+}
+
+- (void)presentOverlayAlert:(UIAlertController *)alert completion:(void (^ _Nullable)(void))completion {
   UIPopoverPresentationController *popover = alert.popoverPresentationController;
   popover.sourceView = _overlay;
   popover.sourceRect = CGRectMake(CGRectGetMidX(_overlay.bounds),
       CGRectGetMidY(_overlay.bounds), 1, 1);
   dispatch_async(dispatch_get_main_queue(), ^{
     UIViewController *presenter = KartPadVisibleViewController(self->_window);
-    if (presenter == nil) return;
+    if (presenter == nil) {
+      if (completion != nil) completion();
+      return;
+    }
     void (^present)(void) = ^{
       dispatch_async(dispatch_get_main_queue(), ^{
-        [KartPadVisibleViewController(self->_window)
-            presentViewController:alert animated:YES completion:nil];
+        UIViewController *target = KartPadVisibleViewController(self->_window);
+        if (target == nil) {
+          if (completion != nil) completion();
+          return;
+        }
+        [target presentViewController:alert animated:YES completion:completion];
       });
     };
-    if ([presenter isKindOfClass:UIAlertController.class]) {
+    if ([presenter isKindOfClass:UIAlertController.class] ||
+        [presenter isKindOfClass:UIDocumentPickerViewController.class]) {
       if (presenter.isBeingDismissed && presenter.transitionCoordinator) {
         [presenter.transitionCoordinator animateAlongsideTransition:nil
             completion:^(id<UIViewControllerTransitionCoordinatorContext> context) { present(); }];
-      } else {
+      } else if ([presenter isKindOfClass:UIAlertController.class]) {
         [presenter dismissViewControllerAnimated:YES completion:present];
+      } else {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), present);
       }
     } else {
       present();
@@ -4066,6 +4339,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
   [(KartPadGameOverlay *)_overlay resetKartPadControlAppearance];
   [[SunPadInputMixer sharedMixer] clearInputFromTouch:YES];
   [[KartPadMotionSteering sharedSteering] stop];
+  _pausedInMenu = YES;
   AudioBackend::Instance().SetPausedForHost(true);
   __block BOOL finished = NO;
   KartPadFirstLaunchViewController *root = [[KartPadFirstLaunchViewController alloc] init];
@@ -4111,6 +4385,11 @@ static void KartPadApplySoundLevels(BOOL persist) {
     [[KartPadPhysicalControllers sharedControllers] consumePlayer:player state:&ignored];
   }
   [[KartPadMotionSteering sharedSteering] start];
+  _pausedInMenu = NO;
+  if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+    [[AVAudioSession sharedInstance] setActive:YES error:nil];
+    if (KartPadIosAudioHandleInterruption) KartPadIosAudioHandleInterruption(0);
+  }
   AudioBackend::Instance().SetPausedForHost(false);
   NSLog(@"[KartPad] current game resumed from main menu; frame %d -> %d", pausedFrame, g_gxFrameCount);
 }
@@ -4170,9 +4449,11 @@ static void KartPadApplySoundLevels(BOOL persist) {
     field.accessibilityLabel = @"Private Wii server address";
   }];
   __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  __weak UIAlertController *weakEditor = editor;
   [editor addAction:[UIAlertAction actionWithTitle:@"Save"
       style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-    NSString *host = [editor.textFields.firstObject.text
+    (void)action;
+    NSString *host = [weakEditor.textFields.firstObject.text
         stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (host.length == 0) {
       [NSUserDefaults.standardUserDefaults removeObjectForKey:@"KartPadPrivateWfcHost"];
@@ -4241,7 +4522,13 @@ static void KartPadApplySoundLevels(BOOL persist) {
   [self presentOverlayAlert:sheet];
 }
 
+- (void)dealloc {
+  [self cleanupPendingExportTempDir];
+  [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
 - (void)uninstall {
+  [self cleanupPendingExportTempDir];
   [NSNotificationCenter.defaultCenter removeObserver:self];
   [NSUserDefaults.standardUserDefaults setBool:NO forKey:kKartPadFrameInterpolationArmedKey];
   [[KartPadProMotionPacer sharedPacer] setActive120Hz:NO];
@@ -4268,10 +4555,15 @@ static void KartPadApplySoundLevels(BOOL persist) {
     [(KartPadGameOverlay *)_overlay resetKartPadControlAppearance];
   }
   [[KartPadMotionSteering sharedSteering] stop];
+  if (KartPadIosAudioHandleInterruption) KartPadIosAudioHandleInterruption(1);
 }
 
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
   (void)notification;
+  if (!_pausedInMenu) {
+    [[AVAudioSession sharedInstance] setActive:YES error:nil];
+    if (KartPadIosAudioHandleInterruption) KartPadIosAudioHandleInterruption(0);
+  }
   [[KartPadPhysicalControllers sharedControllers] reconcileControllers];
   [[KartPadMotionSteering sharedSteering] start];
   [self reattachOverlayIfNeeded];
@@ -4281,6 +4573,49 @@ static void KartPadApplySoundLevels(BOOL persist) {
   dispatch_async(dispatch_get_main_queue(), ^{
     [weakSelf reattachOverlayIfNeeded];
   });
+}
+
+- (void)audioSessionDidInterrupt:(NSNotification *)notification {
+  NSNumber *typeValue = notification.userInfo[AVAudioSessionInterruptionTypeKey];
+  if (![typeValue isKindOfClass:NSNumber.class]) return;
+  const AVAudioSessionInterruptionType type =
+      (AVAudioSessionInterruptionType)typeValue.unsignedIntegerValue;
+  if (type == AVAudioSessionInterruptionTypeBegan) {
+    if (KartPadIosAudioHandleInterruption) KartPadIosAudioHandleInterruption(1);
+  } else if (type == AVAudioSessionInterruptionTypeEnded) {
+    __weak KartPadRuntimeOverlayHost *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+      if (strongSelf == nil) return;
+      if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+          !strongSelf->_pausedInMenu) {
+        [[AVAudioSession sharedInstance] setActive:YES error:nil];
+        if (KartPadIosAudioHandleInterruption) KartPadIosAudioHandleInterruption(0);
+      }
+    });
+  }
+}
+
+- (void)audioSessionRouteDidChange:(NSNotification *)notification {
+  NSNumber *reasonValue = notification.userInfo[AVAudioSessionRouteChangeReasonKey];
+  if (![reasonValue isKindOfClass:NSNumber.class]) return;
+  const AVAudioSessionRouteChangeReason reason =
+      (AVAudioSessionRouteChangeReason)reasonValue.unsignedIntegerValue;
+  switch (reason) {
+    case AVAudioSessionRouteChangeReasonOldDeviceUnavailable:
+    case AVAudioSessionRouteChangeReasonNewDeviceAvailable:
+    case AVAudioSessionRouteChangeReasonCategoryChange:
+    case AVAudioSessionRouteChangeReasonOverride:
+      if (KartPadIosAudioHandleRouteChange) KartPadIosAudioHandleRouteChange();
+      break;
+    default:
+      break;
+  }
+}
+
+- (void)audioSessionMediaServicesWereReset:(NSNotification *)notification {
+  (void)notification;
+  if (KartPadIosAudioHandleRouteChange) KartPadIosAudioHandleRouteChange();
 }
 
 - (void)showIntegrationAlert:(NSString *)title message:(NSString *)message {
@@ -4338,6 +4673,21 @@ static void KartPadApplySoundLevels(BOOL persist) {
     dsu.inverted = !dsu.inverted;
     [weakSelf showDsuControllerSettings];
   }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Tilt Sensitivity: %.2gx", dsu.sensitivity]
+                                            style:UIAlertActionStyleDefault
+                                          handler:^(UIAlertAction *action) {
+    (void)action;
+    const float steps[] = {0.75f, 1.0f, 1.5f, 2.0f};
+    float next = steps[0];
+    for (size_t i = 0; i < 4; ++i) {
+      if (dsu.sensitivity < steps[i] - 0.05f) {
+        next = steps[i];
+        break;
+      }
+    }
+    dsu.sensitivity = next;
+    [weakSelf showDsuControllerSettings];
+  }]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Recenter Tilt"
                                             style:UIAlertActionStyleDefault
                                           handler:^(UIAlertAction *action) {
@@ -4367,17 +4717,51 @@ static void KartPadApplySoundLevels(BOOL persist) {
     field.keyboardType = UIKeyboardTypeNumberPad;
   }];
   __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  __weak UIAlertController *weakEditor = editor;
   [editor addAction:[UIAlertAction actionWithTitle:@"Save"
                                              style:UIAlertActionStyleDefault
                                            handler:^(UIAlertAction *action) {
     (void)action;
-    NSString *host = editor.textFields.count > 0 ? editor.textFields[0].text : @"";
-    NSInteger port = editor.textFields.count > 1 ? editor.textFields[1].text.integerValue : 26760;
+    UIAlertController *strongEditor = weakEditor;
+    KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+    if (!strongSelf) return;
+    NSString *rawHost = strongEditor.textFields.count > 0 ? strongEditor.textFields[0].text : @"";
+    NSString *host = [rawHost stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *portText = strongEditor.textFields.count > 1
+        ? [strongEditor.textFields[1].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+        : @"";
+    NSCharacterSet *allowedHost = [NSCharacterSet characterSetWithCharactersInString:
+        @"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-"];
+    BOOL hostValid = host.length > 0 && host.length <= 253 &&
+        ![host containsString:@"://"] &&
+        ![host hasPrefix:@"."] && ![host hasSuffix:@"."] &&
+        ![host hasPrefix:@"-"] && ![host hasSuffix:@"-"] &&
+        [host rangeOfCharacterFromSet:allowedHost.invertedSet].location == NSNotFound;
+    if (!hostValid) {
+      [strongSelf showIntegrationAlert:@"Invalid DSU Host"
+                               message:@"Enter a valid IPv4 address or local hostname (for example 192.168.1.50 or iphone.local)."];
+      return;
+    }
+    NSInteger port = 26760;
+    if (portText.length > 0) {
+      NSCharacterSet *digits = NSCharacterSet.decimalDigitCharacterSet;
+      if ([portText rangeOfCharacterFromSet:digits.invertedSet].location != NSNotFound) {
+        [strongSelf showIntegrationAlert:@"Invalid DSU Port"
+                                 message:@"Enter a UDP port between 1 and 65535 (default 26760)."];
+        return;
+      }
+      port = portText.integerValue;
+    }
+    if (port < 1 || port > 65535) {
+      [strongSelf showIntegrationAlert:@"Invalid DSU Port"
+                               message:@"Enter a UDP port between 1 and 65535 (default 26760)."];
+      return;
+    }
     dsu.serverHost = host;
-    dsu.serverPort = port > 0 ? port : 26760;
+    dsu.serverPort = port;
     dsu.enabled = YES;
     [dsu start];
-    [weakSelf refreshOverlayMenuButton];
+    [strongSelf refreshOverlayMenuButton];
   }]];
   [editor addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
   [self presentOverlayAlert:editor];
@@ -4390,15 +4774,16 @@ static void KartPadApplySoundLevels(BOOL persist) {
 
 - (void)presentMiiImportPicker {
   [[SunPadInputMixer sharedMixer] clearInputFromTouch:YES];
-  UIViewController *controller = KartPadVisibleViewController(_window);
-  if (controller == nil) return;
-  _choosingMiiImport = YES;
   UIDocumentPickerViewController *picker =
       [[UIDocumentPickerViewController alloc]
           initForOpeningContentTypes:@[UTTypeData, UTTypeItem] asCopy:YES];
   picker.delegate = self;
   picker.allowsMultipleSelection = NO;
-  [controller presentViewController:picker animated:YES completion:nil];
+  __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  [self presentDocumentPicker:picker prepareFlags:^{
+    KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+    if (strongSelf != nil) strongSelf->_choosingMiiImport = YES;
+  }];
 }
 
 - (void)showMiiCreationHelp {
@@ -4423,11 +4808,12 @@ static void KartPadApplySoundLevels(BOOL persist) {
     field.returnKeyType = UIReturnKeyDone;
   }];
   __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  __weak UIAlertController *weakEditor = editor;
   [editor addAction:[UIAlertAction actionWithTitle:@"Save"
                                              style:UIAlertActionStyleDefault
                                            handler:^(UIAlertAction *action) {
     (void)action;
-    NSString *name = editor.textFields.firstObject.text ?: @"";
+    NSString *name = weakEditor.textFields.firstObject.text ?: @"";
     NSError *renameError = nil;
     NSUInteger updatedLicenses = 0;
     if (!KartPadStagePlayerName(slot, name, &updatedLicenses, &renameError)) {
@@ -4567,6 +4953,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
     field.returnKeyType = UIReturnKeyDone;
   }];
   __weak KartPadRuntimeOverlayHost *weakSelf = self;
+  __weak UIAlertController *weakEditor = editor;
   [editor addAction:[UIAlertAction actionWithTitle:@"Save"
                                              style:UIAlertActionStyleDefault
                                            handler:^(UIAlertAction *action) {
@@ -4574,7 +4961,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
     NSError *renameError = nil;
     if (!KartPadStageLicenseRename(record[@"profileIdentifier"],
             [record[@"slot"] unsignedIntegerValue], record[@"createId"],
-            editor.textFields.firstObject.text ?: @"", &renameError)) {
+            weakEditor.textFields.firstObject.text ?: @"", &renameError)) {
       [weakSelf showIntegrationAlert:@"License Could Not Be Renamed"
                              message:renameError.localizedDescription];
       return;
@@ -4840,16 +5227,12 @@ static void KartPadApplySoundLevels(BOOL persist) {
 
 - (void)presentGameDataFolderPicker {
   [[SunPadInputMixer sharedMixer] clearInputFromTouch:YES];
-  UIViewController *controller = KartPadVisibleViewController(_window);
-  if (controller == nil) {
-    return;
-  }
   UIDocumentPickerViewController *picker =
       [[UIDocumentPickerViewController alloc]
           initForOpeningContentTypes:KartPadGameDataContentTypes() asCopy:NO];
   picker.delegate = self;
   picker.allowsMultipleSelection = NO;
-  [controller presentViewController:picker animated:YES completion:nil];
+  [self presentDocumentPicker:picker prepareFlags:nil];
 }
 
 - (void)importExtractedGameDataFromURL:(NSURL *)url
@@ -4899,9 +5282,20 @@ static void KartPadApplySoundLevels(BOOL persist) {
   });
 }
 
+- (void)cleanupPendingExportTempDir {
+  if (_pendingExportTempDir != nil) {
+    [NSFileManager.defaultManager removeItemAtURL:_pendingExportTempDir error:nil];
+    _pendingExportTempDir = nil;
+  }
+}
+
 - (void)documentPicker:(UIDocumentPickerViewController *)controller
     didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
   (void)controller;
+  if (_pendingExportTempDir != nil) {
+    [self cleanupPendingExportTempDir];
+    return;
+  }
   if (_choosingMusicImport) {
     _choosingMusicImport = NO;
     if (urls.count > 0) [self importRetroMusicFromURLs:urls];
@@ -4932,6 +5326,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
     NSNumber *size=nil;[url getResourceValue:&size forKey:NSURLFileSizeKey error:&error];
     NSData *data=size.unsignedLongLongValue==0x2bc000?[NSData dataWithContentsOfURL:url options:0 error:&error]:nil;
     BOOL staged=data&&KartPadStageSaveRestore(profile,data,&error);
+    [NSFileManager.defaultManager removeItemAtURL:url error:nil];
     BOOL isRetro=[profile isEqualToString:@"retro_rewind"]||[profile isEqualToString:@"retro_rewind_separate"];
     NSString *okMsg=isRetro
         ? @"Quit and reopen KartPad to apply the restore. The current save and any previous local RRFriend.pul will be backed up first.\n\nAfter restarting, check your VR and friends offline first. If your VR shows 5000, import your PC RRRating.pul before racing online so 5000 VR is not reported to Retro WFC."
@@ -5004,8 +5399,8 @@ static void KartPadApplySoundLevels(BOOL persist) {
   }
 }
 
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-  (void)controller;
+- (void)clearDocumentPickerFlags {
+  [self cleanupPendingExportTempDir];
   _choosingMiiImport = NO;
   _choosingGhostImport = NO;
   _retroGhostSelection = nil;
@@ -5020,6 +5415,45 @@ static void KartPadApplySoundLevels(BOOL persist) {
   _retroRatingImportProfile = nil;
 }
 
+- (void)presentDocumentPicker:(UIDocumentPickerViewController *)picker
+                  prepareFlags:(void (^)(void))prepareFlags {
+  void (^runOnMain)(void) = ^{
+    UIViewController *presenter = KartPadVisibleViewController(self->_window);
+    if (presenter == nil) return;
+    void (^present)(void) = ^{
+      UIViewController *target = KartPadVisibleViewController(self->_window);
+      if (target == nil) return;
+      [self clearDocumentPickerFlags];
+      if (prepareFlags) prepareFlags();
+      [target presentViewController:picker animated:YES completion:nil];
+    };
+    if ([presenter isKindOfClass:UIAlertController.class]) {
+      void (^deferred)(void) = ^{
+        dispatch_async(dispatch_get_main_queue(), present);
+      };
+      if (presenter.isBeingDismissed && presenter.transitionCoordinator) {
+        [presenter.transitionCoordinator animateAlongsideTransition:nil
+            completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+              (void)context;
+              deferred();
+            }];
+      } else {
+        [presenter dismissViewControllerAnimated:YES completion:deferred];
+      }
+    } else {
+      present();
+    }
+  };
+  if (NSThread.isMainThread) runOnMain();
+  else dispatch_async(dispatch_get_main_queue(), runOnMain);
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+  (void)controller;
+  [self cleanupPendingExportTempDir];
+  [self clearDocumentPickerFlags];
+}
+
 - (void)gameOverlayRequestsGameDataChange:(SunPadGameOverlay *)overlay {
   (void)overlay;
   [self presentGameDataFolderPicker];
@@ -5027,9 +5461,12 @@ static void KartPadApplySoundLevels(BOOL persist) {
 
 - (void)gameOverlayRequestsGameDataFolderImport:(SunPadGameOverlay *)overlay {
   (void)overlay;
-  UIViewController *presenter=KartPadVisibleViewController(_window);if(!presenter)return;
-  UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];picker.delegate=self;picker.allowsMultipleSelection=NO;
-  [presenter presentViewController:picker animated:YES completion:nil];
+  [[SunPadInputMixer sharedMixer] clearInputFromTouch:YES];
+  UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
+      initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
+  picker.delegate = self;
+  picker.allowsMultipleSelection = NO;
+  [self presentDocumentPicker:picker prepareFlags:nil];
 }
 
 - (void)gameOverlayRequestsGameDataRemoval:(SunPadGameOverlay *)overlay {
@@ -5086,11 +5523,20 @@ static void KartPadApplySoundLevels(BOOL persist) {
 }
 
 - (void)presentGhostPicker:(UIDocumentPickerViewController *)picker importing:(BOOL)importing {
-  UIViewController *controller=KartPadVisibleViewController(_window);
-  if(!controller)return;
-  _choosingGhostImport=importing;
-  if(importing)picker.delegate=self;
-  [controller presentViewController:picker animated:YES completion:nil];
+  [self presentGhostPicker:picker importing:importing exportTempDir:nil];
+}
+
+- (void)presentGhostPicker:(UIDocumentPickerViewController *)picker
+                 importing:(BOOL)importing
+             exportTempDir:(nullable NSURL *)exportTempDir {
+  NSDictionary *savedRetroSelection = _retroGhostSelection;
+  picker.delegate = (importing || exportTempDir != nil) ? self : nil;
+  [self presentDocumentPicker:picker prepareFlags:^{
+    [self cleanupPendingExportTempDir];
+    self->_pendingExportTempDir = exportTempDir;
+    self->_choosingGhostImport = importing;
+    self->_retroGhostSelection = savedRetroSelection;
+  }];
 }
 
 - (void)showGhostManager {
@@ -5144,11 +5590,15 @@ static void KartPadApplySoundLevels(BOOL persist) {
     if(records.count==0){[weakSelf showIntegrationAlert:error ? @"Ghost Export Failed" : @"No Saved Ghosts" message:error.localizedDescription ?: @"No valid ghost files are saved for this Retro track, variant and mode."];return;}
     UIAlertController *choose=[UIAlertController alertControllerWithTitle:@"Choose Ghost" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     for(NSDictionary *record in records)[choose addAction:[UIAlertAction actionWithTitle:record[@"filename"] style:UIAlertActionStyleDefault handler:^(UIAlertAction *selected){
-      NSURL *directory=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];NSError *writeError=nil;
+      NSURL *directory=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[@"KartPadExport-" stringByAppendingString:NSUUID.UUID.UUIDString]] isDirectory:YES];NSError *writeError=nil;
       [NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&writeError];
       NSURL *file=[directory URLByAppendingPathComponent:@"KartPad-Retro-ghost.rkg"];
-      if(![record[@"data"] writeToURL:file options:NSDataWritingAtomic error:&writeError]){[weakSelf showIntegrationAlert:@"Ghost Export Failed" message:writeError.localizedDescription];return;}
-      [weakSelf presentGhostPicker:[[UIDocumentPickerViewController alloc] initForExportingURLs:@[file] asCopy:YES] importing:NO];
+      if(![record[@"data"] writeToURL:file options:NSDataWritingAtomic error:&writeError]){
+        [NSFileManager.defaultManager removeItemAtURL:directory error:nil];
+        [weakSelf showIntegrationAlert:@"Ghost Export Failed" message:writeError.localizedDescription];
+        return;
+      }
+      [weakSelf presentGhostPicker:[[UIDocumentPickerViewController alloc] initForExportingURLs:@[file] asCopy:YES] importing:NO exportTempDir:directory];
     }]];
     [choose addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[weakSelf presentOverlayAlert:choose];
   }]];
@@ -5203,18 +5653,32 @@ static void KartPadApplySoundLevels(BOOL persist) {
       preferredStyle:UIAlertControllerStyleAlert];
   __weak KartPadRuntimeOverlayHost *weakSelf = self;
   [sheet addAction:[UIAlertAction actionWithTitle:@"Add Music…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    (void)action;
     KartPadRuntimeOverlayHost *strongSelf = weakSelf;
-    UIViewController *presenter = strongSelf ? KartPadVisibleViewController(strongSelf->_window) : nil;
-    if (!presenter) return;
+    if (!strongSelf) return;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
     picker.delegate = strongSelf;
     picker.allowsMultipleSelection = YES;
-    strongSelf->_choosingMusicImport = YES;
-    [presenter presentViewController:picker animated:YES completion:nil];
+    [strongSelf presentDocumentPicker:picker prepareFlags:^{
+      strongSelf->_choosingMusicImport = YES;
+    }];
   }]];
   if (count > 0) [sheet addAction:[UIAlertAction actionWithTitle:@"Remove All Custom Music" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-    [KartPadRetroRewindInstaller removeCustomMusic];
-    [weakSelf showIntegrationAlert:@"Custom Music Removed" message:@"Quit and reopen KartPad to hear Retro Rewind's own music."];
+    (void)action;
+    KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+    if (!strongSelf) return;
+    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Removing Custom Music"
+        message:@"Please wait…" preferredStyle:UIAlertControllerStyleAlert];
+    [strongSelf presentOverlayAlert:progress completion:^{
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [KartPadRetroRewindInstaller removeCustomMusic];
+        dispatch_async(dispatch_get_main_queue(), ^{
+          KartPadDismissThen(progress, ^{
+            [weakSelf showIntegrationAlert:@"Custom Music Removed" message:@"Quit and reopen KartPad to hear Retro Rewind's own music."];
+          });
+        });
+      });
+    }];
   }]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
   [self presentOverlayAlert:sheet];
@@ -5281,37 +5745,49 @@ static void KartPadApplySoundLevels(BOOL persist) {
   [sheet addAction:[UIAlertAction actionWithTitle:@"Add Folder…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
     (void)action;
     KartPadRuntimeOverlayHost *strongSelf = weakSelf;
-    UIViewController *presenter = strongSelf ? KartPadVisibleViewController(strongSelf->_window) : nil;
-    if (!presenter) return;
+    if (!strongSelf) return;
     NSArray<UTType *> *folderTypes = @[UTTypeFolder];
     UIDocumentPickerViewController *picker =
         [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:folderTypes asCopy:NO];
     picker.delegate = strongSelf;
     picker.allowsMultipleSelection = NO;
-    strongSelf->_choosingTextureFolderImport = YES;
-    [presenter presentViewController:picker animated:YES completion:nil];
+    [strongSelf presentDocumentPicker:picker prepareFlags:^{
+      strongSelf->_choosingTextureFolderImport = YES;
+    }];
   }]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Add ZIP or Texture Files…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
     (void)action;
     KartPadRuntimeOverlayHost *strongSelf = weakSelf;
-    UIViewController *presenter = strongSelf ? KartPadVisibleViewController(strongSelf->_window) : nil;
-    if (!presenter) return;
+    if (!strongSelf) return;
     UIDocumentPickerViewController *picker =
         [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
     picker.delegate = strongSelf;
     picker.allowsMultipleSelection = YES;
-    strongSelf->_choosingTextureImport = YES;
-    [presenter presentViewController:picker animated:YES completion:nil];
+    [strongSelf presentDocumentPicker:picker prepareFlags:^{
+      strongSelf->_choosingTextureImport = YES;
+    }];
   }]];
   if (count > 0) {
     [sheet addAction:[UIAlertAction actionWithTitle:@"Remove All HD Textures…" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
       (void)action;
-      [KartPadRetroRewindInstaller removeAllTextureReplacements];
       KartPadRuntimeOverlayHost *strongSelf = weakSelf;
       if (!strongSelf) return;
-      [strongSelf->_overlay refreshMenuButton];
-      [strongSelf showIntegrationAlert:@"HD Textures Removed"
-          message:@"All imported textures were removed and HD Textures was turned off. Quit and reopen KartPad to use original textures."];
+      UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Removing HD Textures"
+          message:@"Please wait while HD texture files are removed…" preferredStyle:UIAlertControllerStyleAlert];
+      [strongSelf presentOverlayAlert:progress completion:^{
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+          [KartPadRetroRewindInstaller removeAllTextureReplacements];
+          dispatch_async(dispatch_get_main_queue(), ^{
+            KartPadDismissThen(progress, ^{
+              KartPadRuntimeOverlayHost *s = weakSelf;
+              if (!s) return;
+              [s->_overlay refreshMenuButton];
+              [s showIntegrationAlert:@"HD Textures Removed"
+                  message:@"All imported textures were removed and HD Textures was turned off. Quit and reopen KartPad to use original textures."];
+            });
+          });
+        });
+      }];
     }]];
   }
   [sheet addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
@@ -5328,25 +5804,21 @@ static void KartPadApplySoundLevels(BOOL persist) {
   __weak KartPadRuntimeOverlayHost *weakSelf = self;
   [sheet addAction:[UIAlertAction actionWithTitle:@"Clear Metal Cache" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
     (void)action;
-    NSUInteger count = [KartPadRetroRewindInstaller clearDriverShaderCache];
+    [KartPadRetroRewindInstaller scheduleDriverShaderCacheClear];
     KartPadRuntimeOverlayHost *strongSelf = weakSelf;
     if (!strongSelf) return;
     [strongSelf->_overlay refreshMenuButton];
     [strongSelf showIntegrationAlert:@"Shader Cache"
-        message:count > 0
-            ? [NSString stringWithFormat:@"Cleared Metal shader cache (%lu files). Quit and reopen KartPad to rebuild cleanly.", (unsigned long)count]
-            : @"Metal shader cache is already empty."];
+        message:@"Metal shader cache will be cleared safely on the next launch. Quit and reopen KartPad to rebuild cleanly."];
   }]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Clear All Caches" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
     (void)action;
-    NSUInteger count = [KartPadRetroRewindInstaller clearAllShaderCaches];
+    [KartPadRetroRewindInstaller scheduleAllShaderCachesClear];
     KartPadRuntimeOverlayHost *strongSelf = weakSelf;
     if (!strongSelf) return;
     [strongSelf->_overlay refreshMenuButton];
     [strongSelf showIntegrationAlert:@"Shader Cache"
-        message:count > 0
-            ? [NSString stringWithFormat:@"Cleared all shader caches (%lu files). Quit and reopen KartPad to rebuild cleanly.", (unsigned long)count]
-            : @"All shader caches are already empty."];
+        message:@"All shader caches will be cleared safely on the next launch. Quit and reopen KartPad to rebuild cleanly."];
   }]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
   [self presentOverlayAlert:sheet];
@@ -5415,21 +5887,38 @@ static void KartPadApplySoundLevels(BOOL persist) {
       fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
       fmt.dateFormat = @"yyyyMMdd";
       NSString *name = [NSString stringWithFormat:@"KartPad-profile-%@.zip", [fmt stringFromDate:NSDate.date]];
-      NSURL *dir = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
-      [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+      NSURL *dir = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[@"KartPadExport-" stringByAppendingString:NSUUID.UUID.UUIDString]] isDirectory:YES];
       NSURL *dest = [dir URLByAppendingPathComponent:name];
       NSString *country = [NSUserDefaults.standardUserDefaults stringForKey:@"KartPadCountry"]
           ?: [NSLocale.currentLocale objectForKey:NSLocaleCountryCode];
-      NSError *error = nil;
-      NSDictionary *summary = [KartPadRetroRewindInstaller exportFullProfileToURL:dest countryCode:country error:&error];
-      if (summary == nil) {
-        [strongSelf showIntegrationAlert:@"Profile Export Failed"
-            message:error.localizedDescription ?: @"No profile data could be exported."];
-        return;
-      }
-      UIDocumentPickerViewController *picker =
-          [[UIDocumentPickerViewController alloc] initForExportingURLs:@[dest] asCopy:YES];
-      [strongSelf presentGhostPicker:picker importing:NO];
+      UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Exporting Full Profile"
+          message:@"Packing saves, Miis, ratings, and console identity…"
+          preferredStyle:UIAlertControllerStyleAlert];
+      [strongSelf presentOverlayAlert:progress completion:^{
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+          [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+          NSError *error = nil;
+          NSDictionary *summary = [KartPadRetroRewindInstaller exportFullProfileToURL:dest countryCode:country error:&error];
+          if (summary == nil) {
+            [NSFileManager.defaultManager removeItemAtURL:dir error:nil];
+          }
+          dispatch_async(dispatch_get_main_queue(), ^{
+            KartPadRuntimeOverlayHost *s2 = weakSelf;
+            if (!s2) {
+              [NSFileManager.defaultManager removeItemAtURL:dir error:nil];
+              return;
+            }
+            if (summary == nil) {
+              [s2 showIntegrationAlert:@"Profile Export Failed"
+                  message:error.localizedDescription ?: @"No profile data could be exported."];
+              return;
+            }
+            UIDocumentPickerViewController *picker =
+                [[UIDocumentPickerViewController alloc] initForExportingURLs:@[dest] asCopy:YES];
+            [s2 presentGhostPicker:picker importing:NO exportTempDir:dir];
+          });
+        });
+      }];
     }]];
     [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [weakSelf presentOverlayAlert:confirm];
@@ -5445,14 +5934,13 @@ static void KartPadApplySoundLevels(BOOL persist) {
       (void)selected;
       KartPadRuntimeOverlayHost *strongSelf = weakSelf;
       if (!strongSelf) return;
-      UIViewController *presenter = KartPadVisibleViewController(strongSelf->_window);
-      if (presenter == nil) return;
-      strongSelf->_choosingProfileImport = YES;
       UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
           initForOpeningContentTypes:@[UTTypeZIP, UTTypeData] asCopy:YES];
       picker.delegate = strongSelf;
       picker.allowsMultipleSelection = NO;
-      [presenter presentViewController:picker animated:YES completion:nil];
+      [strongSelf presentDocumentPicker:picker prepareFlags:^{
+        strongSelf->_choosingProfileImport = YES;
+      }];
     }]];
     [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [weakSelf presentOverlayAlert:confirm];
@@ -5480,7 +5968,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
   __weak KartPadRuntimeOverlayHost *weakSelf = self;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     NSError *error = nil;
-    BOOL conflicting = KartPadHasPendingSaveRestore() || KartPadHasPendingRetroGhost();
+    BOOL conflicting = KartPadHasPendingMiiChanges();
     NSDictionary *summary = [KartPadRetroRewindInstaller stageFullProfileImportFromURL:url
                                                                  hasConflictingPending:conflicting
                                                                                  error:&error];
@@ -5535,14 +6023,13 @@ static void KartPadApplySoundLevels(BOOL persist) {
     (void)action;
     KartPadRuntimeOverlayHost *strongSelf = weakSelf;
     if (!strongSelf) return;
-    UIViewController *presenter = KartPadVisibleViewController(strongSelf->_window);
-    if (presenter == nil) return;
-    strongSelf->_choosingRetroModFolderImport = YES;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
         initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
     picker.delegate = strongSelf;
     picker.allowsMultipleSelection = NO;
-    [presenter presentViewController:picker animated:YES completion:nil];
+    [strongSelf presentDocumentPicker:picker prepareFlags:^{
+      strongSelf->_choosingRetroModFolderImport = YES;
+    }];
   }]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Add Mod ZIP or Asset Files…"
                                             style:UIAlertActionStyleDefault
@@ -5550,14 +6037,13 @@ static void KartPadApplySoundLevels(BOOL persist) {
     (void)action;
     KartPadRuntimeOverlayHost *strongSelf = weakSelf;
     if (!strongSelf) return;
-    UIViewController *presenter = KartPadVisibleViewController(strongSelf->_window);
-    if (presenter == nil) return;
-    strongSelf->_choosingRetroModImport = YES;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
         initForOpeningContentTypes:@[UTTypeZIP, UTTypeData] asCopy:YES];
     picker.delegate = strongSelf;
     picker.allowsMultipleSelection = YES;
-    [presenter presentViewController:picker animated:YES completion:nil];
+    [strongSelf presentDocumentPicker:picker prepareFlags:^{
+      strongSelf->_choosingRetroModImport = YES;
+    }];
   }]];
   for (NSDictionary *mod in mods) {
     NSString *modId = mod[@"id"];
@@ -5589,11 +6075,23 @@ static void KartPadApplySoundLevels(BOOL persist) {
                                                    style:UIAlertActionStyleDestructive
                                                  handler:^(UIAlertAction *rem) {
         (void)rem;
-        [KartPadRetroRewindInstaller removeRetroRewindModId:modId error:nil];
         KartPadRuntimeOverlayHost *strongSelf = weakSelf;
         if (!strongSelf) return;
-        [strongSelf->_overlay refreshMenuButton];
-        [strongSelf showRetroRewindModsManager];
+        UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Removing Mod"
+            message:@"Please wait…" preferredStyle:UIAlertControllerStyleAlert];
+        [strongSelf presentOverlayAlert:progress completion:^{
+          dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            [KartPadRetroRewindInstaller removeRetroRewindModId:modId error:nil];
+            dispatch_async(dispatch_get_main_queue(), ^{
+              KartPadDismissThen(progress, ^{
+                KartPadRuntimeOverlayHost *s = weakSelf;
+                if (!s) return;
+                [s->_overlay refreshMenuButton];
+                [s showRetroRewindModsManager];
+              });
+            });
+          });
+        }];
       }]];
       [modSheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
       [weakSelf presentOverlayAlert:modSheet];
@@ -5604,13 +6102,25 @@ static void KartPadApplySoundLevels(BOOL persist) {
                                               style:UIAlertActionStyleDestructive
                                             handler:^(UIAlertAction *action) {
       (void)action;
-      NSUInteger removed = [KartPadRetroRewindInstaller removeAllRetroRewindMods:nil];
       KartPadRuntimeOverlayHost *strongSelf = weakSelf;
       if (!strongSelf) return;
-      [strongSelf->_overlay refreshMenuButton];
-      [strongSelf showIntegrationAlert:@"Retro Rewind Mods Removed"
-          message:[NSString stringWithFormat:@"Removed %lu %@. Game data, saves, and Retro Rewind music were not touched.",
-              (unsigned long)removed, removed == 1 ? @"mod" : @"mods"]];
+      UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Removing Retro Rewind Mods"
+          message:@"Please wait while mod files are removed…" preferredStyle:UIAlertControllerStyleAlert];
+      [strongSelf presentOverlayAlert:progress completion:^{
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+          NSUInteger removed = [KartPadRetroRewindInstaller removeAllRetroRewindMods:nil];
+          dispatch_async(dispatch_get_main_queue(), ^{
+            KartPadDismissThen(progress, ^{
+              KartPadRuntimeOverlayHost *s = weakSelf;
+              if (!s) return;
+              [s->_overlay refreshMenuButton];
+              [s showIntegrationAlert:@"Retro Rewind Mods Removed"
+                  message:[NSString stringWithFormat:@"Removed %lu %@. Game data, saves, and Retro Rewind music were not touched.",
+                      (unsigned long)removed, removed == 1 ? @"mod" : @"mods"]];
+            });
+          });
+        });
+      }];
     }]];
   }
   [sheet addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];
@@ -5667,7 +6177,48 @@ static void KartPadApplySoundLevels(BOOL persist) {
   UIAlertController *sheet=[UIAlertController alertControllerWithTitle:[@"Manage Saves • " stringByAppendingString:title] message:@"Export or restore this profile's rksys.dat. Saves do not include Miis or console identity. Use Separate Save only if enabled in Retro Rewind." preferredStyle:UIAlertControllerStyleActionSheet];
   __weak KartPadRuntimeOverlayHost *weakSelf=self;
   if([profile isEqualToString:@"original"])[sheet addAction:[UIAlertAction actionWithTitle:@"Time Trial Ghosts (.rkg)…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[weakSelf showGhostManager];}]];
-  [sheet addAction:[UIAlertAction actionWithTitle:@"Export Save Backup…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){NSError *error=nil;NSData *data=KartPadReadSave(profile,&error);if(!data){[weakSelf showIntegrationAlert:@"Save Unavailable" message:error.localizedDescription];return;}NSURL *dir=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];[NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:&error];NSURL *file=[dir URLByAppendingPathComponent:@"rksys.dat"];if(![data writeToURL:file options:NSDataWritingAtomic error:&error]){[weakSelf showIntegrationAlert:@"Export Failed" message:error.localizedDescription];return;}[weakSelf presentGhostPicker:[[UIDocumentPickerViewController alloc] initForExportingURLs:@[file] asCopy:YES] importing:NO];}]];
+  [sheet addAction:[UIAlertAction actionWithTitle:@"Export Save Backup…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
+    (void)action;
+    KartPadRuntimeOverlayHost *strongSelf = weakSelf;
+    if (!strongSelf) return;
+    UIAlertController *progress = [UIAlertController alertControllerWithTitle:@"Exporting Save Backup"
+        message:@"Preparing rksys.dat…"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [strongSelf presentOverlayAlert:progress completion:^{
+      dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *error = nil;
+        NSData *data = KartPadReadSave(profile, &error);
+        NSURL *dir = nil;
+        NSURL *file = nil;
+        BOOL ok = NO;
+        if (data != nil) {
+          dir = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[@"KartPadExport-" stringByAppendingString:NSUUID.UUID.UUIDString]] isDirectory:YES];
+          [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:&error];
+          file = [dir URLByAppendingPathComponent:@"rksys.dat"];
+          ok = [data writeToURL:file options:NSDataWritingAtomic error:&error];
+          if (!ok) {
+            [NSFileManager.defaultManager removeItemAtURL:dir error:nil];
+          }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+          KartPadRuntimeOverlayHost *s2 = weakSelf;
+          if (!s2) {
+            if (dir != nil) [NSFileManager.defaultManager removeItemAtURL:dir error:nil];
+            return;
+          }
+          if (!data) {
+            [s2 showIntegrationAlert:@"Save Unavailable" message:error.localizedDescription ?: @"No save exists yet."];
+            return;
+          }
+          if (!ok) {
+            [s2 showIntegrationAlert:@"Export Failed" message:error.localizedDescription ?: @"Save could not be exported."];
+            return;
+          }
+          [s2 presentGhostPicker:[[UIDocumentPickerViewController alloc] initForExportingURLs:@[file] asCopy:YES] importing:NO exportTempDir:dir];
+        });
+      });
+    }];
+  }]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Restore Save Backup…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[weakSelf confirmSaveRestore:profile];}]];
   if(![profile isEqualToString:@"original"]){
     [sheet addAction:[UIAlertAction actionWithTitle:@"Restore Retro Ratings…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){[weakSelf confirmRetroRatingRestore:profile];}]];
@@ -5676,14 +6227,15 @@ static void KartPadApplySoundLevels(BOOL persist) {
   [sheet addAction:[UIAlertAction actionWithTitle:@"Done" style:UIAlertActionStyleCancel handler:nil]];[self presentOverlayAlert:sheet];
 }
 - (void)confirmRetroRatingRestore:(NSString *)profile {
-  UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"Restore Retro Rewind Ratings?" message:@"Restore your rksys.dat and restart first. Choose RRRating.pul from your PC / Wheel Wizard backup (Wii/shared2/Pulsar/RRRating/RRRating.pul or legacy RetroRewind6/RRRating.pul). Matched ratings will be applied in 6.14 format on restart with a backup. Verify offline before racing online." preferredStyle:UIAlertControllerStyleAlert];
+  UIAlertController *confirm=[UIAlertController alertControllerWithTitle:@"Restore Retro Rewind Ratings?" message:@"Choose RRRating.pul from your PC / Wheel Wizard backup (Wii/shared2/Pulsar/RRRating/RRRating.pul or legacy RetroRewind6/RRRating.pul). You can stage rksys.dat, RRRating.pul, and RRFriend.pul together before one restart. Matched ratings will be applied in 6.14 format on restart with a backup. Verify offline before racing online." preferredStyle:UIAlertControllerStyleAlert];
   __weak KartPadRuntimeOverlayHost *weakSelf=self;
   [confirm addAction:[UIAlertAction actionWithTitle:@"Choose RRRating.pul…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
     KartPadRuntimeOverlayHost *strongSelf=weakSelf; if(!strongSelf)return;
-    strongSelf->_retroRatingImportProfile=profile;
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
     picker.delegate=strongSelf;
-    [strongSelf presentGhostPicker:picker importing:NO];
+    [strongSelf presentDocumentPicker:picker prepareFlags:^{
+      strongSelf->_retroRatingImportProfile = profile;
+    }];
   }]];
   [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[self presentOverlayAlert:confirm];
 }
@@ -5692,10 +6244,11 @@ static void KartPadApplySoundLevels(BOOL persist) {
   __weak KartPadRuntimeOverlayHost *weakSelf=self;
   [confirm addAction:[UIAlertAction actionWithTitle:@"Choose RRFriend.pul…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
     KartPadRuntimeOverlayHost *strongSelf=weakSelf; if(!strongSelf)return;
-    strongSelf->_choosingRetroFriendImport=YES;
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
     picker.delegate=strongSelf;
-    [strongSelf presentGhostPicker:picker importing:NO];
+    [strongSelf presentDocumentPicker:picker prepareFlags:^{
+      strongSelf->_choosingRetroFriendImport = YES;
+    }];
   }]];
   [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[self presentOverlayAlert:confirm];
 }
@@ -5706,10 +6259,11 @@ static void KartPadApplySoundLevels(BOOL persist) {
   [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[self presentOverlayAlert:confirm];
 }
 - (void)chooseSaveRestore:(NSString *)profile {
-  _saveImportProfile=profile;
   UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
   picker.delegate=self;
-  [self presentGhostPicker:picker importing:NO];
+  [self presentDocumentPicker:picker prepareFlags:^{
+    self->_saveImportProfile = profile;
+  }];
 }
 
 - (void)showGhostActionsForLicense:(NSUInteger)license {
@@ -5722,13 +6276,17 @@ static void KartPadApplySoundLevels(BOOL persist) {
     if(records.count==0){[weakSelf showIntegrationAlert:error != nil ? @"Ghost Export Unavailable" : @"No Saved Ghosts" message:error.localizedDescription ?: @"This Original license has no saved personal-best or downloaded ghosts. Choose the license used for your time trial. Retro Rewind ghosts are not supported here, including Wii courses played in Retro."];return;}
     UIAlertController *choose=[UIAlertController alertControllerWithTitle:@"Choose Ghost" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
     for(NSDictionary *record in records)[choose addAction:[UIAlertAction actionWithTitle:record[@"name"] style:UIAlertActionStyleDefault handler:^(UIAlertAction *selected){
-      NSURL *directory=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString] isDirectory:YES];
+      NSURL *directory=[NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[@"KartPadExport-" stringByAppendingString:NSUUID.UUID.UUIDString]] isDirectory:YES];
       NSError *writeError=nil;
       [NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&writeError];
       NSURL *file=[directory URLByAppendingPathComponent:@"KartPad-ghost.rkg"];
-      if(![record[@"data"] writeToURL:file options:NSDataWritingAtomic error:&writeError]){[weakSelf showIntegrationAlert:@"Ghost Export Failed" message:writeError.localizedDescription];return;}
+      if(![record[@"data"] writeToURL:file options:NSDataWritingAtomic error:&writeError]){
+        [NSFileManager.defaultManager removeItemAtURL:directory error:nil];
+        [weakSelf showIntegrationAlert:@"Ghost Export Failed" message:writeError.localizedDescription];
+        return;
+      }
       UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForExportingURLs:@[file] asCopy:YES];
-      [weakSelf presentGhostPicker:picker importing:NO];
+      [weakSelf presentGhostPicker:picker importing:NO exportTempDir:directory];
     }]];
     [choose addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [weakSelf presentOverlayAlert:choose];
@@ -5864,8 +6422,24 @@ static void KartPadApplySoundLevels(BOOL persist) {
 
 @end
 
+static void KartPadSweepStaleExportTempDirs() {
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSString *tmp = NSTemporaryDirectory();
+  for (NSString *name in [fm contentsOfDirectoryAtPath:tmp error:nil]) {
+    if ([name hasPrefix:@"KartPadExport-"]) {
+      [fm removeItemAtPath:[tmp stringByAppendingPathComponent:name] error:nil];
+    }
+  }
+}
+
 extern "C" bool KartPadMobileEnsureGameDataAvailable() {
   KartPadSystemDiagnosticsStart();
+  KartPadSweepStaleExportTempDirs();
+  NSUInteger clearedCaches = [KartPadRetroRewindInstaller applyPendingShaderCacheClear];
+  if (clearedCaches > 0) {
+    NSLog(@"[KartPad] applied scheduled shader cache clear (%lu files removed before GPU init)",
+          (unsigned long)clearedCaches);
+  }
   KartPadApplyPrivateServerAtLaunch();
   NSString *restoredCountry = nil;
   NSError *profileError = nil;
@@ -6028,9 +6602,9 @@ extern "C" bool KartPadMobileReadClassicInputForPlayer(
   // Latch only physical-controller input. Player 1 also carries touch, whose A
   // button has its own lock, so it latches only while a controller is connected.
   auto &accelerateLatch = gKartPadControllerAccelerateLatches[player];
-  const bool controllerActive = player == 0
-      ? [KartPadPhysicalControllers sharedControllers].connectedControllerCount > 0
-      : source.connected != 0;
+  const BOOL playerOneHasController =
+      player == 0 && [[KartPadPhysicalControllers sharedControllers] isPlayerConnected:0];
+  const bool controllerActive = player == 0 ? (playerOneHasController == YES) : source.connected != 0;
   if (controllerActive) {
     const auto nowMs = std::chrono::duration_cast<std::chrono::milliseconds>(
         std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -6047,7 +6621,7 @@ extern "C" bool KartPadMobileReadClassicInputForPlayer(
   KartPadMotionSteering *motion = [KartPadMotionSteering sharedSteering];
   const BOOL shakeTrick = player == 0 ? [motion consumeShakeTrick] : NO;
   if (player == 0) {
-    if ([KartPadPhysicalControllers sharedControllers].connectedControllerCount == 0) {
+    if (!playerOneHasController) {
       kartpad::mobile::ApplyMotionInput(adapted, motion.currentSteering,
                                         shakeTrick);
     } else if (motion.shakeWithController) {

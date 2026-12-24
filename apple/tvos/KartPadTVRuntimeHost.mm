@@ -98,11 +98,17 @@ NSString *KartPadTVValidateGameData(NSError **error) {
   if (magic != 0x5d1c9ea3u) return @"The Wii disc header is invalid.";
   NSString *hash = KartPadTVSHA256(
       [root stringByAppendingPathComponent:@"sys/main.dol"], error);
+  if (hash == nil) {
+    return @"Could not read sys/main.dol from the game data folder.";
+  }
   if (![hash isEqualToString:kKartPadSupportedDOLHash]) {
     return @"This game data is modified (for example Wiimmfi-patched or pre-patched). Please use a clean RMCP01 dump.";
   }
   NSString *relHash = KartPadTVSHA256(
       [root stringByAppendingPathComponent:@"files/rel/StaticR.rel"], error);
+  if (relHash == nil) {
+    return @"Could not read files/rel/StaticR.rel from the game data folder.";
+  }
   if (![relHash isEqualToString:kKartPadSupportedRELHash]) {
     return @"This game data is modified (for example Wiimmfi-patched or pre-patched). Please use a clean RMCP01 dump.";
   }
@@ -374,6 +380,20 @@ UIButton *KartPadTVButton(NSString *title, UIColor *color,
     dsu.inverted = !dsu.inverted;
     [weakSelf showDsuSettings];
   }]];
+  [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"Tilt Sensitivity: %.2gx", dsu.sensitivity]
+      style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    (void)action;
+    const float steps[] = {0.75f, 1.0f, 1.5f, 2.0f};
+    float next = steps[0];
+    for (size_t i = 0; i < 4; ++i) {
+      if (dsu.sensitivity < steps[i] - 0.05f) {
+        next = steps[i];
+        break;
+      }
+    }
+    dsu.sensitivity = next;
+    [weakSelf showDsuSettings];
+  }]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Recenter Tilt"
       style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
     (void)action;
@@ -382,6 +402,45 @@ UIButton *KartPadTVButton(NSString *title, UIColor *color,
   }]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Back" style:UIAlertActionStyleCancel handler:nil]];
   [self presentMultiplayerAlert:sheet];
+}
+
+static BOOL KartPadTVIsValidDsuHost(NSString *host) {
+  if (host.length == 0 || host.length > 253) return NO;
+  if ([host containsString:@"://"] ||
+      [host rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound ||
+      [host rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location != NSNotFound) {
+    return NO;
+  }
+  for (NSUInteger i = 0; i < host.length; ++i) {
+    unichar c = [host characterAtIndex:i];
+    BOOL allowed = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                   (c >= '0' && c <= '9') || c == '.' || c == '-';
+    if (!allowed) return NO;
+  }
+  if ([host hasPrefix:@"."] || [host hasSuffix:@"."] ||
+      [host hasPrefix:@"-"] || [host hasSuffix:@"-"]) {
+    return NO;
+  }
+  return YES;
+}
+
+static BOOL KartPadTVParseDsuPort(NSString *rawPort, NSInteger *outPort) {
+  NSString *trimmed = [rawPort stringByTrimmingCharactersInSet:
+      NSCharacterSet.whitespaceAndNewlineCharacterSet];
+  if (trimmed.length == 0) {
+    if (outPort != nullptr) *outPort = 26760;
+    return YES;
+  }
+  if (trimmed.length > 5) return NO;
+  NSInteger parsed = 0;
+  for (NSUInteger i = 0; i < trimmed.length; ++i) {
+    unichar c = [trimmed characterAtIndex:i];
+    if (c < '0' || c > '9') return NO;
+    parsed = parsed * 10 + (NSInteger)(c - '0');
+  }
+  if (parsed < 1 || parsed > 65535) return NO;
+  if (outPort != nullptr) *outPort = parsed;
+  return YES;
 }
 
 - (void)showDsuEndpointEditor {
@@ -401,13 +460,28 @@ UIButton *KartPadTVButton(NSString *title, UIColor *color,
     field.keyboardType = UIKeyboardTypeNumberPad;
   }];
   __weak KartPadTVLaunchHost *weakSelf = self;
+  __weak UIAlertController *weakEditor = editor;
   [editor addAction:[UIAlertAction actionWithTitle:@"Save"
       style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
     (void)action;
-    NSString *host = editor.textFields.count > 0 ? editor.textFields[0].text : @"";
-    NSInteger port = editor.textFields.count > 1 ? editor.textFields[1].text.integerValue : 26760;
+    UIAlertController *strongEditor = weakEditor;
+    NSString *rawHost = strongEditor.textFields.count > 0 ? (strongEditor.textFields[0].text ?: @"") : @"";
+    NSString *host = [rawHost stringByTrimmingCharactersInSet:
+        NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *rawPort = strongEditor.textFields.count > 1 ? (strongEditor.textFields[1].text ?: @"") : @"";
+    NSInteger port = 26760;
+    if (!KartPadTVIsValidDsuHost(host)) {
+      [weakSelf showFailure:@"Enter a valid IPv4 address or hostname without spaces, a URL scheme, or a port."
+                      error:nil retry:^{ [weakSelf showDsuEndpointEditor]; }];
+      return;
+    }
+    if (!KartPadTVParseDsuPort(rawPort, &port)) {
+      [weakSelf showFailure:@"Enter a UDP port number between 1 and 65535 (default 26760)."
+                      error:nil retry:^{ [weakSelf showDsuEndpointEditor]; }];
+      return;
+    }
     dsu.serverHost = host;
-    dsu.serverPort = port > 0 ? port : 26760;
+    dsu.serverPort = port;
     dsu.enabled = YES;
     [dsu start];
     [weakSelf showGameDataState];
@@ -461,9 +535,10 @@ UIButton *KartPadTVButton(NSString *title, UIColor *color,
     field.autocorrectionType = UITextAutocorrectionTypeNo;
   }];
   __weak KartPadTVLaunchHost *weakSelf = self;
+  __weak UIAlertController *weakEditor = editor;
   [editor addAction:[UIAlertAction actionWithTitle:@"Save for Next Launch"
       style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-    NSString *host = [editor.textFields.firstObject.text stringByTrimmingCharactersInSet:
+    NSString *host = [weakEditor.textFields.firstObject.text stringByTrimmingCharactersInSet:
         NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (KartPad::Network::IsPublicWfcDomain(host.UTF8String ?: "")) {
       [weakSelf showFailure:@"Retro Rewind already connects to Retro WFC. This setting is only for your own Wii server, so leave it empty."
@@ -513,8 +588,9 @@ UIButton *KartPadTVButton(NSString *title, UIColor *color,
   }
   NSError *error = nil;
   if (!KartPadTVWriteRuntimePaths(&error)) {
+    __weak KartPadTVLaunchHost *weakSelf = self;
     [self showFailure:@"KartPad could not prepare its runtime paths."
-               error:error retry:^{ [self finishWithRetroRewind:retroRewind]; }];
+               error:error retry:^{ [weakSelf finishWithRetroRewind:retroRewind]; }];
     return;
   }
   gKartPadTVRetroRewindSelected = retroRewind;
@@ -527,7 +603,10 @@ UIButton *KartPadTVButton(NSString *title, UIColor *color,
 - (void)showFailure:(NSString *)title error:(NSError *)error
                retry:(void (^)(void))retry {
   __weak KartPadTVLaunchHost *weakSelf = self;
-  NSString *message = error.localizedDescription ?: title;
+  NSString *detail = error.localizedDescription;
+  NSString *message = (title.length > 0 && detail.length > 0)
+      ? [NSString stringWithFormat:@"%@\n\n%@", title, detail]
+      : (detail.length > 0 ? detail : (title ?: @"An unexpected error occurred."));
   UIButton *again = KartPadTVButton(@"Try Again", UIColor.systemBlueColor, retry);
   UIButton *back = KartPadTVButton(@"Back", UIColor.systemGrayColor, ^{
     [weakSelf showGameDataState];
@@ -574,27 +653,42 @@ UIButton *KartPadTVButton(NSString *title, UIColor *color,
     NSError *requestError = error;
     NSString *stagedArchive = nil;
     if (requestError == nil && location != nil && http.statusCode == 200) {
-      stagedArchive = [NSTemporaryDirectory() stringByAppendingPathComponent:
-          [NSString stringWithFormat:@"KartPad-RetroRewind-%@.zip",
-                                     NSUUID.UUID.UUIDString]];
-      NSError *moveError = nil;
-      if (![NSFileManager.defaultManager moveItemAtURL:location
-          toURL:[NSURL fileURLWithPath:stagedArchive] error:&moveError]) {
-        requestError = moveError;
-        stagedArchive = nil;
+      if (![http.URL.scheme.lowercaseString isEqualToString:@"https"]) {
+        requestError = [NSError errorWithDomain:@"dev.kartpad.tv" code:400
+            userInfo:@{NSLocalizedDescriptionKey: @"The official Retro Rewind download redirected to an insecure URL."}];
+      } else {
+        stagedArchive = [NSTemporaryDirectory() stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"KartPad-RetroRewind-%@.zip",
+                                       NSUUID.UUID.UUIDString]];
+        NSError *moveError = nil;
+        if (![NSFileManager.defaultManager moveItemAtURL:location
+            toURL:[NSURL fileURLWithPath:stagedArchive] error:&moveError]) {
+          requestError = moveError;
+          stagedArchive = nil;
+        }
       }
     }
     dispatch_async(dispatch_get_main_queue(), ^{
-      weakSelf.downloadTask = nil;
+      KartPadTVLaunchHost *strongSelf = weakSelf;
+      if (strongSelf == nil) {
+        if (stagedArchive != nil) {
+          [NSFileManager.defaultManager removeItemAtPath:stagedArchive error:nil];
+        }
+        return;
+      }
+      strongSelf.downloadTask = nil;
       if (requestError != nil || stagedArchive == nil || http.statusCode != 200) {
+        if (stagedArchive != nil) {
+          [NSFileManager.defaultManager removeItemAtPath:stagedArchive error:nil];
+        }
         NSError *shownError = requestError ?: [NSError errorWithDomain:@"dev.kartpad.tv"
             code:http.statusCode userInfo:@{NSLocalizedDescriptionKey:
                 @"The official Retro Rewind download did not return a valid response."}];
-        [weakSelf showFailure:@"Retro Rewind download failed." error:shownError
-                         retry:^{ [weakSelf downloadRetroRewind]; }];
+        [strongSelf showFailure:@"Retro Rewind download failed." error:shownError
+                          retry:^{ [weakSelf downloadRetroRewind]; }];
         return;
       }
-      [weakSelf installArchiveAtPath:stagedArchive];
+      [strongSelf installArchiveAtPath:stagedArchive];
     });
   }];
   [self.downloadTask resume];
@@ -605,9 +699,7 @@ UIButton *KartPadTVButton(NSString *title, UIColor *color,
     [self finishWithRetroRewind:NO];
     return;
   }
-  NSError *error = nil;
-  if ([KartPadRetroRewindInstaller validateInstalledRoot:
-          KartPadRetroRewindInstaller.installedRootPath error:&error]) {
+  if ([KartPadRetroRewindInstaller isInstalled]) {
     [self finishWithRetroRewind:YES];
     return;
   }

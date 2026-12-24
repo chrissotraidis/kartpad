@@ -86,9 +86,14 @@ class KartPadOverlayView(context: Context) : View(context) {
     private var itemHold = KartPadTouchSettings.itemHold(context)
     private var itemLocked = false
     private var leftStickAnchor: PointF? = null
-    private val floatingStickDrawingFrame = RectF()
     private var debugVirtualKeyHapticCount = 0
     private var lastPublishedButtons = 0
+    private var hasPublishedTouchState = false
+    private var lastPublishedLeftX = 0f
+    private var lastPublishedLeftY = 0f
+    private var lastPublishedRightX = 0f
+    private var lastPublishedRightY = 0f
+    private var lastPublishedConnected = false
     private var accessibilityButtons = 0
     private var controllerKeyButtons = 0
     private val accessibilityPulseGenerations = mutableMapOf<String, Int>()
@@ -102,11 +107,15 @@ class KartPadOverlayView(context: Context) : View(context) {
     private var controlSizeScale = KartPadTouchSettings.size(context)
     private var modernCStickHorizontal = KartPadTouchSettings.modernCStickHorizontal(context)
     private val customOrigins = mutableMapOf<String, PointF>()
+    private var cachedHiddenControls: Set<String> = emptySet()
+    private val cachedControlSizes = mutableMapOf<String, Float>()
+    private var layoutDirty = true
     private var editingLayout = false
     private var selectedControlId: String? = null
     private var editPointerId = MotionEvent.INVALID_POINTER_ID
     private var editLastX = 0f
     private var editLastY = 0f
+    private val buttonFontMetrics = Paint.FontMetrics()
     var onEditSelectionChanged: ((String?, Float, Boolean) -> Unit)? = null
 
     init {
@@ -123,20 +132,24 @@ class KartPadOverlayView(context: Context) : View(context) {
             menuButtonFrame.right == right && menuButtonFrame.bottom == bottom
         ) return
         menuButtonFrame.set(left, top, right, bottom)
+        layoutDirty = true
         invalidate()
     }
 
     @Suppress("DEPRECATION")
     override fun onApplyWindowInsets(insets: WindowInsets): WindowInsets {
-        if (insetLeft != insets.systemWindowInsetLeft || insetTop != insets.systemWindowInsetTop ||
+        val changed = insetLeft != insets.systemWindowInsetLeft || insetTop != insets.systemWindowInsetTop ||
             insetRight != insets.systemWindowInsetRight || insetBottom != insets.systemWindowInsetBottom
-        ) clearTouchInput()
+        if (changed) clearTouchInput()
         insetLeft = insets.systemWindowInsetLeft
         insetTop = insets.systemWindowInsetTop
         insetRight = insets.systemWindowInsetRight
         insetBottom = insets.systemWindowInsetBottom
-        requestLayout()
-        invalidate()
+        if (changed) {
+            layoutDirty = true
+            requestLayout()
+            invalidate()
+        }
         return super.onApplyWindowInsets(insets)
     }
 
@@ -147,15 +160,16 @@ class KartPadOverlayView(context: Context) : View(context) {
 
     override fun onDetachedFromWindow() {
         clearTouchInput()
+        mainHandler.removeCallbacksAndMessages(null)
         super.onDetachedFromWindow()
     }
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        layoutControls()
+        ensureLayout()
         controls.forEach { control ->
             val identifier = editableIdentifier(control)
-            val hidden = KartPadTouchSettings.isHidden(context, identifier)
+            val hidden = isControlHidden(identifier)
             if (hidden && !editingLayout) return@forEach
             if (control.kind == Kind.LEFT_STICK && !editingLayout && leftStickAnchor == null) {
                 return@forEach
@@ -165,22 +179,13 @@ class KartPadOverlayView(context: Context) : View(context) {
                 editingLayout -> 1f
                 else -> controlOpacity
             }
-            val anchor = if (control.kind == Kind.LEFT_STICK && !editingLayout) leftStickAnchor else null
-            val drawingFrame = if (anchor == null) control.frame else floatingStickDrawingFrame.apply {
-                set(control.frame)
-                offset(anchor.x - control.frame.centerX(), anchor.y - control.frame.centerY())
-            }
-            val saved = canvas.saveLayerAlpha(
-                drawingFrame,
-                (alpha * 255f).roundToInt().coerceIn(0, 255),
-            )
+            val alphaByte = (alpha * 255f).roundToInt().coerceIn(0, 255)
             when (control.kind) {
-                Kind.BUTTON -> drawButton(canvas, control)
-                Kind.LEFT_STICK -> drawStick(canvas, control, leftX, leftY)
-                Kind.RIGHT_STICK -> drawStick(canvas, control, rightX, rightY)
+                Kind.BUTTON -> drawButton(canvas, control, alphaByte)
+                Kind.LEFT_STICK -> drawStick(canvas, control, leftX, leftY, alphaByte)
+                Kind.RIGHT_STICK -> drawStick(canvas, control, rightX, rightY, alphaByte)
             }
-            if (editingLayout) drawEditOutline(canvas, control, identifier)
-            canvas.restoreToCount(saved)
+            if (editingLayout) drawEditOutline(canvas, control, identifier, alphaByte)
         }
     }
 
@@ -188,9 +193,11 @@ class KartPadOverlayView(context: Context) : View(context) {
         KartPadRuntimeHealth.lastTouchUptimeMs = SystemClock.uptimeMillis()
         if (editingLayout) return onEditTouchEvent(event)
         val actionIndex = event.actionIndex
+        var visualChanged = false
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN,
             MotionEvent.ACTION_POINTER_DOWN -> {
+                ensureLayout()
                 val pointerId = event.getPointerId(actionIndex)
                 val control = hitTest(event.getX(actionIndex), event.getY(actionIndex))
                 if (control == null) {
@@ -206,25 +213,35 @@ class KartPadOverlayView(context: Context) : View(context) {
                 if (control.id == "A") beginGasPress()
                 if (control.id == "L") beginItemPress()
                 updateOwnedControl(control, event.getX(actionIndex), event.getY(actionIndex))
+                visualChanged = true
             }
             MotionEvent.ACTION_MOVE -> {
+                val prevLeftX = leftX
+                val prevLeftY = leftY
+                val prevRightX = rightX
+                val prevRightY = rightY
                 for (index in 0 until event.pointerCount) {
                     val owner = pointerOwners[event.getPointerId(index)] ?: continue
                     controls.firstOrNull { it.id == owner }?.let {
                         updateOwnedControl(it, event.getX(index), event.getY(index))
                     }
                 }
+                visualChanged = leftX != prevLeftX || leftY != prevLeftY ||
+                    rightX != prevRightX || rightY != prevRightY
             }
             MotionEvent.ACTION_UP,
             MotionEvent.ACTION_POINTER_UP -> {
-                releasePointer(event.getPointerId(actionIndex))
+                visualChanged = releasePointer(event.getPointerId(actionIndex))
                 if (event.actionMasked == MotionEvent.ACTION_UP) performClick()
             }
-            MotionEvent.ACTION_CANCEL -> clearTouchInput()
+            MotionEvent.ACTION_CANCEL -> {
+                clearTouchInput()
+                visualChanged = true
+            }
             else -> return pointerOwners.isNotEmpty()
         }
         publishState(connected = true)
-        invalidate()
+        if (visualChanged) invalidate()
         return true
     }
 
@@ -235,6 +252,7 @@ class KartPadOverlayView(context: Context) : View(context) {
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
+        layoutDirty = true
         clearTouchInput()
     }
 
@@ -280,6 +298,12 @@ class KartPadOverlayView(context: Context) : View(context) {
         itemHoldGeneration += 1
         leftStickAnchor = null
         lastPublishedButtons = 0
+        hasPublishedTouchState = false
+        lastPublishedLeftX = 0f
+        lastPublishedLeftY = 0f
+        lastPublishedRightX = 0f
+        lastPublishedRightY = 0f
+        lastPublishedConnected = false
         gasHoldGeneration += 1
         updateGasAccessibility()
         updateItemAccessibility()
@@ -834,17 +858,21 @@ class KartPadOverlayView(context: Context) : View(context) {
     }
 
     fun setHiddenForController(hidden: Boolean) {
-        if (hiddenForController == hidden) return
+        val changed = hiddenForController != hidden
         hiddenForController = hidden
-        if (hidden) {
-            clearTouchInput()
-            visibility = INVISIBLE
-        } else {
-            visibility = VISIBLE
-            publishState(connected = true)
-            invalidate()
+        if (!editingLayout) {
+            val targetVisibility = if (hidden) INVISIBLE else VISIBLE
+            if (!changed && visibility == targetVisibility) return
+            if (hidden) {
+                clearTouchInput()
+                visibility = INVISIBLE
+            } else {
+                visibility = VISIBLE
+                publishState(connected = true)
+                invalidate()
+            }
+            sendAccessibilityTreeChanged()
         }
-        sendAccessibilityTreeChanged()
     }
 
     fun reloadPresentationSettings() {
@@ -887,13 +915,20 @@ class KartPadOverlayView(context: Context) : View(context) {
         editingLayout = false
         selectedControlId = null
         editPointerId = MotionEvent.INVALID_POINTER_ID
+        visibility = if (hiddenForController) INVISIBLE else VISIBLE
         invalidate()
         sendAccessibilityTreeChanged()
     }
 
     fun setSelectedControlSize(value: Float) {
         val identifier = selectedControlId ?: return
-        KartPadTouchSettings.setControlSize(context, identifier, value)
+        val sizeKey = if (identifier == "R") "L" else identifier
+        KartPadTouchSettings.setControlSize(context, if (identifier == "R") "L" else identifier, value)
+        cachedControlSizes[sizeKey] = value.coerceIn(
+            KartPadTouchSettings.MIN_CONTROL_SIZE,
+            KartPadTouchSettings.MAX_CONTROL_SIZE,
+        )
+        layoutDirty = true
         notifyEditSelection()
         requestLayout()
         invalidate()
@@ -902,9 +937,13 @@ class KartPadOverlayView(context: Context) : View(context) {
 
     fun toggleSelectedControlVisibility() {
         val identifier = selectedControlId ?: return
-        KartPadTouchSettings.setHidden(
-            context, identifier, !KartPadTouchSettings.isHidden(context, identifier),
-        )
+        val nowHidden = !isControlHidden(identifier)
+        KartPadTouchSettings.setHidden(context, identifier, nowHidden)
+        cachedHiddenControls = if (nowHidden) {
+            cachedHiddenControls + identifier
+        } else {
+            cachedHiddenControls - identifier
+        }
         notifyEditSelection()
         invalidate()
         sendAccessibilityTreeChanged()
@@ -958,11 +997,25 @@ class KartPadOverlayView(context: Context) : View(context) {
         centerX: Float, centerY: Float, fill: Int, darkText: Boolean = false,
     ) = Control(id, label, Kind.BUTTON, mask, centerX, centerY, width, height, fill, darkText)
 
+    private fun ensureLayout() {
+        if (layoutDirty) {
+            layoutControls()
+        }
+    }
+
+    private fun isControlHidden(identifier: String): Boolean = identifier in cachedHiddenControls
+
+    private fun cachedControlSize(identifier: String): Float {
+        val key = if (identifier == "R") "L" else identifier
+        return cachedControlSizes[key] ?: KartPadTouchSettings.controlSize(context, key)
+    }
+
     private fun layoutControls() {
         val safe = safeFrame()
         val tabletLayout = resources.configuration.smallestScreenWidthDp >= 600
         val tabletDefaults = tabletLayout &&
-            safe.width() / resources.displayMetrics.density >= 1000f
+            safe.width() / resources.displayMetrics.density >= 1000f &&
+            safe.height() / resources.displayMetrics.density >= 500f
         val baseScale = if (tabletDefaults) {
             1f
         } else {
@@ -971,8 +1024,7 @@ class KartPadOverlayView(context: Context) : View(context) {
         controls.forEach { control ->
             val identifier = editableIdentifier(control)
             // Current Apple R is an ordinary digital button, with L's bounds.
-            val individualScale = KartPadTouchSettings.controlSize(context,
-                if (identifier == "R") "L" else identifier)
+            val individualScale = cachedControlSize(if (identifier == "R") "L" else identifier)
             val combinedScale = baseScale * controlSizeScale * individualScale
             val tabletSize = if (tabletDefaults) tabletControlSize(control.id) else null
             val controlWidth = dp(tabletSize?.x ?: control.width) * combinedScale
@@ -989,7 +1041,7 @@ class KartPadOverlayView(context: Context) : View(context) {
                 centerY = safe.top + center.y * safe.height()
             } else if (control.id == "A") {
                 val margin = max(dp(8f), dp(18f) * baseScale)
-                val cameraScale = KartPadTouchSettings.controlSize(context, "c")
+                val cameraScale = cachedControlSize("c")
                 val camera = dp(86f) * baseScale * controlSizeScale * cameraScale
                 centerX = safe.right - margin - controlWidth * 0.5f
                 centerY = safe.bottom - margin - camera - controlHeight * 0.5f - dp(18f) * baseScale
@@ -1002,14 +1054,20 @@ class KartPadOverlayView(context: Context) : View(context) {
                     safe.top + dp(54f) + controlHeight * 0.5f,
                 ) else safe.top + control.centerY * safe.height()
             }
-            val boundedCenterX = centerX.coerceIn(
-                safe.left + controlWidth * 0.5f,
-                safe.right - controlWidth * 0.5f,
-            )
-            var boundedCenterY = centerY.coerceIn(
-                safe.top + controlHeight * 0.5f,
-                safe.bottom - controlHeight * 0.5f,
-            )
+            val minCenterX = safe.left + controlWidth * 0.5f
+            val maxCenterX = safe.right - controlWidth * 0.5f
+            val boundedCenterX = if (minCenterX <= maxCenterX) {
+                centerX.coerceIn(minCenterX, maxCenterX)
+            } else {
+                safe.centerX()
+            }
+            val minCenterY = safe.top + controlHeight * 0.5f
+            val maxCenterY = safe.bottom - controlHeight * 0.5f
+            var boundedCenterY = if (minCenterY <= maxCenterY) {
+                centerY.coerceIn(minCenterY, maxCenterY)
+            } else {
+                safe.centerY()
+            }
             if (control.id == "Start" && !menuButtonFrame.isEmpty) {
                 val gap = dp(6f)
                 val overlaps = boundedCenterX - controlWidth * 0.5f < menuButtonFrame.right + gap &&
@@ -1041,6 +1099,7 @@ class KartPadOverlayView(context: Context) : View(context) {
                 adjustedCenterY + controlHeight * 0.5f,
             )
         }
+        layoutDirty = false
     }
 
     private fun tabletControlSize(id: String): PointF = when (id) {
@@ -1080,18 +1139,33 @@ class KartPadOverlayView(context: Context) : View(context) {
 
     private fun reloadCustomSettings() {
         customOrigins.clear()
+        cachedControlSizes.clear()
+        cachedHiddenControls = KartPadTouchSettings.hiddenControls(context)
         controls.map(::editableIdentifier).distinct().forEach { identifier ->
             KartPadTouchSettings.origin(context, identifier)?.let {
                 customOrigins[identifier] = it
             }
+            val sizeKey = if (identifier == "R") "L" else identifier
+            if (sizeKey !in cachedControlSizes) {
+                cachedControlSizes[sizeKey] = KartPadTouchSettings.controlSize(context, sizeKey)
+            }
         }
+        layoutDirty = true
     }
 
-    private fun drawEditOutline(canvas: Canvas, control: Control, identifier: String) {
+    private fun modulateColorAlpha(color: Int, alphaByte: Int): Int {
+        val scaledAlpha = (Color.alpha(color) * alphaByte + 127) / 255
+        return Color.argb(scaledAlpha, Color.red(color), Color.green(color), Color.blue(color))
+    }
+
+    private fun drawEditOutline(canvas: Canvas, control: Control, identifier: String, alphaByte: Int) {
         val selected = identifier == selectedControlId
         val originalColor = strokePaint.color
         val originalWidth = strokePaint.strokeWidth
-        strokePaint.color = if (selected) EDIT_SELECTED_COLOR else EDIT_AVAILABLE_COLOR
+        strokePaint.color = modulateColorAlpha(
+            if (selected) EDIT_SELECTED_COLOR else EDIT_AVAILABLE_COLOR,
+            alphaByte,
+        )
         strokePaint.strokeWidth = dp(if (selected) 4f else 3f)
         val radius = min(control.frame.width(), control.frame.height()) * 0.5f
         canvas.drawRoundRect(control.frame, radius, radius, strokePaint)
@@ -1099,35 +1173,43 @@ class KartPadOverlayView(context: Context) : View(context) {
         strokePaint.strokeWidth = originalWidth
     }
 
-    private fun drawButton(canvas: Canvas, control: Control) {
+    private fun drawButton(canvas: Canvas, control: Control, alphaByte: Int) {
         fillPaint.style = Paint.Style.FILL
-        fillPaint.color = buttonFillColor(control)
+        fillPaint.color = modulateColorAlpha(buttonFillColor(control), alphaByte)
+        strokePaint.color = modulateColorAlpha(DEFAULT_STROKE_COLOR, alphaByte)
         val radius = min(control.frame.width(), control.frame.height()) * 0.5f
         canvas.drawRoundRect(control.frame, radius, radius, fillPaint)
         canvas.drawRoundRect(control.frame, radius, radius, strokePaint)
-        textPaint.color = if (control.darkText) Color.rgb(31, 31, 31) else Color.WHITE
+        textPaint.color = modulateColorAlpha(
+            if (control.darkText) Color.rgb(31, 31, 31) else Color.WHITE,
+            alphaByte,
+        )
         textPaint.textSize = min(control.frame.height() * 0.39f, dp(18f))
-        val metrics = textPaint.fontMetrics
-        val baseline = control.frame.centerY() - (metrics.ascent + metrics.descent) * 0.5f
+        textPaint.getFontMetrics(buttonFontMetrics)
+        val baseline = control.frame.centerY() - (buttonFontMetrics.ascent + buttonFontMetrics.descent) * 0.5f
         canvas.drawText(control.label, control.frame.centerX(), baseline, textPaint)
     }
 
-    private fun drawStick(canvas: Canvas, control: Control, axisX: Float, axisY: Float) {
+    private fun drawStick(canvas: Canvas, control: Control, axisX: Float, axisY: Float, alphaByte: Int) {
         val radius = min(control.frame.width(), control.frame.height()) * 0.5f
         val anchor = if (control.kind == Kind.LEFT_STICK && !editingLayout) leftStickAnchor else null
         val centerX = anchor?.x ?: control.frame.centerX()
         val centerY = anchor?.y ?: control.frame.centerY()
         fillPaint.style = Paint.Style.FILL
-        fillPaint.color = control.fill
+        fillPaint.color = modulateColorAlpha(control.fill, alphaByte)
+        strokePaint.color = modulateColorAlpha(DEFAULT_STROKE_COLOR, alphaByte)
         canvas.drawCircle(centerX, centerY, radius, fillPaint)
         canvas.drawCircle(centerX, centerY, radius, strokePaint)
         val thumbRadius = radius * 0.42f
         val travel = max(0f, radius - thumbRadius - dp(4f))
-        fillPaint.color = if (control.kind == Kind.LEFT_STICK) {
-            Color.argb(240, 148, 148, 148)
-        } else {
-            Color.argb(250, 255, 214, 64)
-        }
+        fillPaint.color = modulateColorAlpha(
+            if (control.kind == Kind.LEFT_STICK) {
+                Color.argb(240, 148, 148, 148)
+            } else {
+                Color.argb(250, 255, 214, 64)
+            },
+            alphaByte,
+        )
         canvas.drawCircle(
             centerX + axisX * travel,
             centerY - axisY * travel,
@@ -1138,7 +1220,7 @@ class KartPadOverlayView(context: Context) : View(context) {
     private fun onEditTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                layoutControls()
+                ensureLayout()
                 val control = hitTest(event.x, event.y) ?: return true
                 selectedControlId = editableIdentifier(control)
                 editPointerId = event.getPointerId(0)
@@ -1152,6 +1234,7 @@ class KartPadOverlayView(context: Context) : View(context) {
                 if (index < 0 || selectedControlId == null) return true
                 val x = event.getX(index)
                 val y = event.getY(index)
+                if (x == editLastX && y == editLastY) return true
                 moveSelectedControl(x - editLastX, y - editLastY)
                 editLastX = x
                 editLastY = y
@@ -1172,14 +1255,19 @@ class KartPadOverlayView(context: Context) : View(context) {
 
     private fun moveSelectedControl(deltaX: Float, deltaY: Float) {
         val identifier = selectedControlId ?: return
-        layoutControls()
+        ensureLayout()
         val selected = controls.filter { editableIdentifier(it) == identifier }
         if (selected.isEmpty()) return
         val bounds = RectF(selected.first().frame)
         selected.drop(1).forEach { bounds.union(it.frame) }
         val safe = safeFrame()
-        val clampedX = deltaX.coerceIn(safe.left - bounds.left, safe.right - bounds.right)
-        val clampedY = deltaY.coerceIn(safe.top - bounds.top, safe.bottom - bounds.bottom)
+        val minDeltaX = safe.left - bounds.left
+        val maxDeltaX = safe.right - bounds.right
+        val clampedX = if (minDeltaX <= maxDeltaX) deltaX.coerceIn(minDeltaX, maxDeltaX) else 0f
+        val minDeltaY = safe.top - bounds.top
+        val maxDeltaY = safe.bottom - bounds.bottom
+        val clampedY = if (minDeltaY <= maxDeltaY) deltaY.coerceIn(minDeltaY, maxDeltaY) else 0f
+        if (clampedX == 0f && clampedY == 0f) return
         val centerX = bounds.centerX() + clampedX
         val centerY = bounds.centerY() + clampedY
         if (safe.width() > 0f && safe.height() > 0f) {
@@ -1187,6 +1275,7 @@ class KartPadOverlayView(context: Context) : View(context) {
                 ((centerX - safe.left) / safe.width()).coerceIn(0f, 1f),
                 ((centerY - safe.top) / safe.height()).coerceIn(0f, 1f),
             )
+            layoutDirty = true
         }
         requestLayout()
         invalidate()
@@ -1196,19 +1285,20 @@ class KartPadOverlayView(context: Context) : View(context) {
         val identifier = selectedControlId
         onEditSelectionChanged?.invoke(
             identifier,
-            identifier?.let { KartPadTouchSettings.controlSize(context, it) } ?: 1f,
-            identifier?.let { KartPadTouchSettings.isHidden(context, it) } ?: false,
+            identifier?.let { cachedControlSize(if (it == "R") "L" else it) } ?: 1f,
+            identifier?.let { isControlHidden(it) } ?: false,
         )
     }
 
     private fun hitTest(x: Float, y: Float): Control? = controls.asReversed().firstOrNull {
-        if (!editingLayout && KartPadTouchSettings.isHidden(context, editableIdentifier(it))) {
+        if (!editingLayout && isControlHidden(editableIdentifier(it))) {
             return@firstOrNull false
         }
         if (!editingLayout && it.kind == Kind.LEFT_STICK) {
-            return@firstOrNull RectF(it.frame).apply {
-                inset(-width() * 0.65f, -height() * 0.45f)
-            }.contains(x, y)
+            val dx = it.frame.width() * 0.65f
+            val dy = it.frame.height() * 0.45f
+            return@firstOrNull x >= it.frame.left - dx && x <= it.frame.right + dx &&
+                y >= it.frame.top - dy && y <= it.frame.bottom + dy
         }
         if (!it.frame.contains(x, y)) return@firstOrNull false
         if (it.kind == Kind.BUTTON && it.frame.width() != it.frame.height()) return@firstOrNull true
@@ -1236,8 +1326,8 @@ class KartPadOverlayView(context: Context) : View(context) {
         }
     }
 
-    private fun releasePointer(pointerId: Int) {
-        val owner = pointerOwners.remove(pointerId) ?: return
+    private fun releasePointer(pointerId: Int): Boolean {
+        val owner = pointerOwners.remove(pointerId) ?: return false
         if (owner == "A") gasHoldGeneration += 1
         if (owner == "L") itemHoldGeneration += 1
         when (controls.firstOrNull { it.id == owner }?.kind) {
@@ -1245,6 +1335,7 @@ class KartPadOverlayView(context: Context) : View(context) {
             Kind.RIGHT_STICK -> { rightX = 0f; rightY = 0f }
             else -> Unit
         }
+        return true
     }
 
     private fun dispatchSingleTouch(
@@ -1293,7 +1384,21 @@ class KartPadOverlayView(context: Context) : View(context) {
         }
         val publishedRightX = if (modernCStickHorizontal) -rightX else rightX
         val publishedLeftX = if (abs(leftX) >= abs(motionSteeringX)) leftX else motionSteeringX
+        val changed = !hasPublishedTouchState ||
+            buttons != lastPublishedButtons ||
+            publishedLeftX != lastPublishedLeftX ||
+            leftY != lastPublishedLeftY ||
+            publishedRightX != lastPublishedRightX ||
+            rightY != lastPublishedRightY ||
+            connected != lastPublishedConnected
         lastPublishedButtons = buttons
+        if (!changed) return
+        hasPublishedTouchState = true
+        lastPublishedLeftX = publishedLeftX
+        lastPublishedLeftY = leftY
+        lastPublishedRightX = publishedRightX
+        lastPublishedRightY = rightY
+        lastPublishedConnected = connected
         nativePublishTouchState(
             buttons, publishedLeftX, leftY, publishedRightX, rightY, connected,
         )
@@ -1357,12 +1462,10 @@ class KartPadOverlayView(context: Context) : View(context) {
     }
 
     private fun visibleAccessibilityControls(): List<Pair<Int, Control>> {
-        layoutControls()
+        ensureLayout()
         return controls.mapIndexedNotNull { index, control ->
             if (hiddenForController ||
-                (!editingLayout && KartPadTouchSettings.isHidden(
-                    context, editableIdentifier(control),
-                ))
+                (!editingLayout && isControlHidden(editableIdentifier(control)))
             ) null else index to control
         }
     }
@@ -1681,6 +1784,7 @@ class KartPadOverlayView(context: Context) : View(context) {
         const val ACTION_STICK_RIGHT = 0x01020004
         const val ACTION_TOGGLE_GAS_LOCK = 0x01020005
         const val ACTION_TOGGLE_ITEM_LOCK = 0x01020006
+        val DEFAULT_STROKE_COLOR: Int = Color.argb(120, 255, 255, 255)
         val LOCKED_GAS_COLOR: Int = Color.argb(250, 15, 199, 235)
         val EDIT_SELECTED_COLOR: Int = Color.rgb(51, 199, 255)
         val EDIT_AVAILABLE_COLOR: Int = Color.rgb(255, 199, 51)

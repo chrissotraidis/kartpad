@@ -12,7 +12,12 @@ bundle="${1:-$repo_root/android/app/build/outputs/bundle/release/app-release.aab
 bundletool="$repo_root/.android-bootstrap/dependencies/bundletool-all-1.18.1.jar"
 java="$repo_root/.android-bootstrap/jdk-$KARTPAD_ANDROID_JDK_VERSION/Contents/Home/bin/java"
 sdk_root="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
-readelf="$sdk_root/ndk/$KARTPAD_ANDROID_NDK/toolchains/llvm/prebuilt/darwin-x86_64/bin/llvm-readelf"
+case "$(uname -s)" in
+  Darwin) ndk_host_tag="darwin-x86_64" ;;
+  Linux) ndk_host_tag="linux-x86_64" ;;
+  *) echo "ERROR: unsupported host OS for Android NDK tools: $(uname -s)" >&2; exit 1 ;;
+esac
+readelf="$sdk_root/ndk/$KARTPAD_ANDROID_NDK/toolchains/llvm/prebuilt/$ndk_host_tag/bin/llvm-readelf"
 for tool in "$java" "$readelf"; do
   [[ -x "$tool" ]] || { echo "ERROR: missing bundle audit tool: $tool" >&2; exit 1; }
 done
@@ -107,6 +112,9 @@ runtime_libraries=(libmain.so)
 if printf '%s\n' "$members" | grep -Fxq base/lib/arm64-v8a/libmain_wiicompiled.so; then
   runtime_libraries+=(libmain_wiicompiled.so)
   expected_native_members="$(printf '%s\n' "$expected_native_members" base/lib/arm64-v8a/libmain_wiicompiled.so | sort)"
+elif [[ "${KARTPAD_ANDROID_REQUIRE_DUAL_ENGINE:-0}" == 1 ]]; then
+  echo "ERROR: AAB is missing base/lib/arm64-v8a/libmain_wiicompiled.so (dual-engine release required)" >&2
+  exit 1
 fi
 # libadrenotools' hook libraries, for a GPU driver the player installs, ship as one set;
 # audit-android-package.sh checks their dependencies in the derived APK.
@@ -154,8 +162,8 @@ fi
   exit 1
 }
 
-audit_root="$repo_root/.android-bootstrap/audit-aab"
-mkdir -p "$audit_root"
+audit_root="$(mktemp -d "${TMPDIR:-/tmp}/kartpad-android-audit.XXXXXX")"
+trap 'rm -rf "$audit_root"' EXIT
 aab_libraries=(libSDL3.so libc++_shared.so libkartpad_discio.so libmain.so)
 [[ "${KARTPAD_ANDROID_ALLOW_GAME_PACK:-0}" != 1 ]] || aab_libraries+=(libkartpad_game.so)
 aab_libraries+=("${runtime_libraries[@]:1}")

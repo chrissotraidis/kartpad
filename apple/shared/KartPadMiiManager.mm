@@ -43,6 +43,27 @@ NSString *PendingPath() {
   return [SupportRoot() stringByAppendingPathComponent:@"PendingRFL_DB.dat"];
 }
 
+NSString *RetroSavePath(NSString *fallbackRelative, NSString *subpath) {
+#if TARGET_OS_OSX && !defined(KARTPAD_MII_MANAGER_TESTING)
+  const RuntimeUserConfig config = RuntimeConfigFile::LoadConfigFile();
+  if (config.retroRewindRoot && !config.retroRewindRoot->empty()) {
+    std::filesystem::path root(*config.retroRewindRoot);
+    if (root.is_relative()) {
+      root = RuntimeConfigFile::ResolveConfigPath().parent_path() / root;
+    }
+    const std::filesystem::path saveBase =
+        (root / ".." / "riivolution" / "save").lexically_normal();
+    NSString *resolved = [NSString stringWithUTF8String:saveBase.string().c_str()];
+    if (resolved.length > 0) {
+      return [resolved stringByAppendingPathComponent:subpath];
+    }
+  }
+#else
+  (void)subpath;
+#endif
+  return [SupportRoot() stringByAppendingPathComponent:fallbackRelative];
+}
+
 NSArray<NSDictionary<NSString *, NSString *> *> *SaveLocations() {
   NSString *support = SupportRoot();
   return @[
@@ -56,15 +77,17 @@ NSArray<NSDictionary<NSString *, NSString *> *> *SaveLocations() {
     @{
       @"identifier": @"retro_rewind",
       @"title": @"Retro Rewind",
-      @"path": [support stringByAppendingPathComponent:
-          @"RetroRewind/riivolution/save/RetroWFC/RMCP/rksys.dat"],
+      @"path": RetroSavePath(
+          @"RetroRewind/riivolution/save/RetroWFC/RMCP/rksys.dat",
+          @"RetroWFC/RMCP/rksys.dat"),
       @"backup": @"rksys-retro-rewind",
     },
     @{
       @"identifier": @"retro_rewind_separate",
       @"title": @"Retro Rewind (Separate Save)",
-      @"path": [support stringByAppendingPathComponent:
-          @"RetroRewind/riivolution/save/RetroWFC2/RMCP/rksys.dat"],
+      @"path": RetroSavePath(
+          @"RetroRewind/riivolution/save/RetroWFC2/RMCP/rksys.dat",
+          @"RetroWFC2/RMCP/rksys.dat"),
       @"backup": @"rksys-retro-rewind-separate",
     },
   ];
@@ -267,7 +290,26 @@ NSArray<NSDictionary<NSString *, id> *> *KartPadLicenseRecords(NSError **error) 
   return result;
 }
 
+static BOOL KartPadHasPendingProfileTransferManifest(void);
+
+static BOOL KartPadHasConflictingNonMiiPendingChanges(void) {
+  NSFileManager *files = NSFileManager.defaultManager;
+  return [files fileExistsAtPath:PendingIdentityPath()] ||
+         [files fileExistsAtPath:PendingLicensePath()] ||
+         [files fileExistsAtPath:PendingGhostPath()] ||
+         KartPadHasPendingSaveRestore() ||
+         KartPadHasPendingRetroRating() ||
+         KartPadHasPendingRetroFriend() ||
+         KartPadHasPendingRetroGhost() ||
+         KartPadHasPendingProfileTransferManifest();
+}
+
 BOOL KartPadStageMiiImport(NSData *miiData, NSString **name, NSError **error) {
+  if (KartPadHasConflictingNonMiiPendingChanges()) {
+    if (error != nullptr) *error = ManagerError(13,
+        "Fully close and reopen KartPad to apply the pending data change first.");
+    return NO;
+  }
   NSData *databaseData = ReadWorkingDatabase(error);
   if (databaseData == nil || !ValidateData(databaseData, error)) return NO;
 
@@ -288,6 +330,15 @@ BOOL KartPadStageMiiImport(NSData *miiData, NSString **name, NSError **error) {
 }
 
 BOOL KartPadStageMiiRemoval(NSUInteger slot, NSError **error) {
+  if (KartPadHasConflictingNonMiiPendingChanges()) {
+    if (error != nullptr) *error = ManagerError(13,
+        "Fully close and reopen KartPad to apply the pending data change first.");
+    return NO;
+  }
+  if (slot >= kartpad::mii::kMaximumMiiSlots) {
+    if (error != nullptr) *error = ManagerError(4, "The selected Mii slot is invalid.");
+    return NO;
+  }
   NSData *databaseData = ReadWorkingDatabase(error);
   if (databaseData == nil || !ValidateData(databaseData, error)) return NO;
   const auto createId = kartpad::mii::MiiCreateId(Bytes(databaseData), slot);
@@ -389,6 +440,10 @@ BOOL KartPadStagePlayerName(NSUInteger slot, NSString *name,
 }
 
 static NSData *SelectedMiiName(NSUInteger slot, NSData *expectedId, NSError **error) {
+  if (slot >= kartpad::mii::kMaximumMiiSlots) {
+    if (error != nullptr) *error = ManagerError(20, "The selected Mii slot is invalid.");
+    return nil;
+  }
   std::array<uint8_t, kartpad::mii::kCreateIdByteSize> identity{};
   if (!ReadCreateId(expectedId, identity, error)) return nil;
   NSData *data = [NSData dataWithContentsOfFile:DatabasePath() options:0 error:error];
@@ -728,8 +783,14 @@ BOOL KartPadApplyPendingMiiDatabase(NSError **error) {
   return YES;
 }
 
+static BOOL KartPadHasPendingProfileTransferManifest(void) {
+  return [NSFileManager.defaultManager fileExistsAtPath:
+      [SupportRoot() stringByAppendingPathComponent:@"PendingProfileTransfer/manifest.json"]];
+}
+
 BOOL KartPadHasPendingMiiChanges(void) {
-  return KartPadHasPendingSaveRestore() || KartPadHasPendingRetroRating() || KartPadHasPendingRetroFriend() ||
+  return KartPadHasPendingProfileTransferManifest() || KartPadHasPendingSaveRestore() ||
+      KartPadHasPendingRetroRating() || KartPadHasPendingRetroFriend() ||
       KartPadHasPendingRetroGhost() || [NSFileManager.defaultManager fileExistsAtPath:PendingGhostPath()] ||
       [NSFileManager.defaultManager fileExistsAtPath:PendingPath()] ||
       [NSFileManager.defaultManager fileExistsAtPath:PendingIdentityPath()] ||
@@ -759,10 +820,20 @@ NSDictionary<NSString *, id> *KartPadRetroGhostCatalog(NSError **error) {
     for (const auto& track : catalog.tracks) {
       NSMutableArray *variants = [NSMutableArray array];
       for (const auto& variant : track.variants)
-        [variants addObject:@{@"index": @(variant.index), @"label": [NSString stringWithUTF8String:variant.label.c_str()]}];
-      [tracks addObject:@{@"id": @(track.pulsarId), @"label": [NSString stringWithUTF8String:track.label.c_str()], @"variants": variants}];
+        [variants addObject:@{
+          @"index": @(variant.index),
+          @"label": ([NSString stringWithUTF8String:variant.label.c_str()] ?: @""),
+        }];
+      [tracks addObject:@{
+        @"id": @(track.pulsarId),
+        @"label": ([NSString stringWithUTF8String:track.label.c_str()] ?: @"Track"),
+        @"variants": variants,
+      }];
     }
-    return @{@"identity": [NSString stringWithUTF8String:catalog.identity.c_str()], @"tracks": tracks};
+    return @{
+      @"identity": ([NSString stringWithUTF8String:catalog.identity.c_str()] ?: @""),
+      @"tracks": tracks,
+    };
   } catch (const std::exception& e) { if (error) *error = ManagerError(60, e.what()); return nil; }
 }
 
@@ -806,6 +877,10 @@ BOOL KartPadApplyPendingRetroGhost(NSError **error) {
 }
 
 NSArray<NSDictionary<NSString *, id> *> *KartPadOriginalGhosts(NSUInteger license, NSError **error) {
+  if (license >= 4) {
+    if (error) *error = ManagerError(40, "Choose a license between 1 and 4.");
+    return nil;
+  }
   NSData *save = [NSData dataWithContentsOfFile:SaveLocation(@"original")[@"path"] options:0 error:error];
   if (save == nil) return nil;
   try {
@@ -838,6 +913,10 @@ NSArray<NSDictionary<NSString *, id> *> *KartPadOriginalGhosts(NSUInteger licens
 }
 
 BOOL KartPadStageOriginalGhost(NSData *ghost, NSUInteger license, NSError **error) {
+  if (license >= 4) {
+    if(error) *error=ManagerError(42,"Choose a license between 1 and 4.");
+    return NO;
+  }
   if (KartPadHasPendingMiiChanges()) {
     if(error) *error=ManagerError(41,"Restart to apply the pending data change first.");
     return NO;
@@ -867,7 +946,10 @@ static BOOL KartPadApplyPendingGhost(NSError **error) {
   if(!attrs || [attrs fileSize]>32*1024){if(error)*error=ManagerError(44,"Invalid pending ghost request.");return NO;}
   NSData *data=[NSData dataWithContentsOfFile:pending options:0 error:error];
   id request=data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:error] : nil;
-  if(![request isKindOfClass:NSDictionary.class]||![request[@"ghost"] isKindOfClass:NSData.class]||![request[@"identity"] isKindOfClass:NSData.class]||![request[@"license"] isKindOfClass:NSNumber.class])return NO;
+  if(![request isKindOfClass:NSDictionary.class]||![request[@"ghost"] isKindOfClass:NSData.class]||![request[@"identity"] isKindOfClass:NSData.class]||![request[@"license"] isKindOfClass:NSNumber.class]){
+    if(error && *error==nil)*error=ManagerError(44,"Invalid pending ghost request.");
+    return NO;
+  }
   NSString *active=SaveLocation(@"original")[@"path"];
   NSData *current=[NSData dataWithContentsOfFile:active options:0 error:error];
   const NSUInteger license=[request[@"license"] unsignedIntegerValue];
@@ -903,9 +985,25 @@ NSData *KartPadReadSave(NSString *profile,NSError **error){
 }
 BOOL KartPadHasPendingSaveRestore(void){return [NSFileManager.defaultManager fileExistsAtPath:RawSavePendingPath()];}
 BOOL KartPadCancelSaveRestore(NSError **error){return !KartPadHasPendingSaveRestore()||[NSFileManager.defaultManager removeItemAtPath:RawSavePendingPath() error:error];}
+static BOOL KartPadHasConflictingNonSavePendingChanges(void) {
+  NSFileManager *files = NSFileManager.defaultManager;
+  return KartPadHasPendingProfileTransferManifest() || KartPadHasPendingRetroGhost() ||
+      [files fileExistsAtPath:PendingGhostPath()] ||
+      [files fileExistsAtPath:PendingPath()] || [files fileExistsAtPath:PendingIdentityPath()] ||
+      [files fileExistsAtPath:PendingLicensePath()];
+}
+
+static BOOL EnsureSupportRootExists(NSError **error) {
+  return [NSFileManager.defaultManager createDirectoryAtPath:SupportRoot()
+                                 withIntermediateDirectories:YES
+                                                  attributes:nil
+                                                       error:error];
+}
+
 BOOL KartPadStageSaveRestore(NSString *profile,NSData *data,NSError **error){
-  if(KartPadHasPendingMiiChanges()){if(error)*error=ManagerError(53,"Apply or cancel the pending data change first.");return NO;}
+  if(KartPadHasConflictingNonSavePendingChanges()||KartPadHasPendingSaveRestore()||KartPadHasPendingRetroRating()){if(error)*error=ManagerError(53,"Apply or cancel the pending data change first.");return NO;}
   if(!SaveLocation(profile)||!ValidateRawSave(data,error))return NO;
+  if(!EnsureSupportRootExists(error))return NO;
   NSData *request=[NSPropertyListSerialization dataWithPropertyList:@{@"profile":profile,@"data":data} format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
   return request&&[request writeToFile:RawSavePendingPath() options:NSDataWritingAtomic error:error];
 }
@@ -913,13 +1011,21 @@ static BOOL KartPadApplyPendingSaveRestore(NSError **error){
   if(!KartPadHasPendingSaveRestore())return YES;
   NSFileManager *files=NSFileManager.defaultManager;
   if([files fileExistsAtPath:PendingPath()]||[files fileExistsAtPath:PendingIdentityPath()]||[files fileExistsAtPath:PendingLicensePath()]||KartPadHasPendingGhost()){if(error)*error=ManagerError(54,"Conflicting pending data changes.");return NO;}
-  NSDictionary *attrs=[files attributesOfItemAtPath:RawSavePendingPath() error:error];if(!attrs||[attrs fileSize]>kartpad::ghost::SaveBytes+4096)return NO;
+  NSDictionary *attrs=[files attributesOfItemAtPath:RawSavePendingPath() error:error];
+  if(!attrs||[attrs fileSize]>kartpad::ghost::SaveBytes+4096){if(error && *error==nil)*error=ManagerError(54,"Invalid pending save restore request.");return NO;}
   NSData *request=[NSData dataWithContentsOfFile:RawSavePendingPath() options:0 error:error];
+  if(request==nil){if(error && *error==nil)*error=ManagerError(54,"Pending save restore could not be read.");return NO;}
   NSDictionary *plist=[NSPropertyListSerialization propertyListWithData:request options:NSPropertyListImmutable format:nil error:error];
-  if(![plist isKindOfClass:NSDictionary.class]||![plist[@"profile"] isKindOfClass:NSString.class]||![plist[@"data"] isKindOfClass:NSData.class])return NO;
-  NSDictionary *location=SaveLocation(plist[@"profile"]);if(!location||!ValidateRawSave(plist[@"data"],error))return NO;
+  if(![plist isKindOfClass:NSDictionary.class]||![plist[@"profile"] isKindOfClass:NSString.class]||![plist[@"data"] isKindOfClass:NSData.class]){if(error && *error==nil)*error=ManagerError(54,"Invalid pending save restore payload.");return NO;}
+  NSDictionary *location=SaveLocation(plist[@"profile"]);
+  if(!location){if(error && *error==nil)*error=ManagerError(51,"Unknown save profile.");return NO;}
+  if(!ValidateRawSave(plist[@"data"],error))return NO;
   NSString *active=location[@"path"];
-  if([files fileExistsAtPath:active]){NSData *current=KartPadReadSave(plist[@"profile"],error);if(!current)return NO;if(![current isEqual:plist[@"data"]]&&!BackupFile(active,@"SaveBackups",@"rksys-restore",NSUUID.UUID.UUIDString,error))return NO;}
+  if([files fileExistsAtPath:active]){
+    // Back up raw bytes even if the live save is truncated or corrupt so a valid backup can still restore it.
+    NSData *current=[NSData dataWithContentsOfFile:active options:0 error:nil];
+    if((current==nil || ![current isEqual:plist[@"data"]]) && !BackupFile(active,@"SaveBackups",@"rksys-restore",NSUUID.UUID.UUIDString,error))return NO;
+  }
   if(![files createDirectoryAtPath:active.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:error])return NO;
   if(![plist[@"data"] writeToFile:active options:NSDataWritingAtomic error:error])return NO;
   NSString *profile=plist[@"profile"];
@@ -1003,7 +1109,7 @@ BOOL ParseRatingTable(NSData *data, std::vector<RatingEntry> &outEntries, Rating
       outPending.pid = ReadBE32(b + kRatingV2BaseBytes);
       outPending.penalizedVr = ReadBE32(b + kRatingV2BaseBytes + 4);
       if (!(outPending.pid == 0 && outPending.penalizedVr == 0)) {
-        if (!UsablePid(outPending.pid) || outPending.penalizedVr < 1u || outPending.penalizedVr > kRatingMaxV2) {
+        if (!UsablePid(outPending.pid) || outPending.penalizedVr > kRatingMaxV2) {
           if (error) *error = ManagerError(70, "Invalid pending race rating entry.");
           return NO;
         }
@@ -1081,20 +1187,26 @@ NSData * _Nullable MergeRatingTables(NSData *source, NSData * _Nullable destinat
   if (destination != nil && !ParseRatingTable(destination, dstEntries, dstPending, error)) return nil;
 
   std::vector<RatingEntry> merged = dstEntries;
-  NSMutableSet<NSNumber *> *selectedSet = [NSMutableSet setWithArray:selectedIds];
+  NSMutableSet<NSNumber *> *matchedSet = [NSMutableSet set];
   for (NSNumber *num in selectedIds) {
     const uint32_t pid = num.unsignedIntValue;
     auto it = std::find_if(srcEntries.begin(), srcEntries.end(), [pid](const RatingEntry &e) { return e.pid == pid; });
     if (it == srcEntries.end()) {
-      if (error) *error = ManagerError(72, "A selected profile has no source rating in RRRating.pul.");
-      return nil;
+      // Secondary offline licenses in rksys.dat may not have a Retro Rewind rating entry;
+      // import all matching licenses rather than rejecting the whole file (#634).
+      continue;
     }
+    [matchedSet addObject:num];
     auto dstIt = std::find_if(merged.begin(), merged.end(), [pid](const RatingEntry &e) { return e.pid == pid; });
     if (dstIt != merged.end()) {
       *dstIt = *it;
     } else {
       merged.push_back(*it);
     }
+  }
+  if (matchedSet.count == 0) {
+    if (error) *error = ManagerError(72, "None of the save's online profiles match a rating in RRRating.pul.");
+    return nil;
   }
   if (merged.size() > kRatingCapacity) {
     if (error) *error = ManagerError(72, "The destination rating file is full.");
@@ -1113,7 +1225,7 @@ NSData * _Nullable MergeRatingTables(NSData *source, NSData * _Nullable destinat
     WriteBE32(e + 8, merged[i].br);
   }
   if (dstPending.present) {
-    const bool cleared = dstPending.pid != 0 && [selectedSet containsObject:@(dstPending.pid)];
+    const bool cleared = dstPending.pid != 0 && [matchedSet containsObject:@(dstPending.pid)];
     WriteBE32(dst + kRatingV2BaseBytes, cleared ? 0u : dstPending.pid);
     WriteBE32(dst + kRatingV2BaseBytes + 4, cleared ? 0u : dstPending.penalizedVr);
   }
@@ -1131,25 +1243,51 @@ BOOL KartPadHasPendingRetroRating(void) { return [NSFileManager.defaultManager f
 BOOL KartPadCancelPendingRetroRating(NSError **error) { return !KartPadHasPendingRetroRating() || [NSFileManager.defaultManager removeItemAtPath:RetroRatingPendingPath() error:error]; }
 
 BOOL KartPadStageRetroRating(NSString *profile, NSData *data, NSError **error) {
-  if (KartPadHasPendingMiiChanges()) { if (error) *error = ManagerError(73, "Apply or cancel the pending data change first."); return NO; }
+  if (KartPadHasConflictingNonSavePendingChanges() || KartPadHasPendingRetroRating()) {
+    if (error) *error = ManagerError(73, "Apply or cancel the pending data change first.");
+    return NO;
+  }
   if (![profile isEqualToString:@"retro_rewind"] && ![profile isEqualToString:@"retro_rewind_separate"]) {
     if (error) *error = ManagerError(73, "Rating restore requires a Retro Rewind save profile.");
     return NO;
   }
-  NSData *save = KartPadReadSave(profile, error);
+  NSData *save = nil;
+  if (KartPadHasPendingSaveRestore()) {
+    NSData *pendingRaw = [NSData dataWithContentsOfFile:RawSavePendingPath() options:0 error:nil];
+    NSDictionary *pendingPlist = pendingRaw ? [NSPropertyListSerialization propertyListWithData:pendingRaw options:NSPropertyListImmutable format:nil error:nil] : nil;
+    if ([pendingPlist isKindOfClass:NSDictionary.class] && [pendingPlist[@"profile"] isEqual:profile] && [pendingPlist[@"data"] isKindOfClass:NSData.class]) {
+      save = pendingPlist[@"data"];
+    }
+  }
+  if (!save) {
+    save = KartPadReadSave(profile, error);
+  }
   if (!save) return NO;
   NSArray<NSNumber *> *ids = ExtractSaveProfileIds(save, error);
   if (!ids) return NO;
   NSFileManager *files = NSFileManager.defaultManager;
   NSData *existing = nil;
   if ([files fileExistsAtPath:RetroRatingLivePath()]) {
-    existing = [NSData dataWithContentsOfFile:RetroRatingLivePath() options:0 error:error];
-    if (!existing) return NO;
+    existing = [NSData dataWithContentsOfFile:RetroRatingLivePath() options:0 error:nil];
   } else if ([files fileExistsAtPath:RetroRatingLegacyPath()]) {
-    existing = [NSData dataWithContentsOfFile:RetroRatingLegacyPath() options:0 error:error];
-    if (!existing) return NO;
+    existing = [NSData dataWithContentsOfFile:RetroRatingLegacyPath() options:0 error:nil];
   }
-  if (!MergeRatingTables(data, existing, ids, error)) return NO;
+  NSError *mergeError = nil;
+  if (!MergeRatingTables(data, existing, ids, &mergeError)) {
+    // Only fall back to replacing existing when the live RRRating.pul itself fails validation
+    // (corrupt/truncated). Never silently wipe a valid full 100-entry table.
+    std::vector<RatingEntry> existingEntries;
+    RatingPending existingPending;
+    const bool existingCorrupt =
+        existing != nil && !ParseRatingTable(existing, existingEntries, existingPending, nullptr);
+    if (existingCorrupt && MergeRatingTables(data, nil, ids, error)) {
+      mergeError = nil;
+    } else {
+      if (error && !*error) *error = mergeError;
+      return NO;
+    }
+  }
+  if (!EnsureSupportRootExists(error)) return NO;
   NSData *plist = [NSPropertyListSerialization dataWithPropertyList:@{@"profile" : profile, @"ids" : ids, @"source" : data}
                                                              format:NSPropertyListBinaryFormat_v1_0
                                                             options:0
@@ -1178,10 +1316,21 @@ static BOOL KartPadApplyPendingRetroRating(NSError **error) {
   }
   NSString *livePath = RetroRatingLivePath();
   NSString *existingPath = [files fileExistsAtPath:livePath] ? livePath : ([files fileExistsAtPath:RetroRatingLegacyPath()] ? RetroRatingLegacyPath() : nil);
-  NSData *existing = existingPath ? [NSData dataWithContentsOfFile:existingPath options:0 error:error] : nil;
-  if (existingPath && !existing) return NO;
-  NSData *replacement = MergeRatingTables(plist[@"source"], existing, ids, error);
-  if (!replacement) return NO;
+  NSData *existing = existingPath ? [NSData dataWithContentsOfFile:existingPath options:0 error:nil] : nil;
+  NSError *mergeError = nil;
+  NSData *replacement = MergeRatingTables(plist[@"source"], existing, ids, &mergeError);
+  if (!replacement && existing != nil) {
+    // Only fall back when the existing live file is actually corrupt/truncated; preserve valid full tables.
+    std::vector<RatingEntry> existingEntries;
+    RatingPending existingPending;
+    if (!ParseRatingTable(existing, existingEntries, existingPending, nullptr)) {
+      replacement = MergeRatingTables(plist[@"source"], nil, ids, error);
+    }
+  }
+  if (!replacement) {
+    if (error && !*error) *error = mergeError;
+    return NO;
+  }
   if (existingPath && !BackupFile(existingPath, @"SaveBackups", @"ratings", NSUUID.UUID.UUIDString, error)) return NO;
   if (![files createDirectoryAtPath:livePath.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:error]) return NO;
   if (![replacement writeToFile:livePath options:NSDataWritingAtomic error:error]) return NO;
@@ -1192,11 +1341,15 @@ BOOL KartPadHasPendingRetroFriend(void) { return [NSFileManager.defaultManager f
 BOOL KartPadCancelPendingRetroFriend(NSError **error) { return !KartPadHasPendingRetroFriend() || [NSFileManager.defaultManager removeItemAtPath:RetroFriendPendingPath() error:error]; }
 
 BOOL KartPadStageRetroFriend(NSData *data, NSError **error) {
-  if (KartPadHasPendingMiiChanges()) { if (error) *error = ManagerError(75, "Apply or cancel the pending data change first."); return NO; }
+  if (KartPadHasConflictingNonSavePendingChanges() || KartPadHasPendingRetroFriend()) {
+    if (error) *error = ManagerError(75, "Apply or cancel the pending data change first.");
+    return NO;
+  }
   if (data.length != kFriendListBytes) {
     if (error) *error = ManagerError(75, "A Retro Rewind friend list (RRFriend.pul) must be exactly 59,520 bytes.");
     return NO;
   }
+  if (!EnsureSupportRootExists(error)) return NO;
   return [data writeToFile:RetroFriendPendingPath() options:NSDataWritingAtomic error:error];
 }
 
@@ -1206,7 +1359,7 @@ static BOOL KartPadApplyPendingRetroFriend(NSError **error) {
   NSDictionary *attrs = [files attributesOfItemAtPath:RetroFriendPendingPath() error:error];
   if (!attrs || [attrs fileSize] != kFriendListBytes) { if (error) *error = ManagerError(76, "Invalid pending friend-list restore."); return NO; }
   NSData *replacement = [NSData dataWithContentsOfFile:RetroFriendPendingPath() options:0 error:error];
-  if (replacement.length != kFriendListBytes) return NO;
+  if (replacement.length != kFriendListBytes) { if (error && *error == nil) *error = ManagerError(76, "Invalid pending friend-list restore."); return NO; }
   NSString *livePath = RetroFriendLivePath();
   if ([files fileExistsAtPath:livePath] && !BackupFile(livePath, @"SaveBackups", @"friends", NSUUID.UUID.UUIDString, error)) return NO;
   if (![files createDirectoryAtPath:livePath.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:error]) return NO;

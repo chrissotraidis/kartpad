@@ -405,15 +405,23 @@ class KartPadProblemReportActivity : Activity() {
     }
 
     private fun updateExport(job: LocalExport) {
-        status.text = job.status
-        if (job.succeeded && attachment != job.destination) {
-            attachment = job.destination
-            attachmentName = displayName(job.destination) ?: "the saved log"
-            selectedFile.text = "Selected: $attachmentName"
-            status.text = "Saved as $attachmentName and selected. Review it before sharing; attach the saved file on GitHub. Nothing was uploaded."
-            reviewed.isChecked = false
-            choices.check(WITH_LOGS)
+        if (job.succeeded) {
+            if (!job.resultApplied) {
+                job.resultApplied = true
+                if (attachment != job.destination) {
+                    attachment = job.destination
+                    attachmentName = displayName(job.destination) ?: "the saved log"
+                    selectedFile.text = "Selected: $attachmentName"
+                    status.text = "Saved as $attachmentName and selected. Review it before sharing; attach the saved file on GitHub. Nothing was uploaded."
+                    reviewed.isChecked = false
+                    choices.check(WITH_LOGS)
+                } else {
+                    status.text = job.status
+                }
+            }
+            return
         }
+        status.text = job.status
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -441,6 +449,7 @@ class KartPadProblemReportActivity : Activity() {
         @Volatile var status = "Saving diagnostic log…"
         @Volatile var running = true
         @Volatile var succeeded = false
+        var resultApplied = false
         var onUpdate: ((String) -> Unit)? = null
         fun start() {
             Thread {

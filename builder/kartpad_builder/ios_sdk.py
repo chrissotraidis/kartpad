@@ -220,6 +220,8 @@ def _config_site(template: str) -> str:
     """libc++'s __config_site from its CMake template with LIBCXX_SITE."""
     def replace(match):
         kind, name = match.group(1), match.group(2)
+        if name not in LIBCXX_SITE:
+            raise BuildError(f"unsupported libc++ __config_site macro: {name}")
         value = LIBCXX_SITE[name]
         if kind == "cmakedefine01":
             return f"#define {name} {value}"
@@ -255,63 +257,84 @@ def _file_license(data: bytes, default: str) -> str:
 
 def assemble(repo: Path, sdk: Path, roots: dict[str, Path]) -> Path:
     """Write the SDK to sdk (replaced if present); returns sdk."""
-    if sdk.exists():
-        shutil.rmtree(sdk)
-    include = "usr/include"
-    out = _Writer(sdk)
-    for source, folder, target, names in HEADERS:
-        base = roots[source] / folder
-        files = sorted(p.name for p in base.glob("*.h")) if names == "*" else names.split()
-        for name in files:
-            original = base / name
-            if not original.is_file():
-                raise BuildError(f"missing {folder}/{name} in {roots[source]}; run PadMint again")
-            data = original.read_bytes()
-            if source == "libc":
-                data = _strip_libc_blocks(data.decode("latin-1")).encode("latin-1")
-            if source in INSTALL_DEFINES:
-                data = _resolve_defines(data.decode("latin-1"), INSTALL_DEFINES[source]).encode("latin-1")
-            relative = f"{include}/{target}/{name}".replace("//", "/")
-            out.write(relative, data, f"{source}:{folder}/{name}", _file_license(data, SOURCES[source][1]))
-    availability = roots["availability"]
-    generated = sdk / "_availability"
-    generated.mkdir(parents=True)
-    for name in AVAILABILITY_HEADERS:
-        _run_availability(availability, "--preprocess", str(availability / "templates" / name),
-                          str(generated / name))
-        # Line endings as on every other host (the script writes text mode).
-        out.write(f"{include}/{name}", (generated / name).read_bytes().replace(b"\r\n", b"\n"),
-                  f"availability:templates/{name} (preprocessed by Apple's availability script)", "APSL-2.0")
-    shutil.rmtree(generated)
-    out.write(f"{include}/sys/_symbol_aliasing.h", _symbol_aliasing(availability).encode(),
-              "generated (xnu bsd/sys/make_symbol_aliasing.sh)", "APSL-2.0")
-    out.write(f"{include}/sys/_posix_availability.h", _posix_availability().encode(),
-              "generated (xnu bsd/sys/make_posix_availability.sh)", "APSL-2.0")
-    for path in sorted((repo / "builder/ios-sdk/include").rglob("*.h")):
-        out.write(f"{include}/{path.relative_to(repo / 'builder/ios-sdk/include').as_posix()}",
-                  path.read_bytes(), f"kartpad:{path.relative_to(repo).as_posix()}", "GPL-3.0-or-later")
-    libcxx = roots["libcxx"]
-    for path in sorted((libcxx / "include").rglob("*")):
-        relative = path.relative_to(libcxx / "include").as_posix()
-        if not path.is_file() or relative == "CMakeLists.txt" or relative.endswith(".in"):
-            continue
-        out.write(f"{include}/c++/v1/{relative}", path.read_bytes(), f"libcxx:include/{relative}",
-                  SOURCES["libcxx"][1])
-    out.write(f"{include}/c++/v1/__config_site",
-              _config_site((libcxx / "include/__config_site.in").read_text()).encode(),
-              "libcxx:include/__config_site.in (Apple configuration)", SOURCES["libcxx"][1])
-    out.write(f"{include}/c++/v1/__assertion_handler",
-              (libcxx / "vendor/llvm/default_assertion_handler.in").read_bytes(),
-              "libcxx:vendor/llvm/default_assertion_handler.in", SOURCES["libcxx"][1])
-    settings = {"CanonicalName": f"iphoneos{DEPLOYMENT_TARGET}", "DisplayName": "iOS (open-source headers)",
-                "Version": DEPLOYMENT_TARGET, "MaximumDeploymentTarget": DEPLOYMENT_TARGET,
-                "DefaultDeploymentTarget": DEPLOYMENT_TARGET, "IsBaseSDK": "YES"}
-    (sdk / "SDKSettings.json").write_text(json.dumps(settings, indent=1) + "\n")
-    write_stubs(sdk)
-    (sdk / "SOURCES.json").write_text(json.dumps(
-        {"schema": SCHEMA, "note": "Every file in this SDK, where it came from and its license. "
-         "Personal use only: it builds your own game pack.", "files": out.records}, indent=1) + "\n")
-    return sdk
+    stage = sdk.with_name(f"{sdk.name}.partial.{os.getpid()}")
+    old = sdk.with_name(f"{sdk.name}.old.{os.getpid()}")
+    if stage.exists() or stage.is_symlink():
+        shutil.rmtree(stage) if stage.is_dir() and not stage.is_symlink() else stage.unlink()
+    try:
+        include = "usr/include"
+        out = _Writer(stage)
+        for source, folder, target, names in HEADERS:
+            base = roots[source] / folder
+            files = sorted(p.name for p in base.glob("*.h")) if names == "*" else names.split()
+            for name in files:
+                original = base / name
+                if not original.is_file():
+                    raise BuildError(f"missing {folder}/{name} in {roots[source]}; run PadMint again")
+                data = original.read_bytes()
+                if source == "libc":
+                    data = _strip_libc_blocks(data.decode("latin-1")).encode("latin-1")
+                if source in INSTALL_DEFINES:
+                    data = _resolve_defines(data.decode("latin-1"), INSTALL_DEFINES[source]).encode("latin-1")
+                relative = f"{include}/{target}/{name}".replace("//", "/")
+                out.write(relative, data, f"{source}:{folder}/{name}", _file_license(data, SOURCES[source][1]))
+        availability = roots["availability"]
+        generated = stage / "_availability"
+        generated.mkdir(parents=True)
+        for name in AVAILABILITY_HEADERS:
+            _run_availability(availability, "--preprocess", str(availability / "templates" / name),
+                              str(generated / name))
+            # Line endings as on every other host (the script writes text mode).
+            out.write(f"{include}/{name}", (generated / name).read_bytes().replace(b"\r\n", b"\n"),
+                      f"availability:templates/{name} (preprocessed by Apple's availability script)", "APSL-2.0")
+        shutil.rmtree(generated)
+        out.write(f"{include}/sys/_symbol_aliasing.h", _symbol_aliasing(availability).encode(),
+                  "generated (xnu bsd/sys/make_symbol_aliasing.sh)", "APSL-2.0")
+        out.write(f"{include}/sys/_posix_availability.h", _posix_availability().encode(),
+                  "generated (xnu bsd/sys/make_posix_availability.sh)", "APSL-2.0")
+        for path in sorted((repo / "builder/ios-sdk/include").rglob("*.h")):
+            out.write(f"{include}/{path.relative_to(repo / 'builder/ios-sdk/include').as_posix()}",
+                      path.read_bytes(), f"kartpad:{path.relative_to(repo).as_posix()}", "GPL-3.0-or-later")
+        libcxx = roots["libcxx"]
+        for path in sorted((libcxx / "include").rglob("*")):
+            relative = path.relative_to(libcxx / "include").as_posix()
+            if not path.is_file() or relative == "CMakeLists.txt" or relative.endswith(".in"):
+                continue
+            out.write(f"{include}/c++/v1/{relative}", path.read_bytes(), f"libcxx:include/{relative}",
+                      SOURCES["libcxx"][1])
+        out.write(f"{include}/c++/v1/__config_site",
+                  _config_site((libcxx / "include/__config_site.in").read_text()).encode(),
+                  "libcxx:include/__config_site.in (Apple configuration)", SOURCES["libcxx"][1])
+        out.write(f"{include}/c++/v1/__assertion_handler",
+                  (libcxx / "vendor/llvm/default_assertion_handler.in").read_bytes(),
+                  "libcxx:vendor/llvm/default_assertion_handler.in", SOURCES["libcxx"][1])
+        settings = {"CanonicalName": f"iphoneos{DEPLOYMENT_TARGET}", "DisplayName": "iOS (open-source headers)",
+                    "Version": DEPLOYMENT_TARGET, "MaximumDeploymentTarget": DEPLOYMENT_TARGET,
+                    "DefaultDeploymentTarget": DEPLOYMENT_TARGET, "IsBaseSDK": "YES"}
+        (stage / "SDKSettings.json").write_text(json.dumps(settings, indent=1) + "\n")
+        write_stubs(stage)
+        (stage / "SOURCES.json").write_text(json.dumps(
+            {"schema": SCHEMA, "note": "Every file in this SDK, where it came from and its license. "
+             "Personal use only: it builds your own game pack.", "files": out.records}, indent=1) + "\n")
+        sdk.parent.mkdir(parents=True, exist_ok=True)
+        moved_old = False
+        if sdk.exists() or sdk.is_symlink():
+            if old.exists() or old.is_symlink():
+                shutil.rmtree(old) if old.is_dir() and not old.is_symlink() else old.unlink()
+            os.replace(sdk, old)
+            moved_old = True
+        try:
+            os.replace(stage, sdk)
+        except OSError:
+            if moved_old and not sdk.exists() and not sdk.is_symlink() and (old.exists() or old.is_symlink()):
+                os.replace(old, sdk)
+            raise
+        return sdk
+    finally:
+        if stage.exists() or stage.is_symlink():
+            shutil.rmtree(stage, ignore_errors=True) if stage.is_dir() and not stage.is_symlink() else stage.unlink(missing_ok=True)
+        if old.exists() or old.is_symlink():
+            shutil.rmtree(old, ignore_errors=True) if old.is_dir() and not old.is_symlink() else old.unlink(missing_ok=True)
 
 
 def _tbd(install_name: str, symbols=(), thread_locals=(), note="") -> str:

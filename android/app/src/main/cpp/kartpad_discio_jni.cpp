@@ -23,27 +23,60 @@ jstring Error(JNIEnv* env, const char* message) {
   return env->NewStringUTF(message);
 }
 
+constexpr u64 kMaxDiscEntries = 100'000;
+constexpr u64 kMaxDiscBytes = 8ULL * 1024 * 1024 * 1024;
+
+struct CheckedExportContext {
+  u64 entriesExported = 0;
+  u64 declaredBytes = 0;
+  u64 exportedBytes = 0;
+};
+
+bool IsValidDiscEntryName(const std::string& rawName) {
+  if (rawName.empty() || rawName == "." || rawName == "..") return false;
+  if (rawName.find('/') != std::string::npos ||
+      rawName.find('\\') != std::string::npos ||
+      rawName.find('\0') != std::string::npos) {
+    return false;
+  }
+  const std::filesystem::path name(rawName);
+  return !name.empty() && name == name.filename();
+}
+
 // Dolphin's ExportDirectory logs individual failures but returns void and keeps
-// visiting entries. A progress count therefore cannot establish a complete copy.
+// visiting entries. Enforce entry count, declared size, and actual post-export
+// size caps here so crafted FST totals cannot exhaust device storage.
 bool ExportCheckedDirectory(const DiscIO::Volume& volume,
                             const DiscIO::Partition& partition,
                             const DiscIO::FileInfo& directory,
                             const std::filesystem::path& destination,
+                            CheckedExportContext& context,
                             unsigned depth = 0) {
   if (depth > 64) return false;
   std::error_code error;
   std::filesystem::create_directories(destination, error);
   if (error) return false;
   for (const auto& entry : directory) {
-    const std::filesystem::path name(entry.GetName());
-    if (name.empty() || name == "." || name == ".." || name != name.filename())
-      return false;
-    const auto path = destination / name;
+    if (++context.entriesExported > kMaxDiscEntries) return false;
+    const std::string rawName = entry.GetName();
+    if (!IsValidDiscEntryName(rawName)) return false;
+    const auto path = destination / std::filesystem::path(rawName);
     if (entry.IsDirectory()) {
-      if (!ExportCheckedDirectory(volume, partition, entry, path, depth + 1))
+      if (!ExportCheckedDirectory(volume, partition, entry, path, context, depth + 1))
         return false;
-    } else if (!DiscIO::ExportFile(volume, partition, &entry, path.string())) {
-      return false;
+    } else {
+      const u64 entrySize = entry.GetSize();
+      if (entrySize > kMaxDiscBytes - context.declaredBytes) return false;
+      context.declaredBytes += entrySize;
+      if (!DiscIO::ExportFile(volume, partition, &entry, path.string())) {
+        return false;
+      }
+      std::error_code sizeError;
+      const auto actualSize = std::filesystem::file_size(path, sizeError);
+      if (sizeError || actualSize > kMaxDiscBytes - context.exportedBytes) {
+        return false;
+      }
+      context.exportedBytes += actualSize;
     }
   }
   return true;
@@ -111,7 +144,8 @@ Java_dev_kartpad_android_KartPadDiscImageImporter_nativeExtract(
       return Error(env, "System-data extraction failed.");
     }
 
-    if (!ExportCheckedDirectory(*volume, partition, root, destination / "files") ||
+    CheckedExportContext exportContext{};
+    if (!ExportCheckedDirectory(*volume, partition, root, destination / "files", exportContext) ||
         !std::filesystem::is_regular_file(
             destination / "files" / "rel" / "StaticR.rel")) {
       return Error(env, "Game-file extraction failed. Check free storage and the selected disc image, then try again. Existing game data and saves are unchanged.");

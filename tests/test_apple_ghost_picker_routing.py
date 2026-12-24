@@ -15,8 +15,12 @@ class AppleGhostPickerRouting(unittest.TestCase):
         source = source[source.index("@implementation KartPadRuntimeOverlayHost {"):]
         methods = []
         for signature in (
+            "- (void)cleanupPendingExportTempDir",
+            "- (void)clearDocumentPickerFlags",
+            "- (void)presentDocumentPicker:",
             "- (void)chooseSaveRestore:",
-            "- (void)presentGhostPicker:",
+            "- (void)presentGhostPicker:(UIDocumentPickerViewController *)picker importing:",
+            "- (void)presentGhostPicker:(UIDocumentPickerViewController *)picker\n",
             "- (void)documentPickerWasCancelled:",
             "- (void)documentPicker:(UIDocumentPickerViewController *)controller\n",
         ):
@@ -32,8 +36,27 @@ class AppleGhostPickerRouting(unittest.TestCase):
 - (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls;
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)picker;
 @end
+@protocol UIViewControllerTransitionCoordinatorContext <NSObject>
+@end
+@interface FakeTransitionCoordinator : NSObject
+- (void)animateAlongsideTransition:(void (^)(id<UIViewControllerTransitionCoordinatorContext>))animation
+                        completion:(void (^)(id<UIViewControllerTransitionCoordinatorContext>))completion;
+@end
+@implementation FakeTransitionCoordinator
+- (void)animateAlongsideTransition:(void (^)(id<UIViewControllerTransitionCoordinatorContext>))animation
+                        completion:(void (^)(id<UIViewControllerTransitionCoordinatorContext>))completion {
+  (void)animation; if (completion) completion(nil);
+}
+@end
 @interface UIViewController : NSObject
+@property(nonatomic, readonly) BOOL isBeingDismissed;
+@property(nonatomic, readonly) FakeTransitionCoordinator *transitionCoordinator;
 - (void)presentViewController:(id)picker animated:(BOOL)animated completion:(id)completion;
+- (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion;
+@end
+@interface UIAlertController : UIViewController
+@end
+@implementation UIAlertController
 @end
 @interface UIDocumentPickerViewController : NSObject
 @property(nonatomic, weak) id<PickerDelegate> delegate;
@@ -41,8 +64,13 @@ class AppleGhostPickerRouting(unittest.TestCase):
 @end
 static UIDocumentPickerViewController *activePicker;
 @implementation UIViewController
+- (BOOL)isBeingDismissed { return NO; }
+- (FakeTransitionCoordinator *)transitionCoordinator { return nil; }
 - (void)presentViewController:(id)picker animated:(BOOL)animated completion:(id)completion {
   (void)animated; (void)completion; activePicker=picker;
+}
+- (void)dismissViewControllerAnimated:(BOOL)animated completion:(void (^)(void))completion {
+  (void)animated; if (completion) completion();
 }
 @end
 @implementation UIDocumentPickerViewController
@@ -80,9 +108,17 @@ static BOOL KartPadStageMiiImport(NSData *, NSString **, NSError **) { ++miiCall
   NSString *_retroRatingImportProfile;
   NSDictionary *_retroGhostSelection;
   NSUInteger _ghostLicense;
+  NSURL *_pendingExportTempDir;
 }
+- (void)cleanupPendingExportTempDir;
+- (void)clearDocumentPickerFlags;
+- (void)presentDocumentPicker:(UIDocumentPickerViewController *)picker
+                  prepareFlags:(void (^)(void))prepareFlags;
 - (void)chooseSaveRestore:(NSString *)profile;
 - (void)presentGhostPicker:(UIDocumentPickerViewController *)picker importing:(BOOL)importing;
+- (void)presentGhostPicker:(UIDocumentPickerViewController *)picker
+                 importing:(BOOL)importing
+             exportTempDir:(NSURL *)exportTempDir;
 - (void)showIntegrationAlert:(NSString *)title message:(NSString *)message;
 - (void)importRetroMusicFromURLs:(NSArray<NSURL *> *)urls;
 - (void)importTextureReplacementsFromURLs:(NSArray<NSURL *> *)urls deleteCopies:(BOOL)deleteCopies;
@@ -127,6 +163,7 @@ int main(int argc, char **argv) { @autoreleasepool {
    if (retro && !HasRetroGhosts) continue;
    for (BOOL complete : {NO, YES}) {
     saveCalls=retroCalls=originalCalls=0;
+    assert([[NSMutableData dataWithLength:0x2bc000] writeToURL:save atomically:YES]);
     KartPadRuntimeOverlayHost *host=[KartPadRuntimeOverlayHost new];
     [host chooseSaveRestore:@"original"];
     assert(activePicker.delegate==host);
@@ -208,6 +245,14 @@ int main(int argc, char **argv) { @autoreleasepool {
     host->_choosingRetroFriendImport = YES;
     [host documentPicker:[UIDocumentPickerViewController new] didPickDocumentsAtURLs:@[friendUrl]];
     assert(retroFriendCalls == 1 && !host->_choosingRetroFriendImport && gameDataCalls == 0);
+    // Export temp directory must be removed when the export picker completes or cancels.
+    NSURL *exportDir = [directory URLByAppendingPathComponent:@"KartPadExport-test" isDirectory:YES];
+    assert([NSFileManager.defaultManager createDirectoryAtURL:exportDir withIntermediateDirectories:YES attributes:nil error:nil]);
+    [host presentGhostPicker:[UIDocumentPickerViewController new] importing:NO exportTempDir:exportDir];
+    assert(activePicker.delegate == host);
+    [host documentPickerWasCancelled:activePicker];
+    assert(host->_pendingExportTempDir == nil);
+    assert(![NSFileManager.defaultManager fileExistsAtPath:exportDir.path]);
   }
 } }
 '''

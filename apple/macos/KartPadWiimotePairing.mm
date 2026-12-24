@@ -14,6 +14,9 @@
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_joystick.h>
 
+#include "runtime_config.h"
+#include "wii_remote_input.h"
+
 #include <cstring>
 
 NSString *const KartPadExperimentalWiimoteDefaultsKey =
@@ -50,6 +53,18 @@ NSNumber *HIDNumber(IOHIDDeviceRef device, CFStringRef key) {
   CFTypeRef value = IOHIDDeviceGetProperty(device, key);
   return value != nullptr && CFGetTypeID(value) == CFNumberGetTypeID()
       ? (__bridge NSNumber *)value : nil;
+}
+
+NSString *NormalizedBluetoothHex(NSString *raw) {
+  if (![raw isKindOfClass:NSString.class] || raw.length == 0) return @"";
+  NSMutableString *hex = [NSMutableString stringWithCapacity:raw.length];
+  for (NSUInteger i = 0; i < raw.length; ++i) {
+    unichar c = [raw characterAtIndex:i];
+    if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+      [hex appendFormat:@"%c", (char)tolower((int)c)];
+    }
+  }
+  return hex;
 }
 
 void DeviceMatched(void *context, IOReturn result, void *sender,
@@ -92,6 +107,7 @@ void InputReport(void *context, IOReturn result, void *sender,
   uint8_t _inputBuffer[kInputBufferSize];
   BOOL _inputReceived;
   BOOL _handedOff;
+  NSUInteger _pairingGeneration;
 }
 
 - (void)dealloc {
@@ -111,12 +127,21 @@ void InputReport(void *context, IOReturn result, void *sender,
 }
 
 - (void)cancelPairingWork {
+  _pairingGeneration += 1;
+  _inquiry.delegate = nil;
   [_inquiry stop];
   _inquiry = nil;
-  if (!_handedOff) [_pair stop];
+  _pair.delegate = nil;
+  if (!_handedOff) {
+    [_pair stop];
+  }
   _pair = nil;
   [self tearDownHIDManager];
   KartPadApplyExperimentalWiimotePreference();
+  if (_handedOff) {
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_WII, "1");
+    SDL_UpdateJoysticks();
+  }
 }
 
 - (void)closePairingPanel:(id)sender {
@@ -201,11 +226,10 @@ void InputReport(void *context, IOReturn result, void *sender,
 }
 
 - (void)beginPairing {
-  [_inquiry stop];
-  _inquiry = nil;
-  _pair = nil;
-  _inputReceived = NO;
   _handedOff = NO;
+  [self cancelPairingWork];
+  _bluetoothDevice = nil;
+  _inputReceived = NO;
   SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_WII, "0");
   [self setStatus:@"Searching for an original Wii Remote or Wii Remote Plus…"
          spinning:YES];
@@ -214,6 +238,10 @@ void InputReport(void *context, IOReturn result, void *sender,
   _inquiry.searchType = kIOBluetoothDeviceSearchClassic;
   IOReturn result = [_inquiry start];
   if (result != kIOReturnSuccess) {
+    _inquiry.delegate = nil;
+    _inquiry = nil;
+    [self tearDownHIDManager];
+    KartPadApplyExperimentalWiimotePreference();
     [self setStatus:[NSString stringWithFormat:
         @"Bluetooth discovery could not start (0x%x). Check System Settings → Privacy & Security → Bluetooth.",
         result] spinning:NO];
@@ -246,7 +274,16 @@ void InputReport(void *context, IOReturn result, void *sender,
   NSNumber *product = HIDNumber(device, CFSTR(kIOHIDProductIDKey));
   if (vendor.unsignedIntegerValue != 0x057e) return NO;
   const BOOL remotePlus = [_bluetoothDevice.name containsString:@"-TR"];
-  return product.unsignedIntegerValue == (remotePlus ? 0x0330 : 0x0306);
+  if (product.unsignedIntegerValue != (remotePlus ? 0x0330 : 0x0306)) return NO;
+  CFTypeRef serialRef = IOHIDDeviceGetProperty(device, CFSTR(kIOHIDSerialNumberKey));
+  if (serialRef != nullptr && CFGetTypeID(serialRef) == CFStringGetTypeID()) {
+    NSString *hidHex = NormalizedBluetoothHex((__bridge NSString *)serialRef);
+    NSString *btHex = NormalizedBluetoothHex(_bluetoothDevice.addressString);
+    if (hidHex.length > 0 && btHex.length > 0 && ![hidHex isEqualToString:btHex]) {
+      return NO;
+    }
+  }
+  return YES;
 }
 
 - (void)deviceMatched:(id)object {
@@ -293,13 +330,21 @@ void InputReport(void *context, IOReturn result, void *sender,
 
 - (void)handOffToSDL:(NSString *)message {
   _handedOff = YES;
+  const NSUInteger generation = _pairingGeneration;
+  [NSUserDefaults.standardUserDefaults setBool:YES
+                                        forKey:KartPadExperimentalWiimoteDefaultsKey];
+  RuntimeConfigFile::SetWiiRemotesEnabled(true);
   [self setStatus:message spinning:YES];
   [self tearDownHIDManager];
+  __weak KartPadWiimotePairController *weakSelf = self;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 300 * NSEC_PER_MSEC),
                  dispatch_get_main_queue(), ^{
+    KartPadWiimotePairController *strongSelf = weakSelf;
+    if (strongSelf == nil || strongSelf->_pairingGeneration != generation) return;
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_WII, "1");
+    WiiRemoteInput::ConfigureSdlHints(true);
     SDL_UpdateJoysticks();
-    [self verifySDLHandoff];
+    [strongSelf verifySDLHandoff];
   });
 }
 
@@ -325,10 +370,20 @@ void InputReport(void *context, IOReturn result, void *sender,
   }
 }
 
+- (void)connectionComplete:(IOBluetoothDevice *)device status:(IOReturn)status {
+  (void)device;
+  if (status != kIOReturnSuccess) {
+    NSLog(@"[KartPadWiimote] async openConnection status=0x%x", status);
+  }
+}
+
 - (void)preparePairedDevice:(IOBluetoothDevice *)device {
   _bluetoothDevice = device;
   [self setStatus:[NSString stringWithFormat:@"Bluetooth paired: %@. Waiting for physical HID…",
       device.name ?: @"Wii Remote"] spinning:YES];
+  if (!device.isConnected) {
+    (void)[device openConnection:self];
+  }
   CFSetRef devices = _hidManager != nullptr
       ? IOHIDManagerCopyDevices(_hidManager) : nullptr;
   if (devices != nullptr) {
@@ -342,6 +397,7 @@ void InputReport(void *context, IOReturn result, void *sender,
 
 - (void)deviceInquiryDeviceFound:(IOBluetoothDeviceInquiry *)sender
                           device:(IOBluetoothDevice *)device {
+  if (sender != _inquiry || _pair != nil || _bluetoothDevice != nil) return;
   if (![device.name hasPrefix:@"Nintendo RVL-CNT-01"]) return;
   [sender stop];
   if (device.isPaired) {
@@ -363,6 +419,7 @@ void InputReport(void *context, IOReturn result, void *sender,
 
 - (void)deviceInquiryComplete:(IOBluetoothDeviceInquiry *)sender
                          error:(IOReturn)error aborted:(BOOL)aborted {
+  if (sender != _inquiry) return;
   if (!aborted && _bluetoothDevice == nil && error == kIOReturnSuccess) {
     [sender clearFoundDevices];
     [sender start];
@@ -370,26 +427,39 @@ void InputReport(void *context, IOReturn result, void *sender,
 }
 
 - (void)devicePairingPINCodeRequest:(id)sender {
+  if (sender != _pair) return;
   IOBluetoothDevicePair *pair = (IOBluetoothDevicePair *)sender;
   IOBluetoothDevice *device = pair.device;
+  NSString *hostAddress = IOBluetoothHostController.defaultController.addressAsString;
+  if (device == nil || hostAddress.length == 0) {
+    return;
+  }
   BluetoothDeviceAddress address{};
-  IOBluetoothNSStringToDeviceAddress(
-      IOBluetoothHostController.defaultController.addressAsString, &address);
+  if (IOBluetoothNSStringToDeviceAddress(hostAddress, &address) != kIOReturnSuccess) {
+    return;
+  }
   uint8_t reversed[6]{};
   for (int index = 0; index < 6; ++index) reversed[index] = address.data[5 - index];
   uint64_t key = 0;
   memcpy(&key, reversed, sizeof(reversed));
-  [[IOBluetoothCoreBluetoothCoordinator sharedInstance]
-      pairPeer:device.classicPeer forType:pair.currentPairingType withKey:@(key)];
+  id coordinator = [IOBluetoothCoreBluetoothCoordinator sharedInstance];
+  if ([device respondsToSelector:@selector(classicPeer)] &&
+      [pair respondsToSelector:@selector(currentPairingType)] &&
+      [coordinator respondsToSelector:@selector(pairPeer:forType:withKey:)]) {
+    [coordinator pairPeer:device.classicPeer forType:pair.currentPairingType withKey:@(key)];
+  }
 }
 
 - (void)devicePairingFinished:(id)sender error:(IOReturn)error {
+  if (sender != _pair) return;
   IOBluetoothDevicePair *pair = (IOBluetoothDevicePair *)sender;
   if (error != kIOReturnSuccess) {
-    [self setStatus:[NSString stringWithFormat:@"Bluetooth pairing failed (0x%x).", error]
+    [self setStatus:[NSString stringWithFormat:@"Bluetooth pairing failed (0x%x). Press SYNC and reopen pairing to try again.", error]
            spinning:NO];
     [_pair stop];
     _pair = nil;
+    [self tearDownHIDManager];
+    KartPadApplyExperimentalWiimotePreference();
     return;
   }
   // Do not call -stop here. Remote Plus devices can power off before macOS
@@ -409,7 +479,10 @@ void KartPadShowWiimotePairing(void) {
 }
 
 void KartPadApplyExperimentalWiimotePreference(void) {
-  const BOOL enabled = [NSUserDefaults.standardUserDefaults
-      boolForKey:KartPadExperimentalWiimoteDefaultsKey];
-  SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_WII, enabled ? "1" : "0");
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  const BOOL enabled = [defaults objectForKey:KartPadExperimentalWiimoteDefaultsKey] != nil
+      ? [defaults boolForKey:KartPadExperimentalWiimoteDefaultsKey]
+      : (RuntimeConfigFile::WiiRemotesEnabled(false) ? YES : NO);
+  RuntimeConfigFile::SetWiiRemotesEnabled(enabled ? true : false);
+  WiiRemoteInput::ConfigureSdlHints(enabled ? true : false);
 }

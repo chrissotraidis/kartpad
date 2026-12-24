@@ -7,6 +7,7 @@ namespace {
 
 std::mutex g_mutex;
 DisplaySettings g_settings;
+bool g_published = false;
 bool g_pending = false;
 int g_frameInterpolationFps = 0;
 bool g_frameInterpolationPending = false;
@@ -16,6 +17,7 @@ bool g_frameInterpolationPending = false;
 void PublishDisplaySettings(const DisplaySettings& settings) noexcept {
   const std::lock_guard lock(g_mutex);
   g_settings = settings;
+  g_published = true;
   g_pending = true;
 }
 
@@ -25,6 +27,16 @@ bool ConsumeDisplaySettings(DisplaySettings* settings) noexcept {
   if (!g_pending) return false;
   *settings = g_settings;
   g_pending = false;
+  return true;
+}
+
+// Forward-declared in android runtime sc.cpp/main.cpp rather than runtime_settings.hpp
+// so adding a non-consuming startup read preserves the existing pack interface fingerprint.
+bool PeekDisplaySettings(DisplaySettings* settings) noexcept {
+  if (settings == nullptr) return false;
+  const std::lock_guard lock(g_mutex);
+  if (!g_published) return false;
+  *settings = g_settings;
   return true;
 }
 

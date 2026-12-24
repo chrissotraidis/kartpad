@@ -98,8 +98,10 @@ internal object KartPadSpeedCheck {
         simplerKarts: Boolean,
         liveRaceFps: Float? = null,
     ): Snapshot {
-        val fpsValues = mutableListOf<Double>()
-        val p95Values = mutableListOf<Double>()
+        val perfFpsValues = mutableListOf<Double>()
+        val perfP95Values = mutableListOf<Double>()
+        val diagFpsValues = mutableListOf<Double>()
+        val diagP95Values = mutableListOf<Double>()
         val cpuMsValues = mutableListOf<Double>()
         val occValues = mutableListOf<Double>()
 
@@ -108,9 +110,9 @@ internal object KartPadSpeedCheck {
             if (line.isEmpty()) continue
             if (line.contains("KartPadPerf")) {
                 PERF_FPS_RE.find(line)?.groupValues?.get(1)?.toDoubleOrNull()
-                    ?.takeIf { it > 0.0 && it <= 240.0 }?.let { fpsValues += it }
+                    ?.takeIf { it > 0.0 && it <= 240.0 }?.let { perfFpsValues += it }
                 PERF_P95_RE.find(line)?.groupValues?.get(1)?.toDoubleOrNull()
-                    ?.takeIf { it > 0.0 && it <= 2000.0 }?.let { p95Values += it }
+                    ?.takeIf { it > 0.0 && it <= 2000.0 }?.let { perfP95Values += it }
             } else if (line.contains("KartPadCPU")) {
                 CPU_MS_RE.find(line)?.groupValues?.get(1)?.toDoubleOrNull()
                     ?.takeIf { it > 0.0 && it <= 1000.0 }?.let { cpuMsValues += it }
@@ -121,13 +123,17 @@ internal object KartPadSpeedCheck {
                 if (jsonStart >= 0) {
                     runCatching { JSONObject(line.substring(jsonStart)) }.getOrNull()?.let { obj ->
                         val fps = obj.optDouble("fps", Double.NaN)
-                        if (fps.isFinite() && fps > 0.0 && fps <= 240.0) fpsValues += fps
+                        if (fps.isFinite() && fps > 0.0 && fps <= 240.0) diagFpsValues += fps
                         val p95 = obj.optDouble("p95_ms", Double.NaN)
-                        if (p95.isFinite() && p95 > 0.0 && p95 <= 2000.0) p95Values += p95
+                        if (p95.isFinite() && p95 > 0.0 && p95 <= 2000.0) diagP95Values += p95
                     }
                 }
             }
         }
+        // Prefer KartPadPerf samples; only fall back to diagnostic JSON frame lines when absent
+        // so each reporting window is not double-counted.
+        val fpsValues = (if (perfFpsValues.isNotEmpty()) perfFpsValues else diagFpsValues).toMutableList()
+        val p95Values = if (perfP95Values.isNotEmpty()) perfP95Values else diagP95Values
 
         if (liveRaceFps != null && liveRaceFps.isFinite() && liveRaceFps > 0f && liveRaceFps <= 240f) {
             fpsValues += liveRaceFps.toDouble()
@@ -181,6 +187,23 @@ internal object KartPadSpeedCheck {
 
         val headline = when {
             effectiveFrameMs == null -> "No race timing recorded yet"
+            cpuMs != null && thirtyFpsRaces -> {
+                if (cpuMs <= TARGET_30_MS) {
+                    String.format(
+                        Locale.US,
+                        "In 30 FPS Races mode, your phone needs about %.1f ms per presented frame (30 FPS budget is %.1f ms). Races are running smoothly at full game speed.",
+                        cpuMs,
+                        TARGET_30_MS,
+                    )
+                } else {
+                    String.format(
+                        Locale.US,
+                        "In 30 FPS Races mode, your phone needs about %.1f ms per presented frame (30 FPS budget is %.1f ms). Lower render resolution or enable Simpler Computer Karts for smoother races.",
+                        cpuMs,
+                        TARGET_30_MS,
+                    )
+                }
+            }
             cpuMs != null -> {
                 val expectedFps = (1000.0 / cpuMs).coerceIn(1.0, 60.0).roundToInt()
                 when (recommendation) {
@@ -205,6 +228,19 @@ internal object KartPadSpeedCheck {
                     )
                     Recommendation.NEED_SAMPLE -> "No race timing recorded yet"
                 }
+            }
+            avgFps != null && thirtyFpsRaces -> if (avgFps >= 28.5) {
+                String.format(
+                    Locale.US,
+                    "In 30 FPS Races mode, recent sessions averaged %.1f FPS. Races are holding smooth 30 FPS at full game speed.",
+                    avgFps,
+                )
+            } else {
+                String.format(
+                    Locale.US,
+                    "In 30 FPS Races mode, recent sessions averaged %.1f FPS. Lower render resolution or enable Simpler Computer Karts for steadier racing.",
+                    avgFps,
+                )
             }
             avgFps != null -> when (recommendation) {
                 Recommendation.BEST_QUALITY -> String.format(
@@ -313,6 +349,9 @@ internal object KartPadSpeedCheck {
     ): Recommendation {
         if (cpuMsPerFrame == null && avgFps == null) return Recommendation.NEED_SAMPLE
         if (cpuMsPerFrame != null) {
+            if (thirtyFpsRaces) {
+                return Recommendation.SMOOTHEST
+            }
             return when {
                 cpuMsPerFrame > TARGET_60_MS -> Recommendation.SMOOTHEST
                 cpuMsPerFrame > 13.5 || (thermalStatus != null && thermalStatus >= 2) -> Recommendation.BALANCED

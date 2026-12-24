@@ -83,6 +83,7 @@ extern "C" JNIEXPORT jobjectArray JNICALL
 Java_dev_kartpad_android_KartPadIdentityStorage_nativeRecords(
     JNIEnv* env, jobject, jbyteArray data_array, jboolean mii) {
   const auto data = CopyBytes(env, data_array);
+  if (env->ExceptionCheck()) return nullptr;
   const auto valid = mii ? kartpad::mii::ValidateDatabase(data) : kartpad::mii::ValidateRksys(data);
   if (!valid) { Throw(env, "java/lang/IllegalArgumentException", valid.message); return nullptr; }
   std::vector<std::string> fields;
@@ -91,14 +92,20 @@ Java_dev_kartpad_android_KartPadIdentityStorage_nativeRecords(
     for (uint8_t byte : id) { hex += "0123456789abcdef"[byte >> 4]; hex += "0123456789abcdef"[byte & 15]; }
     fields.insert(fields.end(), {std::to_string(slot), name, hex});
   };
-  if (mii) for (const auto& record : kartpad::mii::ListMiis(data))
-    append(record.slot, record.name, kartpad::mii::MiiCreateId(data, record.slot));
+  if (mii) for (const auto& record : kartpad::mii::ListMiis(data)) {
+    if (record.slot < kartpad::mii::kMaximumMiiSlots)
+      append(record.slot, record.name, kartpad::mii::MiiCreateId(data, record.slot));
+  }
   else for (const auto& record : kartpad::mii::ListLicenses(data)) append(record.slot, record.name, record.createId);
-  auto result = env->NewObjectArray(fields.size(), env->FindClass("java/lang/String"), nullptr);
+  jclass string_class = env->FindClass("java/lang/String");
+  if (string_class == nullptr) return nullptr;
+  auto result = env->NewObjectArray(static_cast<jsize>(fields.size()), string_class, nullptr);
+  env->DeleteLocalRef(string_class);
   if (!result) return nullptr;
   for (size_t i = 0; i < fields.size(); ++i) {
     jstring value = ToJavaString(env, fields[i]);
-    env->SetObjectArrayElement(result, i, value);
+    if (value == nullptr || env->ExceptionCheck()) return nullptr;
+    env->SetObjectArrayElement(result, static_cast<jsize>(i), value);
     env->DeleteLocalRef(value);
   }
   return result;
@@ -125,9 +132,12 @@ Java_dev_kartpad_android_KartPadIdentityStorage_nativeEdit(
   else if (operation == 1) result = kartpad::mii::DeleteLicense(data, slot, id);
   else if (operation == 2) {
     result = kartpad::mii::ValidateDatabase(data);
-    if (result && kartpad::mii::MiiCreateId(data, slot) != id)
+    if (result && (slot < 0 || static_cast<size_t>(slot) >= kartpad::mii::kMaximumMiiSlots)) {
+      result = {false, "The selected Mii slot is invalid."};
+    }
+    if (result && kartpad::mii::MiiCreateId(data, static_cast<size_t>(slot)) != id)
       result = {false, "The selected Mii changed before it could be renamed."};
-    if (result) result = kartpad::mii::RenameMii(data, slot, name);
+    if (result) result = kartpad::mii::RenameMii(data, static_cast<size_t>(slot), name);
   } else if (operation == 3) {
     size_t updated = 0;
     result = kartpad::mii::RenameMatchingLicenses(data, id, name, updated);
@@ -157,6 +167,7 @@ Java_dev_kartpad_android_KartPadActivity_nativeListMiis(
   if (string_class == nullptr) return nullptr;
   jobjectArray result = env->NewObjectArray(
       static_cast<jsize>(records.size() * 3), string_class, nullptr);
+  env->DeleteLocalRef(string_class);
   if (result == nullptr) return nullptr;
   std::size_t index = 0;
   for (const auto& record : records) {
@@ -193,6 +204,10 @@ Java_dev_kartpad_android_KartPadActivity_nativeRemoveMii(
     JNIEnv* env, jobject, jbyteArray database_array, jint slot) {
   auto database = CopyBytes(env, database_array);
   if (env->ExceptionCheck()) return nullptr;
+  if (slot < 0) {
+    Throw(env, "java/lang/IllegalArgumentException", "The selected Mii slot is invalid.");
+    return nullptr;
+  }
   const auto result = kartpad::mii::RemoveMii(
       database, static_cast<std::size_t>(slot));
   if (!result) {
@@ -205,6 +220,10 @@ Java_dev_kartpad_android_KartPadActivity_nativeRemoveMii(
 #include "nand_settings.h"
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_dev_kartpad_android_KartPadIdentityStorage_nativeConsoleSettings(JNIEnv* env, jobject, jstring value) {
+  if (value == nullptr) {
+    Throw(env, "java/lang/IllegalArgumentException", "Invalid previous console serial");
+    return nullptr;
+  }
   const char* chars = env->GetStringUTFChars(value, nullptr);
   if (!chars) return nullptr;
   const std::string serial(chars);

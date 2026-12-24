@@ -14,7 +14,18 @@
 // finish is caught there and never shows as ready to play. Returns nil when complete.
 static inline NSString *KartPadIncompleteGameFilesError(NSString *root, NSString *cloudHint) {
   NSString *damaged = @"The game data's file table (sys/fst.bin) is damaged. Import your game data again.";
-  NSData *fst = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:@"sys/fst.bin"]];
+  NSString *fstPath = [root stringByAppendingPathComponent:@"sys/fst.bin"];
+  struct stat fstInfo {};
+  constexpr uint64_t kMaxFstBytes = 16ULL * 1024 * 1024;
+  constexpr size_t kMaxFstDepth = 64;
+  if (stat(fstPath.fileSystemRepresentation, &fstInfo) != 0) {
+    return @"KartPad could not read sys/fst.bin.";
+  }
+  if (!S_ISREG(fstInfo.st_mode) || fstInfo.st_size < 12 ||
+      uint64_t(fstInfo.st_size) > kMaxFstBytes) {
+    return damaged;
+  }
+  NSData *fst = [NSData dataWithContentsOfFile:fstPath];
   if (fst == nil) return @"KartPad could not read sys/fst.bin.";
   const uint8_t *bytes = static_cast<const uint8_t *>(fst.bytes);
   const uint64_t length = fst.length;
@@ -40,10 +51,12 @@ static inline NSString *KartPadIncompleteGameFilesError(NSString *root, NSString
     while (nameEnd < length && bytes[nameEnd] != 0) ++nameEnd;
     if (nameStart >= length || nameEnd == nameStart) return damaged;
     const std::string name(reinterpret_cast<const char *>(bytes + nameStart), nameEnd - nameStart);
-    if (name == "." || name == ".." || name.find('/') != std::string::npos) return damaged;
+    if (name == "." || name == ".." || name.find('/') != std::string::npos ||
+        name.find('\\') != std::string::npos) return damaged;
     const std::string path = directories.back().second + name;
     const uint64_t size = be32(index * 12 + 8);
     if ((word >> 24) != 0) {
+      if (directories.size() > kMaxFstDepth) return damaged;
       directories.emplace_back(size, path + "/");
       continue;
     }

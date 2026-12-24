@@ -78,10 +78,37 @@ internal object KartPadTextureReplacements {
         }
     }
 
+    private val backgroundScanActive = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val stagingLock = Any()
+
+    /** Non-blocking summary lookup: reads the mtime-keyed cache only and never walks disk on the UI thread. */
+    fun cachedSummary(filesDir: File): Summary? {
+        val root = directory(filesDir)
+        if (!Files.isDirectory(root.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+            return Summary(0, 0, 0L)
+        }
+        return readSummaryCache(filesDir, root.lastModified())
+    }
+
+    private fun refreshSummaryAsync(filesDir: File) {
+        if (!backgroundScanActive.compareAndSet(false, true)) return
+        Thread({
+            try {
+                runCatching { summary(filesDir) }
+            } finally {
+                backgroundScanActive.set(false)
+            }
+        }, "KartPadTexSummary").apply { isDaemon = true; start() }
+    }
+
     fun menuDetail(filesDir: File): String {
         val enabled = isEnabled(filesDir)
-        val info = runCatching { summary(filesDir) }.getOrElse { Summary(0, 0, 0L) }
+        val info = runCatching { cachedSummary(filesDir) }.getOrNull()
         val state = if (enabled) "On" else "Off"
+        if (info == null) {
+            refreshSummaryAsync(filesDir)
+            return state
+        }
         return when {
             info.textures == 0 -> state
             info.textures == 1 -> "$state · 1 texture"
@@ -97,11 +124,13 @@ internal object KartPadTextureReplacements {
     }
 
     fun recoverInterruptedImport(filesDir: File) {
-        val support = supportRoot(filesDir)
-        if (!support.isDirectory) return
-        support.listFiles().orEmpty()
-            .filter { it.name.startsWith(STAGING_PREFIX) }
-            .forEach { it.deleteRecursively() }
+        synchronized(stagingLock) {
+            val support = supportRoot(filesDir)
+            if (!support.isDirectory) return
+            support.listFiles().orEmpty()
+                .filter { it.name.startsWith(STAGING_PREFIX) }
+                .forEach { it.deleteRecursively() }
+        }
     }
 
     fun summaryCacheFile(filesDir: File): File = File(supportRoot(filesDir), SUMMARY_CACHE_FILE)
@@ -170,7 +199,7 @@ internal object KartPadTextureReplacements {
     }
 
     /** Removes all installed texture replacements and disables the setting; leaves saves and game data untouched. */
-    fun removeAll(filesDir: File): Int {
+    fun removeAll(filesDir: File): Int = synchronized(stagingLock) {
         recoverInterruptedImport(filesDir)
         val removed = summary(filesDir).textures
         val root = directory(filesDir)
@@ -179,7 +208,7 @@ internal object KartPadTextureReplacements {
         }
         summaryCacheFile(filesDir).delete()
         setEnabled(filesDir, false)
-        return removed
+        removed
     }
 
     /** Imports a SAF folder tree into texture_replacements/ through an atomic staging directory. */
@@ -188,13 +217,13 @@ internal object KartPadTextureReplacements {
         tree: Uri,
         filesDir: File,
         progress: (String) -> Unit = {},
-    ): ImportResult {
+    ): ImportResult = synchronized(stagingLock) {
         val support = supportRoot(filesDir)
         check(support.isDirectory || support.mkdirs()) { "Texture-replacement storage is unavailable." }
         recoverInterruptedImport(filesDir)
         val staging = File(support, "$STAGING_PREFIX${UUID.randomUUID()}")
         check(staging.mkdir()) { "The texture-replacement staging folder could not be created." }
-        return try {
+        try {
             val state = ImportState()
             val navigator = TreeNavigator(resolver, tree)
             progress("Scanning selected texture folder…")
@@ -211,7 +240,7 @@ internal object KartPadTextureReplacements {
         displayName: String,
         input: InputStream,
         progress: (String) -> Unit = {},
-    ): ImportResult {
+    ): ImportResult = synchronized(stagingLock) {
         val lower = displayName.lowercase(Locale.ROOT)
         val isZip = lower.endsWith(".zip")
         val isImage = lower.endsWith(".png") || lower.endsWith(".dds")
@@ -225,7 +254,7 @@ internal object KartPadTextureReplacements {
         recoverInterruptedImport(filesDir)
         val staging = File(support, "$STAGING_PREFIX${UUID.randomUUID()}")
         check(staging.mkdir()) { "The texture-replacement staging folder could not be created." }
-        return try {
+        try {
             val state = ImportState()
             if (isZip) {
                 progress("Reading texture pack zip…")
@@ -364,11 +393,14 @@ internal object KartPadTextureReplacements {
 
     internal fun withTextureReplacements(config: String, enabled: Boolean): String {
         val value = if (enabled) "true" else "false"
-        val lines = if (config.isEmpty()) mutableListOf() else config.split("\n").toMutableList()
-        val keyRegex = Regex("^[\\t ]*#?[\\t ]*texture_replacements[\\t ]*=.*$")
+        val normalized = config.replace("\r\n", "\n").replace("\r", "\n")
+        val lines = if (normalized.isEmpty()) mutableListOf() else normalized.split("\n").toMutableList()
+        val activeKeyRegex = Regex("^[\\t ]*texture_replacements[\\t ]*=.*$")
+        val commentedKeyRegex = Regex("^[\\t ]*#[\\t ]*texture_replacements[\\t ]*=.*$")
         var videoHeaderIndex = -1
         var videoEndIndex = lines.size
-        var existingKeyIndex = -1
+        val activeKeyIndices = mutableListOf<Int>()
+        var commentedKeyIndex = -1
         for (i in lines.indices) {
             val trimmed = lines[i].trim()
             if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
@@ -380,12 +412,23 @@ internal object KartPadTextureReplacements {
                 if (section == "video") {
                     videoHeaderIndex = i
                 }
-            } else if (videoHeaderIndex >= 0 && keyRegex.matches(lines[i])) {
-                existingKeyIndex = i
+            } else if (videoHeaderIndex >= 0) {
+                if (activeKeyRegex.matches(lines[i])) {
+                    activeKeyIndices.add(i)
+                } else if (commentedKeyIndex < 0 && commentedKeyRegex.matches(lines[i])) {
+                    commentedKeyIndex = i
+                }
             }
         }
-        if (existingKeyIndex >= 0) {
-            lines[existingKeyIndex] = "texture_replacements = $value"
+        if (activeKeyIndices.isNotEmpty()) {
+            lines[activeKeyIndices.first()] = "texture_replacements = $value"
+            for (idx in activeKeyIndices.drop(1).asReversed()) {
+                lines.removeAt(idx)
+            }
+            return lines.joinToString("\n")
+        }
+        if (commentedKeyIndex >= 0) {
+            lines[commentedKeyIndex] = "texture_replacements = $value"
             return lines.joinToString("\n")
         }
         if (videoHeaderIndex >= 0) {
@@ -396,7 +439,7 @@ internal object KartPadTextureReplacements {
             lines.add(insertAt, "texture_replacements = $value")
             return lines.joinToString("\n")
         }
-        val prefix = config.trimEnd()
+        val prefix = normalized.trimEnd()
         return if (prefix.isEmpty()) {
             "[video]\ntexture_replacements = $value\n"
         } else {
@@ -424,18 +467,30 @@ internal object KartPadTextureReplacements {
             ZipInputStream(input.buffered()).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
+                    state.entries += 1
+                    require(state.entries <= MAX_FILES_PER_IMPORT) {
+                        "This import exceeds KartPad's limit of $MAX_FILES_PER_IMPORT texture files."
+                    }
                     val raw = entry.name.replace('\\', '/').trimEnd('/')
-                    if (raw.isEmpty() || entry.isDirectory) continue
+                    if (raw.isEmpty() || entry.isDirectory) {
+                        drainBounded(zip, state)
+                        continue
+                    }
                     val rawParts = raw.split('/')
                     val parts = normalizeRelativeParts(rawParts)
                         ?: throw IllegalArgumentException("The zip contains an unsafe file name.")
-                    if (parts.isEmpty()) continue
+                    if (parts.isEmpty()) {
+                        drainBounded(zip, state)
+                        continue
+                    }
                     val kind = classifyFilename(parts.last())
                     if (kind == null) {
+                        drainBounded(zip, state)
                         state.skipped += 1
                         continue
                     }
                     if (!stageStreamEntry(staging, parts, kind, zip, state)) {
+                        drainBounded(zip, state)
                         state.skipped += 1
                         continue
                     }
@@ -465,6 +520,10 @@ internal object KartPadTextureReplacements {
     ) {
         require(depth < MAX_DEPTH) { "The selected texture folder is nested too deeply." }
         for (child in navigator.children(folderId)) {
+            state.entries += 1
+            require(state.entries <= MAX_FILES_PER_IMPORT) {
+                "This import exceeds KartPad's limit of $MAX_FILES_PER_IMPORT texture files."
+            }
             val rawParts = prefix + child.name
             val parts = normalizeRelativeParts(rawParts)
                 ?: throw IllegalArgumentException("The selected folder contains an unsafe file name.")
@@ -485,6 +544,18 @@ internal object KartPadTextureReplacements {
                 if (state.totalAdded % 64 == 0) {
                     progress("Checking and copying textures… ${state.addedTextures} found")
                 }
+            }
+        }
+    }
+
+    private fun drainBounded(input: InputStream, state: ImportState) {
+        val buffer = ByteArray(16 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            state.decompressedBytes += read
+            require(state.decompressedBytes <= MAX_IMPORT_BYTES) {
+                "This texture pack exceeds KartPad's 4 GB import limit."
             }
         }
     }
@@ -515,6 +586,10 @@ internal object KartPadTextureReplacements {
             if (read < 0) break
             headerRead += read
         }
+        state.decompressedBytes += headerRead
+        require(state.decompressedBytes <= MAX_IMPORT_BYTES) {
+            "This texture pack exceeds KartPad's 4 GB import limit."
+        }
         if (!isSupportedImageMagic(relativeParts.last(), header, headerRead)) {
             return false
         }
@@ -527,12 +602,13 @@ internal object KartPadTextureReplacements {
                     val read = input.read(buffer)
                     if (read < 0) break
                     fileBytes += read
-                    if (fileBytes > MAX_FILE_BYTES) {
-                        out.close()
-                        target.delete()
-                        return false
+                    state.decompressedBytes += read
+                    require(fileBytes <= MAX_FILE_BYTES) {
+                        "A texture file exceeds KartPad's 64 MB per-file limit."
                     }
-                    require(state.bytes + fileBytes <= MAX_IMPORT_BYTES) {
+                    require(state.bytes + fileBytes <= MAX_IMPORT_BYTES &&
+                        state.decompressedBytes <= MAX_IMPORT_BYTES
+                    ) {
                         "This texture pack exceeds KartPad's 4 GB import limit."
                     }
                     out.write(buffer, 0, read)
@@ -592,10 +668,12 @@ internal object KartPadTextureReplacements {
     }
 
     private class ImportState(
+        var entries: Int = 0,
         var addedTextures: Int = 0,
         var addedMips: Int = 0,
         var skipped: Int = 0,
         var bytes: Long = 0L,
+        var decompressedBytes: Long = 0L,
     ) {
         val totalAdded: Int get() = addedTextures + addedMips
     }
@@ -617,7 +695,11 @@ internal object KartPadTextureReplacements {
             val result = mutableListOf<TreeNode>()
             resolver.query(uri, columns, null, null, null)?.use { cursor ->
                 while (cursor.moveToNext()) {
-                    result += TreeNode(cursor.getString(0), cursor.getString(1), cursor.getString(2))
+                    val id: String? = cursor.getString(0)
+                    val name: String? = cursor.getString(1)
+                    val mime: String? = cursor.getString(2)
+                    if (id == null || name == null || mime == null) continue
+                    result += TreeNode(id, name, mime)
                 }
             } ?: throw IllegalArgumentException("The selected texture folder could not be read.")
             return result

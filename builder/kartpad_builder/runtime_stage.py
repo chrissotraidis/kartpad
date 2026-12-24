@@ -7,7 +7,9 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import http.client
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -31,16 +33,43 @@ def _sse2neon(repo: Path) -> Path:
     cached = repo / f"build/dependency-cache/sse2neon-{SSE2NEON_SHA256}.h"
     if not cached.is_file() or _sha256(cached) != SSE2NEON_SHA256:
         cached.parent.mkdir(parents=True, exist_ok=True)
-        partial = cached.with_suffix(".partial")
+        partial = cached.with_name(f"{cached.name}.partial.{os.getpid()}")
 
         def attempt() -> None:
+            if partial.exists() or partial.is_symlink():
+                partial.unlink()
             with urllib.request.urlopen(SSE2NEON_URL, timeout=net.TIMEOUT) as response:
-                partial.write_bytes(response.read())
+                content_length: int | None = None
+                headers = getattr(response, "headers", None)
+                if headers is not None:
+                    raw_length = headers.get("Content-Length")
+                    if isinstance(raw_length, str) and raw_length.strip().isdigit():
+                        content_length = int(raw_length.strip())
+                max_bytes = 16 * 1024 * 1024
+                chunks = bytearray()
+                while True:
+                    chunk = response.read(256 * 1024)
+                    if not chunk:
+                        break
+                    chunks.extend(chunk)
+                    if len(chunks) > max_bytes:
+                        raise BuildError("sse2neon download exceeds safety limit")
+                remaining = getattr(response, "length", None)
+                if (isinstance(remaining, int) and remaining > 0) or (
+                    content_length is not None and len(chunks) < content_length
+                ):
+                    short_by = remaining if (isinstance(remaining, int) and remaining > 0) else (content_length - len(chunks))
+                    raise http.client.IncompleteRead(bytes(chunks[:0]), short_by)
+                if hashlib.sha256(chunks).hexdigest() != SSE2NEON_SHA256:
+                    raise BuildError("sse2neon hash mismatch")
+                partial.write_bytes(chunks)
 
-        net.retrying(SSE2NEON_URL, "sse2neon.h", attempt)
-        if _sha256(partial) != SSE2NEON_SHA256:
-            raise ValueError("sse2neon hash mismatch")
-        partial.replace(cached)
+        try:
+            net.retrying(SSE2NEON_URL, "sse2neon.h", attempt)
+            partial.replace(cached)
+        finally:
+            if partial.exists() or partial.is_symlink():
+                partial.unlink()
     return cached
 
 
@@ -77,8 +106,11 @@ def stage_extras(repo: Path, destination: Path) -> None:
 
 
 def stage(repo: Path, platform: str, destination: Path) -> None:
-    subprocess.run([sys.executable, str(repo / "scripts/stage-maintained-runtime.py"),
-                    platform, str(destination)], check=True)
+    try:
+        subprocess.run([sys.executable, str(repo / "scripts/stage-maintained-runtime.py"),
+                        platform, str(destination)], check=True)
+    except subprocess.CalledProcessError as error:
+        raise BuildError(f"staging maintained {platform} runtime failed (exit {error.returncode})") from error
     stage_extras(repo, destination)
 
 

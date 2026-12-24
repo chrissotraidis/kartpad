@@ -3,6 +3,8 @@
 #import <CommonCrypto/CommonDigest.h>
 #import <TargetConditionals.h>
 
+#include <algorithm>
+#include <atomic>
 #include "kartpad/retro_rewind/archive_path.h"
 #include "kartpad/retro_rewind/archive_scan.h"
 #include "kartpad_retro_rewind_release.h"
@@ -296,6 +298,206 @@ BOOL KartPadFileMatches(NSString *path, uint64_t expectedBytes,
       [hash isEqualToString:[NSString stringWithUTF8String:expectedHash]];
 }
 
+constexpr NSUInteger kKartPadMaxMusicEntries = 4096;
+constexpr uint64_t kKartPadMaxMusicTotalBytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
+constexpr NSUInteger kKartPadMaxArchiveDepth = 64;
+
+// Purely lexical path standardization: unlike NSString.stringByStandardizingPath,
+// NSURL.standardizedURL does NOT strip "/private" only when the target already exists
+// on disk, preventing false containment mismatches between an existing staging root and
+// a not-yet-created destination file.
+NSString * _Nullable KartPadLexicalStandardizedPath(NSString *path) {
+  if (path.length == 0) return nil;
+  return [NSURL fileURLWithPath:path].standardizedURL.path;
+}
+
+NSString * _Nullable KartPadLexicalPrefix(NSString *dirPath) {
+  NSString *std = KartPadLexicalStandardizedPath(dirPath);
+  if (std == nil) return nil;
+  return [std hasSuffix:@"/"] ? std : [std stringByAppendingString:@"/"];
+}
+
+BOOL KartPadStringHasNul(NSString *value) {
+  if (value == nil) return NO;
+  const unichar nul = 0;
+  NSString *nulString = [NSString stringWithCharacters:&nul length:1];
+  return [value rangeOfString:nulString].location != NSNotFound;
+}
+
+BOOL KartPadBytesHaveNul(const char *bytes, size_t length) {
+  return bytes != nullptr && memchr(bytes, '\0', length) != nullptr;
+}
+
+BOOL KartPadURLIsSymlink(NSURL *url) {
+  if (url == nil) return NO;
+  NSNumber *isSymlink = nil;
+  [url getResourceValue:&isSymlink forKey:NSURLIsSymbolicLinkKey error:nil];
+  if (isSymlink.boolValue) return YES;
+  NSDictionary<NSFileAttributeKey, id> *attrs =
+      [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:nil];
+  return [attrs[NSFileType] isEqualToString:NSFileTypeSymbolicLink];
+}
+
+BOOL KartPadIsValidModId(NSString *modId) {
+  if (![modId isKindOfClass:NSString.class] || modId.length == 0 || modId.length > 64) {
+    return NO;
+  }
+  for (NSUInteger i = 0; i < modId.length; ++i) {
+    unichar c = [modId characterAtIndex:i];
+    BOOL allowed = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                   (c >= '0' && c <= '9') || c == '_' || c == '-';
+    if (!allowed) return NO;
+  }
+  return YES;
+}
+
+// Reads the current ZIP entry into memory strictly bounded by maxBytes.
+// Under real minizip-ng (MZ_ZIP_RW_H), streams in 64 KiB chunks so forged
+// uncompressed_size headers cannot trigger Jetsam OOM.
+NSData * _Nullable KartPadReadBoundedZipEntry(void *reader,
+                                              int64_t declaredUncompressedSize,
+                                              uint64_t maxBytes,
+                                              uint64_t *bytesReadOut = nullptr,
+                                              BOOL *limitExceededOut = nullptr) {
+  if (bytesReadOut != nullptr) *bytesReadOut = 0;
+  if (limitExceededOut != nullptr) *limitExceededOut = NO;
+  if (declaredUncompressedSize < 0 || (uint64_t)declaredUncompressedSize > maxBytes) {
+    if (declaredUncompressedSize > 0 && (uint64_t)declaredUncompressedSize > maxBytes &&
+        limitExceededOut != nullptr) {
+      *limitExceededOut = YES;
+    }
+    return nil;
+  }
+#ifdef MZ_ZIP_RW_H
+  if (mz_zip_reader_entry_open(reader) != MZ_OK) return nil;
+  NSMutableData *result = [NSMutableData dataWithCapacity:(NSUInteger)std::min<uint64_t>(
+      (uint64_t)declaredUncompressedSize, 65536ULL)];
+  uint8_t chunk[65536];
+  uint64_t totalRead = 0;
+  BOOL failed = NO;
+  BOOL exceeded = NO;
+  while (true) {
+    const int32_t readBytes = mz_zip_reader_entry_read(reader, chunk, (int32_t)sizeof(chunk));
+    if (readBytes < 0) {
+      failed = YES;
+      break;
+    }
+    if (readBytes == 0) break;
+    if ((uint64_t)readBytes > maxBytes - totalRead) {
+      totalRead += (uint64_t)readBytes;
+      exceeded = YES;
+      failed = YES;
+      break;
+    }
+    [result appendBytes:chunk length:(NSUInteger)readBytes];
+    totalRead += (uint64_t)readBytes;
+  }
+  const int32_t closeStatus = mz_zip_reader_entry_close(reader);
+  if (bytesReadOut != nullptr) *bytesReadOut = totalRead;
+  if (limitExceededOut != nullptr) *limitExceededOut = exceeded;
+  if (failed || closeStatus != MZ_OK) return nil;
+  return result;
+#else
+  NSMutableData *buffer = [NSMutableData dataWithLength:(NSUInteger)declaredUncompressedSize];
+  if (buffer == nil) return nil;
+  if (buffer.length > 0 &&
+      mz_zip_reader_entry_save_buffer(reader, buffer.mutableBytes, (int32_t)buffer.length) != MZ_OK) {
+    return nil;
+  }
+  if (bytesReadOut != nullptr) *bytesReadOut = buffer.length;
+  return buffer;
+#endif
+}
+
+// Streams the current ZIP entry directly to destPath in bounded 64 KiB chunks.
+// Returns YES on success with *writtenBytesOut populated; returns NO with *limitExceededOut
+// if the decompressed stream exceeded maxFileBytes or maxRemainingBytes.
+BOOL KartPadStreamZipEntryToFile(void *reader,
+                                 int64_t declaredUncompressedSize,
+                                 NSString *destPath,
+                                 uint64_t maxFileBytes,
+                                 uint64_t maxRemainingBytes,
+                                 uint64_t *writtenBytesOut,
+                                 BOOL *limitExceededOut,
+                                 NSError **error) {
+  if (writtenBytesOut != nullptr) *writtenBytesOut = 0;
+  if (limitExceededOut != nullptr) *limitExceededOut = NO;
+  const uint64_t cap = std::min(maxFileBytes, maxRemainingBytes);
+  if (declaredUncompressedSize < 0 || (uint64_t)declaredUncompressedSize > cap) {
+    if (limitExceededOut != nullptr) *limitExceededOut = YES;
+    return NO;
+  }
+#ifdef MZ_ZIP_RW_H
+  if (mz_zip_reader_entry_open(reader) != MZ_OK) return NO;
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSString *tempPath = [destPath stringByAppendingFormat:@".part-%@", NSUUID.UUID.UUIDString];
+  if (![fm createFileAtPath:tempPath contents:nil attributes:nil]) {
+    mz_zip_reader_entry_close(reader);
+    KartPadRetroRewindFail(error, 63, @"Could not create staging file for mod entry.");
+    return NO;
+  }
+  NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:tempPath];
+  if (handle == nil) {
+    [fm removeItemAtPath:tempPath error:nil];
+    mz_zip_reader_entry_close(reader);
+    KartPadRetroRewindFail(error, 63, @"Could not open staging file for mod entry.");
+    return NO;
+  }
+  uint8_t chunk[65536];
+  uint64_t totalWritten = 0;
+  BOOL failed = NO;
+  BOOL exceeded = NO;
+  NSError *writeErr = nil;
+  @try {
+    while (true) {
+      const int32_t readBytes = mz_zip_reader_entry_read(reader, chunk, (int32_t)sizeof(chunk));
+      if (readBytes < 0) {
+        failed = YES;
+        break;
+      }
+      if (readBytes == 0) break;
+      if ((uint64_t)readBytes > cap - totalWritten) {
+        exceeded = YES;
+        failed = YES;
+        break;
+      }
+      NSData *slice = [[NSData alloc] initWithBytesNoCopy:chunk
+                                                   length:(NSUInteger)readBytes
+                                             freeWhenDone:NO];
+      if (![handle writeData:slice error:&writeErr]) {
+        failed = YES;
+        break;
+      }
+      totalWritten += (uint64_t)readBytes;
+    }
+  } @finally {
+    [handle closeFile];
+  }
+  const int32_t closeStatus = mz_zip_reader_entry_close(reader);
+  if (failed || closeStatus != MZ_OK) {
+    [fm removeItemAtPath:tempPath error:nil];
+    if (exceeded && limitExceededOut != nullptr) *limitExceededOut = YES;
+    if (writeErr != nil && error != nullptr) *error = writeErr;
+    return NO;
+  }
+  if ([fm fileExistsAtPath:destPath]) {
+    [fm removeItemAtPath:destPath error:nil];
+  }
+  if (![fm moveItemAtPath:tempPath toPath:destPath error:error]) {
+    [fm removeItemAtPath:tempPath error:nil];
+    return NO;
+  }
+  if (writtenBytesOut != nullptr) *writtenBytesOut = totalWritten;
+  return YES;
+#else
+  NSData *data = KartPadReadBoundedZipEntry(reader, declaredUncompressedSize, cap);
+  if (data == nil) return NO;
+  if (![data writeToFile:destPath options:NSDataWritingAtomic error:error]) return NO;
+  if (writtenBytesOut != nullptr) *writtenBytesOut = data.length;
+  return YES;
+#endif
+}
+
 }  // namespace
 
 // Each archive is scanned independently, so duplicates within either archive remain errors.
@@ -389,10 +591,9 @@ static BOOL KartPadExtractRetroArchive(NSString *archivePath, NSString *stageRoo
         for (NSString *part in relative) {
           output = [output stringByAppendingPathComponent:part];
         }
-        output = output.stringByStandardizingPath;
-        NSString *safePrefix = [stageRoot.stringByStandardizingPath
-            stringByAppendingString:@"/"];
-        if (![output hasPrefix:safePrefix]) {
+        output = KartPadLexicalStandardizedPath(output);
+        NSString *safePrefix = KartPadLexicalPrefix(stageRoot);
+        if (output == nil || safePrefix == nil || ![output hasPrefix:safePrefix]) {
           workError = KartPadRetroRewindError(30,
                                               @"The ZIP escaped its staging folder.");
           break;
@@ -462,7 +663,8 @@ static BOOL KartPadDownloadRetroUpdate(NSString *destination,
       completionHandler:^(NSURL *temporary, NSURLResponse *response, NSError *failure) {
     downloadError = failure;
     if (downloadError == nil && (temporary == nil ||
-        ![response.URL isEqual:url] || ![response isKindOfClass:NSHTTPURLResponse.class] ||
+        ![response isKindOfClass:NSHTTPURLResponse.class] ||
+        ![response.URL.scheme.lowercaseString isEqualToString:@"https"] ||
         ((NSHTTPURLResponse *)response).statusCode != 200)) {
       downloadError = KartPadRetroRewindError(35, @"The official update download failed.");
     }
@@ -748,12 +950,22 @@ static BOOL KartPadDownloadRetroUpdate(NSString *destination,
   }
 
   if (!zip) {
+    if (KartPadURLIsSymlink(url) || KartPadStringHasNul(url.lastPathComponent) ||
+        !KartPadIsRetroMusicName(url.lastPathComponent)) {
+      *skipped = 1;
+      return YES;
+    }
     NSNumber *size = nil;
     [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
-    NSData *data = size.unsignedLongLongValue <= kKartPadMaxMusicBytes
+    NSData *data = (size != nil && size.unsignedLongLongValue >= 4 &&
+                    size.unsignedLongLongValue <= kKartPadMaxMusicBytes)
         ? [NSData dataWithContentsOfURL:url options:0 error:nil] : nil;
     if (KartPadWriteRetroMusic(directory, url.lastPathComponent, data)) *added = 1; else *skipped = 1;
     return YES;
+  }
+
+  if (KartPadURLIsSymlink(url)) {
+    return KartPadRetroRewindFail(error, 38, @"Symbolic links are not supported.");
   }
 
   void *reader = mz_zip_reader_create();
@@ -761,28 +973,85 @@ static BOOL KartPadDownloadRetroUpdate(NSString *destination,
     if (reader != nullptr) mz_zip_reader_delete(&reader);
     return KartPadRetroRewindFail(error, 38, @"That ZIP could not be opened.");
   }
+  NSUInteger entryCount = 0;
+  uint64_t totalBytes = 0;
+  BOOL limitExceeded = NO;
   for (int32_t status = mz_zip_reader_goto_first_entry(reader); status == MZ_OK;
        status = mz_zip_reader_goto_next_entry(reader)) {
-    mz_zip_file *info = nullptr;
-    if (mz_zip_reader_entry_get_info(reader, &info) != MZ_OK || info == nullptr ||
-        info->filename == nullptr || mz_zip_reader_entry_is_dir(reader) == MZ_OK) continue;
-    NSString *path = [[NSString alloc] initWithBytes:info->filename length:info->filename_size
-                                            encoding:NSUTF8StringEncoding];
-    NSString *name = [path stringByReplacingOccurrencesOfString:@"\\" withString:@"/"].lastPathComponent;
-    if (path == nil || [path containsString:@"__MACOSX"] ||
-        ![name.lowercaseString hasSuffix:@".brstm"]) continue;
-    NSData *data = nil;
-    if ((uint64_t)info->uncompressed_size >= 4 &&
-        (uint64_t)info->uncompressed_size <= kKartPadMaxMusicBytes &&
-        (info->flag & MZ_ZIP_FLAG_ENCRYPTED) == 0) {
-      NSMutableData *buffer = [NSMutableData dataWithLength:(NSUInteger)info->uncompressed_size];
-      if (mz_zip_reader_entry_save_buffer(reader, buffer.mutableBytes, (int32_t)buffer.length) == MZ_OK)
-        data = buffer;
+    @autoreleasepool {
+      entryCount += 1;
+      if (entryCount > kKartPadMaxMusicEntries) {
+        limitExceeded = YES;
+        break;
+      }
+      mz_zip_file *info = nullptr;
+      if (mz_zip_reader_entry_get_info(reader, &info) != MZ_OK || info == nullptr ||
+          info->filename == nullptr) {
+        *skipped += 1;
+        continue;
+      }
+      if (mz_zip_attrib_is_symlink(info->external_fa, info->version_madeby) == MZ_OK) {
+        *skipped += 1;
+        continue;
+      }
+      if (mz_zip_reader_entry_is_dir(reader) == MZ_OK) continue;
+      if (KartPadBytesHaveNul(info->filename, info->filename_size)) {
+        *skipped += 1;
+        continue;
+      }
+      NSString *path = [[NSString alloc] initWithBytes:info->filename length:info->filename_size
+                                              encoding:NSUTF8StringEncoding];
+      if (path == nil || KartPadStringHasNul(path)) {
+        *skipped += 1;
+        continue;
+      }
+      NSString *slashPath = [path stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+      NSArray<NSString *> *rawParts = [slashPath componentsSeparatedByString:@"/"];
+      NSUInteger depth = 0;
+      BOOL unsafe = NO;
+      for (NSString *part in rawParts) {
+        if (part.length == 0) continue;
+        if ([part isEqualToString:@".."]) { unsafe = YES; break; }
+        depth += 1;
+        if (depth > kKartPadMaxArchiveDepth) { unsafe = YES; break; }
+      }
+      if (unsafe) {
+        *skipped += 1;
+        continue;
+      }
+      NSString *name = slashPath.lastPathComponent;
+      if ([path containsString:@"__MACOSX"] || ![name.lowercaseString hasSuffix:@".brstm"]) continue;
+      if (!KartPadIsRetroMusicName(name) ||
+          (info->flag & MZ_ZIP_FLAG_ENCRYPTED) != 0 ||
+          info->uncompressed_size < 4 ||
+          (uint64_t)info->uncompressed_size > kKartPadMaxMusicBytes) {
+        *skipped += 1;
+        continue;
+      }
+      const uint64_t entryBytes = (uint64_t)info->uncompressed_size;
+      if (totalBytes > kKartPadMaxMusicTotalBytes - entryBytes) {
+        limitExceeded = YES;
+        break;
+      }
+      uint64_t readBytes = 0;
+      BOOL entryLimitExceeded = NO;
+      NSData *data = KartPadReadBoundedZipEntry(
+          reader, info->uncompressed_size,
+          std::min(kKartPadMaxMusicBytes, kKartPadMaxMusicTotalBytes - totalBytes),
+          &readBytes, &entryLimitExceeded);
+      totalBytes += readBytes;
+      if (entryLimitExceeded || totalBytes > kKartPadMaxMusicTotalBytes) {
+        limitExceeded = YES;
+        break;
+      }
+      if (KartPadWriteRetroMusic(directory, name, data)) *added += 1; else *skipped += 1;
     }
-    if (KartPadWriteRetroMusic(directory, name, data)) *added += 1; else *skipped += 1;
   }
   mz_zip_reader_close(reader);
   mz_zip_reader_delete(&reader);
+  if (limitExceeded) {
+    return KartPadRetroRewindFail(error, 38, @"That music ZIP exceeds KartPad's file-count or size limit.");
+  }
   if (*added == 0 && *skipped == 0)
     return KartPadRetroRewindFail(error, 38, @"That ZIP has no .brstm music files.");
   return YES;
@@ -803,6 +1072,7 @@ static BOOL KartPadDownloadRetroUpdate(NSString *destination,
 namespace {
 
 constexpr uint64_t kKartPadMaxTextureFileBytes = 64ULL * 1024ULL * 1024ULL;
+constexpr uint64_t kKartPadMaxTextureTotalBytes = 4ULL * 1024ULL * 1024ULL * 1024ULL;
 constexpr NSUInteger kKartPadMaxTextureFilesPerImport = 50000;
 
 BOOL KartPadIsAsciiHex(NSString *value) {
@@ -912,14 +1182,16 @@ BOOL KartPadParseTextureReplacementsConfig(NSString *configText) {
 
 NSString *KartPadWithVideoBoolConfig(NSString *configText, NSString *targetKey, BOOL enabled) {
   NSString *value = enabled ? @"true" : @"false";
-  NSMutableArray<NSString *> *lines = configText.length == 0
+  NSString *normalizedText = [[configText stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"]
+      stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
+  NSMutableArray<NSString *> *lines = normalizedText.length == 0
       ? [NSMutableArray array]
-      : [[configText componentsSeparatedByString:@"\n"] mutableCopy];
+      : [[normalizedText componentsSeparatedByString:@"\n"] mutableCopy];
   NSInteger videoHeader = -1;
   NSInteger videoEnd = (NSInteger)lines.count;
   NSInteger existingKey = -1;
   for (NSInteger i = 0; i < (NSInteger)lines.count; ++i) {
-    NSString *trimmed = [lines[(NSUInteger)i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    NSString *trimmed = [lines[(NSUInteger)i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if ([trimmed hasPrefix:@"["] && [trimmed hasSuffix:@"]"]) {
       NSString *section = [[trimmed substringWithRange:NSMakeRange(1, trimmed.length - 2)]
           stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
@@ -987,12 +1259,12 @@ NSString *KartPadFormatCacheBytes(uint64_t bytes) {
 }
 
 NSArray<NSString *> *KartPadNormalizedTextureRelativeParts(NSArray<NSString *> *rawParts) {
-  if (rawParts.count == 0) return nil;
+  if (rawParts.count == 0 || rawParts.count > kKartPadMaxArchiveDepth) return nil;
   NSUInteger start = 0;
   for (NSUInteger i = 0; i < rawParts.count; ++i) {
     NSString *part = rawParts[i];
     if (part.length == 0 || [part isEqualToString:@"."] || [part isEqualToString:@".."] ||
-        [part containsString:@"/"] || [part containsString:@"\\"] ||
+        [part containsString:@"/"] || [part containsString:@"\\"] || KartPadStringHasNul(part) ||
         [part.lowercaseString isEqualToString:@"__macosx"] || [part hasPrefix:@"._"]) {
       return nil;
     }
@@ -1045,9 +1317,9 @@ BOOL KartPadWriteTextureEntry(NSString *rootPath, NSArray<NSString *> *relativeP
   for (NSString *part in relativeParts) {
     target = [target stringByAppendingPathComponent:part];
   }
-  target = target.stringByStandardizingPath;
-  NSString *safePrefix = [rootPath.stringByStandardizingPath stringByAppendingString:@"/"];
-  if (![target hasPrefix:safePrefix]) return NO;
+  target = KartPadLexicalStandardizedPath(target);
+  NSString *safePrefix = KartPadLexicalPrefix(rootPath);
+  if (target == nil || safePrefix == nil || ![target hasPrefix:safePrefix]) return NO;
   NSFileManager *files = NSFileManager.defaultManager;
   if (![files createDirectoryAtPath:target.stringByDeletingLastPathComponent
         withIntermediateDirectories:YES attributes:nil error:nil]) {
@@ -1137,11 +1409,40 @@ BOOL KartPadWriteTextureEntry(NSString *rootPath, NSArray<NSString *> *relativeP
 
 + (NSString *)textureReplacementsMenuDetail {
   BOOL enabled = self.textureReplacementsEnabled;
-  NSUInteger count = self.textureReplacementCount;
   NSString *state = enabled ? @"On" : @"Off";
-  if (count == 0) return state;
-  return [NSString stringWithFormat:@"%@ · %lu %@", state, (unsigned long)count,
-          count == 1 ? @"texture" : @"textures"];
+  NSString *root = self.textureReplacementsPath;
+  NSFileManager *files = NSFileManager.defaultManager;
+  BOOL isDir = NO;
+  if (![files fileExistsAtPath:root isDirectory:&isDir] || !isDir) {
+    return state;
+  }
+  NSDictionary *attrs = [files attributesOfItemAtPath:root error:nil];
+  NSDate *mtime = attrs[NSFileModificationDate];
+  long long expectedMs = mtime ? (long long)(mtime.timeIntervalSince1970 * 1000.0) : 0;
+  NSString *cached = [NSString stringWithContentsOfFile:KartPadTextureSummaryCachePath()
+                                               encoding:NSUTF8StringEncoding error:nil];
+  if (cached.length > 0) {
+    NSArray<NSString *> *parts = [[cached stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+        componentsSeparatedByString:@":"];
+    if (parts.count == 3 && [parts[0] isEqualToString:@"v1"] && parts[2].longLongValue == expectedMs) {
+      NSUInteger count = (NSUInteger)MAX(0, parts[1].integerValue);
+      if (count == 0) return state;
+      return [NSString stringWithFormat:@"%@ · %lu %@", state, (unsigned long)count,
+              count == 1 ? @"texture" : @"textures"];
+    }
+  }
+  static std::atomic<bool> sBackgroundScanActive{false};
+  bool expectedFlag = false;
+  if (sBackgroundScanActive.compare_exchange_strong(expectedFlag, true)) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+      @try {
+        (void)[KartPadRetroRewindInstaller textureReplacementCount];
+      } @finally {
+        sBackgroundScanActive.store(false);
+      }
+    });
+  }
+  return state;
 }
 
 + (BOOL)importTextureReplacementsFromURL:(NSURL *)url
@@ -1158,6 +1459,9 @@ BOOL KartPadWriteTextureEntry(NSString *rootPath, NSArray<NSString *> *relativeP
 
   BOOL accessed = [url startAccessingSecurityScopedResource];
   @try {
+    if (KartPadURLIsSymlink(url)) {
+      return KartPadRetroRewindFail(error, 41, @"Symbolic links are not supported.");
+    }
     BOOL isDirectory = NO;
     if (![files fileExistsAtPath:url.path isDirectory:&isDirectory]) {
       return KartPadRetroRewindFail(error, 41, @"The selected texture source could not be opened.");
@@ -1165,29 +1469,70 @@ BOOL KartPadWriteTextureEntry(NSString *rootPath, NSArray<NSString *> *relativeP
 
     if (isDirectory) {
       NSDirectoryEnumerator<NSString *> *enumerator = [files enumeratorAtPath:url.path];
+      NSUInteger entryCount = 0;
       NSUInteger totalImported = 0;
+      uint64_t totalBytes = 0;
+      BOOL limitExceeded = NO;
       for (NSString *relative in enumerator) {
-        if (totalImported >= kKartPadMaxTextureFilesPerImport) break;
-        NSString *sourcePath = [url.path stringByAppendingPathComponent:relative];
-        NSDictionary *attrs = [files attributesOfItemAtPath:sourcePath error:nil];
-        if (![attrs[NSFileType] isEqualToString:NSFileTypeRegular]) continue;
-        NSArray<NSString *> *rawParts = relative.pathComponents;
-        NSArray<NSString *> *normalized = KartPadNormalizedTextureRelativeParts(rawParts);
-        if (normalized == nil) { *skipped += 1; continue; }
-        BOOL isMip = NO;
-        if (![self isValidTextureReplacementFilename:normalized.lastObject isSidecarMip:&isMip]) {
-          *skipped += 1;
-          continue;
+        @autoreleasepool {
+          entryCount += 1;
+          if (entryCount > kKartPadMaxTextureFilesPerImport) {
+            limitExceeded = YES;
+            break;
+          }
+          NSString *sourcePath = [url.path stringByAppendingPathComponent:relative];
+          NSURL *sourceURL = [NSURL fileURLWithPath:sourcePath];
+          if (KartPadURLIsSymlink(sourceURL)) {
+            [enumerator skipDescendants];
+            *skipped += 1;
+            continue;
+          }
+          NSDictionary *attrs = [files attributesOfItemAtPath:sourcePath error:nil];
+          NSString *fileType = attrs[NSFileType];
+          NSArray<NSString *> *rawParts = relative.pathComponents;
+          if ([fileType isEqualToString:NSFileTypeDirectory]) {
+            if (rawParts.count >= kKartPadMaxArchiveDepth) [enumerator skipDescendants];
+            continue;
+          }
+          if (![fileType isEqualToString:NSFileTypeRegular]) continue;
+          if (rawParts.count > kKartPadMaxArchiveDepth || KartPadStringHasNul(relative)) {
+            *skipped += 1;
+            continue;
+          }
+          NSArray<NSString *> *normalized = KartPadNormalizedTextureRelativeParts(rawParts);
+          if (normalized == nil) { *skipped += 1; continue; }
+          BOOL isMip = NO;
+          if (![self isValidTextureReplacementFilename:normalized.lastObject isSidecarMip:&isMip]) {
+            *skipped += 1;
+            continue;
+          }
+          NSNumber *sizeNum = nil;
+          [sourceURL getResourceValue:&sizeNum forKey:NSURLFileSizeKey error:nil];
+          uint64_t size = sizeNum != nil ? sizeNum.unsignedLongLongValue : [attrs fileSize];
+          if (size == 0 || size > kKartPadMaxTextureFileBytes) {
+            *skipped += 1;
+            continue;
+          }
+          if (totalBytes > kKartPadMaxTextureTotalBytes - size) {
+            limitExceeded = YES;
+            break;
+          }
+          NSData *data = [NSData dataWithContentsOfFile:sourcePath options:0 error:nil];
+          if (data != nil) totalBytes += data.length;
+          if (KartPadWriteTextureEntry(destination, normalized, data)) {
+            totalImported += 1;
+            if (!isMip) *added += 1;
+          } else {
+            *skipped += 1;
+          }
         }
-        uint64_t size = [attrs fileSize];
-        NSData *data = size > 0 && size <= kKartPadMaxTextureFileBytes
-            ? [NSData dataWithContentsOfFile:sourcePath options:0 error:nil] : nil;
-        if (KartPadWriteTextureEntry(destination, normalized, data)) {
-          totalImported += 1;
-          if (!isMip) *added += 1;
-        } else {
-          *skipped += 1;
+      }
+      if (limitExceeded) {
+        if (totalImported > 0) {
+          KartPadWriteTextureSummaryCache(destination, KartPadScanTextureReplacementCount(destination));
         }
+        return KartPadRetroRewindFail(error, 42,
+            @"That texture pack exceeds KartPad's file-count or size limit.");
       }
       if (totalImported == 0) {
         return KartPadRetroRewindFail(error, 42,
@@ -1199,6 +1544,9 @@ BOOL KartPadWriteTextureEntry(NSString *rootPath, NSArray<NSString *> *relativeP
 
     NSString *ext = url.pathExtension.lowercaseString;
     if ([ext isEqualToString:@"png"] || [ext isEqualToString:@"dds"]) {
+      if (KartPadURLIsSymlink(url) || KartPadStringHasNul(url.lastPathComponent)) {
+        return KartPadRetroRewindFail(error, 42, @"That file is not a valid PNG or DDS texture.");
+      }
       BOOL isMip = NO;
       if (![self isValidTextureReplacementFilename:url.lastPathComponent isSidecarMip:&isMip]) {
         return KartPadRetroRewindFail(error, 42,
@@ -1206,7 +1554,8 @@ BOOL KartPadWriteTextureEntry(NSString *rootPath, NSArray<NSString *> *relativeP
       }
       NSNumber *size = nil;
       [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
-      NSData *data = size.unsignedLongLongValue > 0 && size.unsignedLongLongValue <= kKartPadMaxTextureFileBytes
+      NSData *data = (size != nil && size.unsignedLongLongValue > 0 &&
+                      size.unsignedLongLongValue <= kKartPadMaxTextureFileBytes)
           ? [NSData dataWithContentsOfURL:url options:0 error:nil] : nil;
       if (!KartPadWriteTextureEntry(destination, @[url.lastPathComponent], data)) {
         return KartPadRetroRewindFail(error, 42, @"That file is not a valid PNG or DDS texture.");
@@ -1220,52 +1569,99 @@ BOOL KartPadWriteTextureEntry(NSString *rootPath, NSArray<NSString *> *relativeP
       return KartPadRetroRewindFail(error, 42, @"Choose a folder, a .zip texture pack, or .png/.dds texture files.");
     }
 
-    void *reader = mz_zip_reader_create();
+    if (KartPadURLIsSymlink(url)) {
+    return KartPadRetroRewindFail(error, 38, @"Symbolic links are not supported.");
+  }
+
+  void *reader = mz_zip_reader_create();
     if (reader == nullptr || mz_zip_reader_open_file(reader, url.fileSystemRepresentation) != MZ_OK) {
       if (reader != nullptr) mz_zip_reader_delete(&reader);
       return KartPadRetroRewindFail(error, 43, @"That ZIP could not be opened.");
     }
+    NSUInteger entryCount = 0;
     NSUInteger totalImported = 0;
+    uint64_t totalBytes = 0;
+    BOOL limitExceeded = NO;
     for (int32_t status = mz_zip_reader_goto_first_entry(reader);
-         status == MZ_OK && totalImported < kKartPadMaxTextureFilesPerImport;
+         status == MZ_OK;
          status = mz_zip_reader_goto_next_entry(reader)) {
-      mz_zip_file *info = nullptr;
-      if (mz_zip_reader_entry_get_info(reader, &info) != MZ_OK || info == nullptr ||
-          info->filename == nullptr || mz_zip_reader_entry_is_dir(reader) == MZ_OK) continue;
-      NSString *raw = [[NSString alloc] initWithBytes:info->filename length:info->filename_size
-                                             encoding:NSUTF8StringEncoding];
-      if (raw == nil) { *skipped += 1; continue; }
-      NSString *slashPath = [raw stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
-      NSArray<NSString *> *rawParts = [slashPath componentsSeparatedByString:@"/"];
-      NSMutableArray<NSString *> *nonEmpty = [NSMutableArray array];
-      for (NSString *part in rawParts) {
-        if (part.length > 0) [nonEmpty addObject:part];
-      }
-      NSArray<NSString *> *normalized = KartPadNormalizedTextureRelativeParts(nonEmpty);
-      if (normalized == nil) { *skipped += 1; continue; }
-      BOOL isMip = NO;
-      if (![self isValidTextureReplacementFilename:normalized.lastObject isSidecarMip:&isMip]) {
-        *skipped += 1;
-        continue;
-      }
-      NSData *data = nil;
-      if ((uint64_t)info->uncompressed_size >= 4 &&
-          (uint64_t)info->uncompressed_size <= kKartPadMaxTextureFileBytes &&
-          (info->flag & MZ_ZIP_FLAG_ENCRYPTED) == 0) {
-        NSMutableData *buffer = [NSMutableData dataWithLength:(NSUInteger)info->uncompressed_size];
-        if (mz_zip_reader_entry_save_buffer(reader, buffer.mutableBytes, (int32_t)buffer.length) == MZ_OK) {
-          data = buffer;
+      @autoreleasepool {
+        entryCount += 1;
+        if (entryCount > kKartPadMaxTextureFilesPerImport) {
+          limitExceeded = YES;
+          break;
         }
-      }
-      if (KartPadWriteTextureEntry(destination, normalized, data)) {
-        totalImported += 1;
-        if (!isMip) *added += 1;
-      } else {
-        *skipped += 1;
+        mz_zip_file *info = nullptr;
+        if (mz_zip_reader_entry_get_info(reader, &info) != MZ_OK || info == nullptr ||
+            info->filename == nullptr) {
+          *skipped += 1;
+          continue;
+        }
+        if (mz_zip_attrib_is_symlink(info->external_fa, info->version_madeby) == MZ_OK) {
+          *skipped += 1;
+          continue;
+        }
+        if (mz_zip_reader_entry_is_dir(reader) == MZ_OK) continue;
+        if (KartPadBytesHaveNul(info->filename, info->filename_size)) {
+          *skipped += 1;
+          continue;
+        }
+        NSString *raw = [[NSString alloc] initWithBytes:info->filename length:info->filename_size
+                                               encoding:NSUTF8StringEncoding];
+        if (raw == nil || KartPadStringHasNul(raw)) { *skipped += 1; continue; }
+        NSString *slashPath = [raw stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+        NSArray<NSString *> *rawParts = [slashPath componentsSeparatedByString:@"/"];
+        NSMutableArray<NSString *> *nonEmpty = [NSMutableArray array];
+        for (NSString *part in rawParts) {
+          if (part.length > 0) [nonEmpty addObject:part];
+        }
+        if (nonEmpty.count > kKartPadMaxArchiveDepth) { *skipped += 1; continue; }
+        NSArray<NSString *> *normalized = KartPadNormalizedTextureRelativeParts(nonEmpty);
+        if (normalized == nil) { *skipped += 1; continue; }
+        BOOL isMip = NO;
+        if (![self isValidTextureReplacementFilename:normalized.lastObject isSidecarMip:&isMip]) {
+          *skipped += 1;
+          continue;
+        }
+        if ((info->flag & MZ_ZIP_FLAG_ENCRYPTED) != 0 ||
+            info->uncompressed_size < 4 ||
+            (uint64_t)info->uncompressed_size > kKartPadMaxTextureFileBytes) {
+          *skipped += 1;
+          continue;
+        }
+        const uint64_t entryBytes = (uint64_t)info->uncompressed_size;
+        if (totalBytes > kKartPadMaxTextureTotalBytes - entryBytes) {
+          limitExceeded = YES;
+          break;
+        }
+        uint64_t readBytes = 0;
+        BOOL entryLimitExceeded = NO;
+        NSData *data = KartPadReadBoundedZipEntry(
+            reader, info->uncompressed_size,
+            std::min(kKartPadMaxTextureFileBytes, kKartPadMaxTextureTotalBytes - totalBytes),
+            &readBytes, &entryLimitExceeded);
+        totalBytes += readBytes;
+        if (entryLimitExceeded || totalBytes > kKartPadMaxTextureTotalBytes) {
+          limitExceeded = YES;
+          break;
+        }
+        if (KartPadWriteTextureEntry(destination, normalized, data)) {
+          totalImported += 1;
+          if (!isMip) *added += 1;
+        } else {
+          *skipped += 1;
+        }
       }
     }
     mz_zip_reader_close(reader);
     mz_zip_reader_delete(&reader);
+    if (limitExceeded) {
+      if (totalImported > 0) {
+        KartPadWriteTextureSummaryCache(destination, KartPadScanTextureReplacementCount(destination));
+      }
+      return KartPadRetroRewindFail(error, 43,
+          @"That texture pack exceeds KartPad's file-count or size limit.");
+    }
     if (totalImported == 0) {
       return KartPadRetroRewindFail(error, 42,
           @"That ZIP has no valid Dolphin/WiiCompiled texture replacements (.png or .dds files named tex1_...).");
@@ -1498,7 +1894,7 @@ static NSData * _Nullable KartPadNormalizeRatingToV2(NSData *data, NSError **err
       const uint32_t pendingVr = KartPadReadBE32(b + kKartPadProfileRatingV2BaseBytes + 4);
       if (!(pendingPid == 0 && pendingVr == 0)) {
         if (pendingPid < 1 || pendingPid >= 1000000000u ||
-            pendingVr < 1 || pendingVr > kKartPadProfileRatingMaxV2) {
+            pendingVr > kKartPadProfileRatingMaxV2) {
           KartPadRetroRewindFail(error, 54, @"Invalid pending race rating entry.");
           return nil;
         }
@@ -1727,6 +2123,11 @@ static NSString * _Nullable KartPadNormalizedCountryCode(NSString * _Nullable ra
   BOOL accessed = [url startAccessingSecurityScopedResource];
   NSMutableDictionary<NSString *, NSData *> *entries = [NSMutableDictionary dictionary];
   @try {
+    if (KartPadURLIsSymlink(url)) {
+      KartPadRetroRewindFail(error, 58, @"Symbolic links are not supported.");
+      return nil;
+    }
+
     void *reader = mz_zip_reader_create();
     if (reader == nullptr || mz_zip_reader_open_file(reader, url.fileSystemRepresentation) != MZ_OK) {
       if (reader != nullptr) mz_zip_reader_delete(&reader);
@@ -1734,50 +2135,75 @@ static NSString * _Nullable KartPadNormalizedCountryCode(NSString * _Nullable ra
       return nil;
     }
     uint64_t totalBytes = 0;
-    NSUInteger count = 0;
+    NSUInteger fileCount = 0;
+    NSUInteger totalEntries = 0;
+    static constexpr NSUInteger kKartPadProfileMaxTotalEntries = 64;
     BOOL readFailed = NO;
     NSString *failMessage = nil;
     for (int32_t status = mz_zip_reader_goto_first_entry(reader);
          status == MZ_OK;
          status = mz_zip_reader_goto_next_entry(reader)) {
-      mz_zip_file *info = nullptr;
-      if (mz_zip_reader_entry_get_info(reader, &info) != MZ_OK || info == nullptr ||
-          info->filename == nullptr) {
-        readFailed = YES; failMessage = @"Unreadable entry inside profile backup."; break;
-      }
-      if (mz_zip_reader_entry_is_dir(reader) == MZ_OK) continue;
-      count += 1;
-      if (count > kKartPadProfileMaxEntries) {
-        readFailed = YES; failMessage = @"Profile backup contains too many files."; break;
-      }
-      if ((info->flag & MZ_ZIP_FLAG_ENCRYPTED) != 0) {
-        readFailed = YES; failMessage = @"Encrypted profile backups are not supported."; break;
-      }
-      NSString *raw = [[NSString alloc] initWithBytes:info->filename length:info->filename_size
-                                             encoding:NSUTF8StringEncoding];
-      NSString *name = [raw stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
-      if (name.length == 0 || [name hasPrefix:@"/"]) {
-        readFailed = YES; failMessage = @"Profile backup contains an unsafe path."; break;
-      }
-      for (NSString *part in [name componentsSeparatedByString:@"/"]) {
-        if (part.length == 0 || [part isEqualToString:@".."] || [part isEqualToString:@"."]) {
+      @autoreleasepool {
+        totalEntries += 1;
+        if (totalEntries > kKartPadProfileMaxTotalEntries) {
+          readFailed = YES; failMessage = @"Profile backup contains too many files."; break;
+        }
+        mz_zip_file *info = nullptr;
+        if (mz_zip_reader_entry_get_info(reader, &info) != MZ_OK || info == nullptr ||
+            info->filename == nullptr) {
+          readFailed = YES; failMessage = @"Unreadable entry inside profile backup."; break;
+        }
+        if (mz_zip_attrib_is_symlink(info->external_fa, info->version_madeby) == MZ_OK) {
+          readFailed = YES; failMessage = @"Profile backup contains an unsupported symlink."; break;
+        }
+        if (mz_zip_reader_entry_is_dir(reader) == MZ_OK) continue;
+        fileCount += 1;
+        if (fileCount > kKartPadProfileMaxEntries) {
+          readFailed = YES; failMessage = @"Profile backup contains too many files."; break;
+        }
+        if ((info->flag & MZ_ZIP_FLAG_ENCRYPTED) != 0) {
+          readFailed = YES; failMessage = @"Encrypted profile backups are not supported."; break;
+        }
+        if (KartPadBytesHaveNul(info->filename, info->filename_size)) {
           readFailed = YES; failMessage = @"Profile backup contains an unsafe path."; break;
         }
+        NSString *raw = [[NSString alloc] initWithBytes:info->filename length:info->filename_size
+                                               encoding:NSUTF8StringEncoding];
+        if (raw == nil || KartPadStringHasNul(raw)) {
+          readFailed = YES; failMessage = @"Profile backup contains an unsafe path."; break;
+        }
+        NSString *name = [raw stringByReplacingOccurrencesOfString:@"\\" withString:@"/"];
+        if (name.length == 0 || [name hasPrefix:@"/"]) {
+          readFailed = YES; failMessage = @"Profile backup contains an unsafe path."; break;
+        }
+        NSArray<NSString *> *parts = [name componentsSeparatedByString:@"/"];
+        if (parts.count > kKartPadMaxArchiveDepth) {
+          readFailed = YES; failMessage = @"Profile backup contains an unsafe path."; break;
+        }
+        for (NSString *part in parts) {
+          if (part.length == 0 || [part isEqualToString:@".."] || [part isEqualToString:@"."]) {
+            readFailed = YES; failMessage = @"Profile backup contains an unsafe path."; break;
+          }
+        }
+        if (readFailed) break;
+        if (entries[name] != nil) {
+          readFailed = YES; failMessage = @"Profile backup contains duplicate files."; break;
+        }
+        if (info->uncompressed_size < 0) {
+          readFailed = YES; failMessage = @"Profile backup exceeds the maximum allowed size."; break;
+        }
+        uint64_t size = (uint64_t)info->uncompressed_size;
+        if (size > kKartPadProfileMaxUncompressed || totalBytes > kKartPadProfileMaxUncompressed - size) {
+          readFailed = YES; failMessage = @"Profile backup exceeds the maximum allowed size."; break;
+        }
+        NSData *buf = KartPadReadBoundedZipEntry(
+            reader, info->uncompressed_size, kKartPadProfileMaxUncompressed - totalBytes);
+        if (buf == nil) {
+          readFailed = YES; failMessage = @"Could not read an entry from the profile backup."; break;
+        }
+        totalBytes += buf.length;
+        entries[name] = buf;
       }
-      if (readFailed) break;
-      if (entries[name] != nil) {
-        readFailed = YES; failMessage = @"Profile backup contains duplicate files."; break;
-      }
-      uint64_t size = (uint64_t)info->uncompressed_size;
-      if (size > kKartPadProfileMaxUncompressed || totalBytes + size > kKartPadProfileMaxUncompressed) {
-        readFailed = YES; failMessage = @"Profile backup exceeds the maximum allowed size."; break;
-      }
-      NSMutableData *buf = [NSMutableData dataWithLength:(NSUInteger)size];
-      if (size > 0 && mz_zip_reader_entry_save_buffer(reader, buf.mutableBytes, (int32_t)buf.length) != MZ_OK) {
-        readFailed = YES; failMessage = @"Could not read an entry from the profile backup."; break;
-      }
-      totalBytes += size;
-      entries[name] = buf;
     }
     mz_zip_reader_close(reader);
     mz_zip_reader_delete(&reader);
@@ -1926,6 +2352,8 @@ static NSString * _Nullable KartPadNormalizedCountryCode(NSString * _Nullable ra
     NSString *binPath = [pendingDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.bin", key]];
     NSData *bytes = [NSData dataWithContentsOfFile:binPath options:0 error:error];
     if (bytes == nil || meta == nil ||
+        ![meta[@"size"] isKindOfClass:NSNumber.class] ||
+        ![meta[@"sha256"] isKindOfClass:NSString.class] ||
         [meta[@"size"] unsignedIntegerValue] != bytes.length ||
         ![KartPadSha256Hex(bytes) isEqualToString:[meta[@"sha256"] lowercaseString]]) {
       return KartPadRetroRewindFail(error, 60, @"Staged profile file failed verification.");
@@ -1960,12 +2388,47 @@ static NSString * _Nullable KartPadNormalizedCountryCode(NSString * _Nullable ra
     if (![existingFriends writeToFile:bkPath options:NSDataWritingAtomic error:error]) return NO;
   }
 
+  NSString *marker = [support stringByAppendingPathComponent:@"NAND/.mkw_recompiled_managed_nand"];
+  __block BOOL managedMarkerCreated = NO;
+  NSMutableArray<NSString *> *writtenKeys = [NSMutableArray array];
+  __block BOOL friendsCleared = NO;
+  auto rollbackWrittenTargets = ^{
+    if (friendsCleared) {
+      NSString *bkFriends = [backupDir stringByAppendingPathComponent:@"retro_friend.before"];
+      if ([fm fileExistsAtPath:bkFriends]) {
+        NSData *oldFriends = [NSData dataWithContentsOfFile:bkFriends];
+        if (oldFriends != nil) {
+          [oldFriends writeToFile:liveFriendsPath options:NSDataWritingAtomic error:nil];
+        }
+      }
+    }
+    for (NSString *writtenKey in [writtenKeys reverseObjectEnumerator]) {
+      NSString *target = [support stringByAppendingPathComponent:paths[writtenKey]];
+      NSString *bkPath = [backupDir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.before", writtenKey]];
+      if ([fm fileExistsAtPath:bkPath]) {
+        NSData *oldData = [NSData dataWithContentsOfFile:bkPath];
+        if (oldData != nil) {
+          [oldData writeToFile:target options:NSDataWritingAtomic error:nil];
+        }
+      } else if ([fm fileExistsAtPath:target]) {
+        [fm removeItemAtPath:target error:nil];
+      }
+    }
+    if (managedMarkerCreated && [fm fileExistsAtPath:marker]) {
+      [fm removeItemAtPath:marker error:nil];
+    }
+  };
+
   if (verified[@"setting"] != nil || verified[@"mii"] != nil || verified[@"original"] != nil) {
-    NSString *marker = [support stringByAppendingPathComponent:@"NAND/.mkw_recompiled_managed_nand"];
     if (![fm fileExistsAtPath:marker]) {
-      [fm createDirectoryAtPath:marker.stringByDeletingLastPathComponent
-          withIntermediateDirectories:YES attributes:nil error:nil];
-      [@"managed\n" writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:nil];
+      if (![fm createDirectoryAtPath:marker.stringByDeletingLastPathComponent
+          withIntermediateDirectories:YES attributes:nil error:error]) {
+        return NO;
+      }
+      if (![@"managed\n" writeToFile:marker atomically:YES encoding:NSUTF8StringEncoding error:error]) {
+        return NO;
+      }
+      managedMarkerCreated = YES;
     }
   }
 
@@ -1973,26 +2436,43 @@ static NSString * _Nullable KartPadNormalizedCountryCode(NSString * _Nullable ra
     NSString *target = [support stringByAppendingPathComponent:paths[key]];
     if (![fm createDirectoryAtPath:target.stringByDeletingLastPathComponent
        withIntermediateDirectories:YES attributes:nil error:error]) {
+      rollbackWrittenTargets();
       return NO;
     }
     NSData *outBytes = verified[key];
     if ([key isEqualToString:@"retro_rating"]) {
       outBytes = KartPadNormalizeRatingToV2(outBytes, error);
-      if (outBytes == nil) return NO;
+      if (outBytes == nil) {
+        rollbackWrittenTargets();
+        return NO;
+      }
     }
     if (![outBytes writeToFile:target options:NSDataWritingAtomic error:error]) {
+      rollbackWrittenTargets();
       return NO;
     }
+    [writtenKeys addObject:key];
   }
   if (clearsStaleFriends && [fm fileExistsAtPath:liveFriendsPath]) {
-    if (![fm removeItemAtPath:liveFriendsPath error:error]) return NO;
+    if (![fm removeItemAtPath:liveFriendsPath error:error]) {
+      rollbackWrittenTargets();
+      return NO;
+    }
+    friendsCleared = YES;
   }
+
+  NSString *retiredPendingDir = [[pendingDir stringByDeletingLastPathComponent]
+      stringByAppendingPathComponent:[NSString stringWithFormat:@"PendingProfileTransfer.applied-%@",
+                                                                NSUUID.UUID.UUIDString]];
+  if (![fm moveItemAtPath:pendingDir toPath:retiredPendingDir error:error]) {
+    rollbackWrittenTargets();
+    return NO;
+  }
+  [fm removeItemAtPath:retiredPendingDir error:nil];
 
   NSString *country = [manifest[@"country"] isKindOfClass:NSString.class]
       ? KartPadNormalizedCountryCode(manifest[@"country"]) : nil;
   if (restoredCountry != nullptr) *restoredCountry = country;
-
-  [fm removeItemAtPath:pendingDir error:nil];
   return YES;
 }
 
@@ -2035,10 +2515,6 @@ static NSDictionary<NSString *, NSString *> *KartPadModDiscDirs() {
     @"thp" : @"thp",
     @"effect" : @"Effect",
     @"demo" : @"Demo",
-    @"font" : @"Font",
-    @"layout" : @"Layout",
-    @"model" : @"Model",
-    @"msg" : @"Msg",
     @"patches" : @"patches",
   };
 }
@@ -2164,14 +2640,16 @@ static BOOL KartPadWriteModsState(BOOL enabled, NSArray<NSDictionary *> *mods, N
 static BOOL KartPadClassifyModEntry(NSArray<NSString *> *rawParts,
                                     NSString * _Nonnull *outBucket,
                                     NSArray<NSString *> * _Nonnull *outRelParts) {
+  if (rawParts.count == 0 || rawParts.count > kKartPadMaxArchiveDepth) return NO;
   NSMutableArray<NSString *> *parts = [NSMutableArray array];
   for (NSString *p in rawParts) {
     if (p.length == 0 || [p isEqualToString:@"."]) continue;
-    if ([p isEqualToString:@".."]) return NO;
+    if ([p isEqualToString:@".."] || [p containsString:@"/"] || [p containsString:@"\\"] ||
+        KartPadStringHasNul(p)) return NO;
     if ([p isEqualToString:@"__MACOSX"] || [p hasPrefix:@"._"] || [p isEqualToString:@".DS_Store"]) return NO;
     [parts addObject:p];
   }
-  if (parts.count == 0) return NO;
+  if (parts.count == 0 || parts.count > kKartPadMaxArchiveDepth) return NO;
   NSSet<NSString *> *wrappers = KartPadModWrapperDirs();
   while (parts.count > 1 && [wrappers containsObject:parts.firstObject.lowercaseString]) {
     [parts removeObjectAtIndex:0];
@@ -2217,26 +2695,55 @@ static BOOL KartPadClassifyModEntry(NSArray<NSString *> *rawParts,
       return YES;
     }
   }
-  // Single filename (or non-disc folder) goes to byname/<filename> so Riivolution matches by filename
-  // and mounts under /patches with create="true" for Retro Rewind custom character slots (#617).
+  // Preserve relative subdirectories under byname/ to prevent same-basename collisions
+  // across subfolders, while Riivolution matches by filename and mounts under /patches (#617).
   *outBucket = @"byname";
-  *outRelParts = @[parts.lastObject];
+  *outRelParts = parts;
   return YES;
+}
+
+static NSString *KartPadFormatOverlayRootsLine(NSArray<NSString *> *entries) {
+  NSMutableArray<NSString *> *quoted = [NSMutableArray arrayWithCapacity:entries.count];
+  for (NSString *entry in entries) {
+    NSString *escaped = [[entry stringByReplacingOccurrencesOfString:@"\\" withString:@"\\\\"]
+        stringByReplacingOccurrencesOfString:@"\"" withString:@"\\\""];
+    [quoted addObject:[NSString stringWithFormat:@"\"%@\"", escaped]];
+  }
+  return [NSString stringWithFormat:@"overlay_roots = [%@]", [quoted componentsJoinedByString:@", "]];
+}
+
+static NSMutableArray<NSString *> *KartPadParseOverlayRootsLine(NSString *line) {
+  NSMutableArray<NSString *> *entries = [NSMutableArray array];
+  NSRange eq = [line rangeOfString:@"="];
+  if (eq.location == NSNotFound) return entries;
+  NSString *rhs = [line substringFromIndex:eq.location + 1];
+  NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:@"\"((?:[^\"\\\\]|\\\\.)*)\""
+                                                                         options:0 error:nil];
+  for (NSTextCheckingResult *match in [regex matchesInString:rhs options:0 range:NSMakeRange(0, rhs.length)]) {
+    if (match.numberOfRanges > 1) {
+      NSString *raw = [rhs substringWithRange:[match rangeAtIndex:1]];
+      NSString *unescaped = [[raw stringByReplacingOccurrencesOfString:@"\\\"" withString:@"\""]
+          stringByReplacingOccurrencesOfString:@"\\\\" withString:@"\\"];
+      if (unescaped.length > 0 && ![entries containsObject:unescaped]) {
+        [entries addObject:unescaped];
+      }
+    }
+  }
+  return entries;
 }
 
 static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error) {
   NSString *configPath = [KartPadRetroRewindSupportRoot() stringByAppendingPathComponent:@"Config.toml"];
   NSString *config = [NSString stringWithContentsOfFile:configPath encoding:NSUTF8StringEncoding error:nil] ?: @"";
-  NSString *overlayLine = includeMods
-      ? @"overlay_roots = [\"RetroRewindMods\", \"RetroRewind/RetroRewind6\"]"
-      : @"overlay_roots = []";
 
-  NSMutableArray<NSString *> *lines = [[config componentsSeparatedByString:@"\n"] mutableCopy];
+  NSString *normalizedConfig = [[config stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"]
+      stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
+  NSMutableArray<NSString *> *lines = [[normalizedConfig componentsSeparatedByString:@"\n"] mutableCopy];
   NSInteger pathsStart = -1;
   NSInteger pathsEnd = (NSInteger)lines.count;
   NSInteger existingKeyIndex = -1;
   for (NSInteger i = 0; i < (NSInteger)lines.count; ++i) {
-    NSString *trimmed = [lines[(NSUInteger)i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    NSString *trimmed = [lines[(NSUInteger)i] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if ([trimmed hasPrefix:@"["] && [trimmed hasSuffix:@"]"]) {
       if (pathsStart >= 0) {
         pathsEnd = i;
@@ -2254,13 +2761,27 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
     }
   }
 
+  NSMutableArray<NSString *> *roots = existingKeyIndex >= 0
+      ? KartPadParseOverlayRootsLine(lines[(NSUInteger)existingKeyIndex])
+      : [NSMutableArray array];
+  [roots removeObject:@"RetroRewindMods"];
+  if (includeMods) {
+    [roots insertObject:@"RetroRewindMods" atIndex:0];
+    if (![roots containsObject:@"RetroRewind/RetroRewind6"]) {
+      [roots addObject:@"RetroRewind/RetroRewind6"];
+    }
+  } else {
+    [roots removeObject:@"RetroRewind/RetroRewind6"];
+  }
+
   if (existingKeyIndex >= 0) {
-    if (includeMods) {
-      lines[(NSUInteger)existingKeyIndex] = overlayLine;
+    if (roots.count > 0) {
+      lines[(NSUInteger)existingKeyIndex] = KartPadFormatOverlayRootsLine(roots);
     } else {
       [lines removeObjectAtIndex:(NSUInteger)existingKeyIndex];
     }
   } else if (includeMods) {
+    NSString *overlayLine = KartPadFormatOverlayRootsLine(roots);
     if (pathsStart >= 0) {
       [lines insertObject:overlayLine atIndex:(NSUInteger)pathsEnd];
     } else {
@@ -2282,7 +2803,113 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
   return [KartPadRetroRewindSupportRoot() stringByAppendingPathComponent:@"RetroRewindMods"];
 }
 
+static NSRecursiveLock *KartPadModsLock(void) {
+  static NSRecursiveLock *lock = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    lock = [NSRecursiveLock new];
+  });
+  return lock;
+}
+
+static BOOL KartPadStreamFileToPath(NSString *sourcePath,
+                                    NSString *destPath,
+                                    uint64_t maxFileBytes,
+                                    uint64_t maxRemainingBytes,
+                                    uint64_t *bytesWrittenOut,
+                                    BOOL *limitExceededOut,
+                                    NSError **error) {
+  if (bytesWrittenOut != nullptr) *bytesWrittenOut = 0;
+  if (limitExceededOut != nullptr) *limitExceededOut = NO;
+  NSFileHandle *reader = [NSFileHandle fileHandleForReadingAtPath:sourcePath];
+  if (reader == nil) {
+    return KartPadRetroRewindFail(error, 62, @"Could not read a selected mod file.");
+  }
+  NSFileManager *fm = NSFileManager.defaultManager;
+  if (![fm createFileAtPath:destPath contents:nil attributes:nil]) {
+    [reader closeFile];
+    return KartPadRetroRewindFail(error, 62, @"Could not create a mod destination file.");
+  }
+  NSFileHandle *writer = [NSFileHandle fileHandleForWritingAtPath:destPath];
+  if (writer == nil) {
+    [reader closeFile];
+    [fm removeItemAtPath:destPath error:nil];
+    return KartPadRetroRewindFail(error, 62, @"Could not write a mod destination file.");
+  }
+  uint64_t written = 0;
+  BOOL ok = YES;
+  NSError *ioErr = nil;
+  @try {
+    while (YES) {
+      @autoreleasepool {
+        NSError *readErr = nil;
+        NSData *chunk = [reader readDataUpToLength:65536 error:&readErr];
+        if (readErr != nil) {
+          ioErr = readErr;
+          ok = NO;
+          break;
+        }
+        if (chunk.length == 0) break;
+        const uint64_t chunkLen = (uint64_t)chunk.length;
+        if (chunkLen > maxFileBytes - written || chunkLen > maxRemainingBytes - written) {
+          if (limitExceededOut != nullptr) *limitExceededOut = YES;
+          ok = NO;
+          break;
+        }
+        NSError *writeErr = nil;
+        if (![writer writeData:chunk error:&writeErr]) {
+          ioErr = writeErr;
+          ok = NO;
+          break;
+        }
+        written += chunkLen;
+      }
+    }
+  } @finally {
+    [reader closeFile];
+    [writer closeFile];
+  }
+  if (!ok) {
+    if (ioErr != nil && error != nullptr) *error = ioErr;
+    [fm removeItemAtPath:destPath error:nil];
+    return NO;
+  }
+  if (bytesWrittenOut != nullptr) *bytesWrittenOut = written;
+  return YES;
+}
+
+static NSMutableSet<NSString *> *KartPadActiveModStagingDirs(void) {
+  static NSMutableSet<NSString *> *active = nil;
+  static dispatch_once_t onceToken;
+  dispatch_once(&onceToken, ^{
+    active = [NSMutableSet set];
+  });
+  return active;
+}
+
+static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
+  NSFileManager *fm = NSFileManager.defaultManager;
+  NSSet<NSString *> *inFlightStaging = KartPadActiveModStagingDirs();
+  NSString *support = KartPadRetroRewindSupportRoot();
+  NSArray<NSString *> *supportItems = [fm contentsOfDirectoryAtPath:support error:nil];
+  for (NSString *item in supportItems) {
+    if ([item hasPrefix:@"RetroRewindMods.import-"] && ![inFlightStaging containsObject:item]) {
+      [fm removeItemAtPath:[support stringByAppendingPathComponent:item] error:nil];
+    }
+  }
+  NSString *packs = KartPadModsPacksDir();
+  NSArray<NSString *> *packItems = [fm contentsOfDirectoryAtPath:packs error:nil];
+  for (NSString *item in packItems) {
+    if (![activeIds containsObject:item]) {
+      [fm removeItemAtPath:[packs stringByAppendingPathComponent:item] error:nil];
+    }
+  }
+}
+
 + (NSDictionary *)retroRewindModsState {
+  NSRecursiveLock *lock = KartPadModsLock();
+  [lock lock];
+  @try {
   NSData *data = [NSData dataWithContentsOfFile:KartPadModsManifestPath()];
   if (data == nil) {
     return @{@"enabled" : @NO, @"mods" : @[], @"enabledCount" : @0};
@@ -2300,7 +2927,7 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
   for (id item in rawMods) {
     if (![item isKindOfClass:NSDictionary.class]) continue;
     NSString *modId = [item[@"id"] isKindOfClass:NSString.class] ? item[@"id"] : nil;
-    if (modId.length == 0 || [modId containsString:@"/"] || [modId containsString:@".."]) continue;
+    if (!KartPadIsValidModId(modId)) continue;
     NSString *packDir = [packs stringByAppendingPathComponent:modId];
     BOOL isDir = NO;
     if (![fm fileExistsAtPath:packDir isDirectory:&isDir] || !isDir) continue;
@@ -2323,6 +2950,9 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
     @"mods" : validMods,
     @"enabledCount" : @(enabledCount),
   };
+  } @finally {
+    [lock unlock];
+  }
 }
 
 + (NSString *)retroRewindModsMenuDetail {
@@ -2339,55 +2969,98 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
 }
 
 + (BOOL)setRetroRewindModsEnabled:(BOOL)enabled error:(NSError **)error {
-  NSDictionary *state = self.retroRewindModsState;
-  return KartPadWriteModsState(enabled, state[@"mods"], error);
+  NSRecursiveLock *lock = KartPadModsLock();
+  [lock lock];
+  @try {
+    NSDictionary *state = self.retroRewindModsState;
+    return KartPadWriteModsState(enabled, state[@"mods"], error);
+  } @finally {
+    [lock unlock];
+  }
 }
 
 + (BOOL)setRetroRewindModId:(NSString *)modId enabled:(BOOL)enabled error:(NSError **)error {
-  NSDictionary *state = self.retroRewindModsState;
-  NSMutableArray<NSDictionary *> *mods = [NSMutableArray array];
-  BOOL found = NO;
-  for (NSDictionary *mod in state[@"mods"]) {
-    if ([mod[@"id"] isEqualToString:modId]) {
-      NSMutableDictionary *copy = [mod mutableCopy];
-      copy[@"enabled"] = @(enabled);
-      [mods addObject:copy];
-      found = YES;
-    } else {
-      [mods addObject:mod];
+  NSRecursiveLock *lock = KartPadModsLock();
+  [lock lock];
+  @try {
+    NSDictionary *state = self.retroRewindModsState;
+    NSMutableArray<NSDictionary *> *mods = [NSMutableArray array];
+    BOOL found = NO;
+    for (NSDictionary *mod in state[@"mods"]) {
+      if ([mod[@"id"] isEqualToString:modId]) {
+        NSMutableDictionary *copy = [mod mutableCopy];
+        copy[@"enabled"] = @(enabled);
+        [mods addObject:copy];
+        found = YES;
+      } else {
+        [mods addObject:mod];
+      }
     }
+    if (!found) return KartPadRetroRewindFail(error, 61, @"That mod is no longer installed.");
+    return KartPadWriteModsState([state[@"enabled"] boolValue], mods, error);
+  } @finally {
+    [lock unlock];
   }
-  if (!found) return KartPadRetroRewindFail(error, 61, @"That mod is no longer installed.");
-  return KartPadWriteModsState([state[@"enabled"] boolValue], mods, error);
 }
 
 + (BOOL)removeRetroRewindModId:(NSString *)modId error:(NSError **)error {
-  NSDictionary *state = self.retroRewindModsState;
-  NSMutableArray<NSDictionary *> *mods = [NSMutableArray array];
-  for (NSDictionary *mod in state[@"mods"]) {
-    if (![mod[@"id"] isEqualToString:modId]) [mods addObject:mod];
+  NSRecursiveLock *lock = KartPadModsLock();
+  [lock lock];
+  @try {
+    if (!KartPadIsValidModId(modId)) {
+      return KartPadRetroRewindFail(error, 61, @"Invalid mod identifier.");
+    }
+    NSString *packsRoot = KartPadLexicalStandardizedPath(KartPadModsPacksDir());
+    NSString *packDir = KartPadLexicalStandardizedPath([KartPadModsPacksDir() stringByAppendingPathComponent:modId]);
+    if (packsRoot == nil || packDir == nil ||
+        ![[packDir stringByDeletingLastPathComponent] isEqualToString:packsRoot]) {
+      return KartPadRetroRewindFail(error, 61, @"Invalid mod path.");
+    }
+    NSDictionary *state = self.retroRewindModsState;
+    NSMutableArray<NSDictionary *> *mods = [NSMutableArray array];
+    for (NSDictionary *mod in state[@"mods"]) {
+      if (![mod[@"id"] isEqualToString:modId]) [mods addObject:mod];
+    }
+    [NSFileManager.defaultManager removeItemAtPath:packDir error:nil];
+    BOOL masterEnabled = mods.count > 0 ? [state[@"enabled"] boolValue] : NO;
+    return KartPadWriteModsState(masterEnabled, mods, error);
+  } @finally {
+    [lock unlock];
   }
-  NSString *packDir = [KartPadModsPacksDir() stringByAppendingPathComponent:modId];
-  [NSFileManager.defaultManager removeItemAtPath:packDir error:nil];
-  BOOL masterEnabled = mods.count > 0 ? [state[@"enabled"] boolValue] : NO;
-  return KartPadWriteModsState(masterEnabled, mods, error);
 }
 
 + (NSUInteger)removeAllRetroRewindMods:(NSError **)error {
-  NSDictionary *state = self.retroRewindModsState;
-  NSUInteger count = [state[@"mods"] count];
-  [NSFileManager.defaultManager removeItemAtPath:self.retroRewindModsRootPath error:nil];
-  KartPadRewriteOverlayRootsInConfig(NO, error);
-  return count;
+  NSRecursiveLock *lock = KartPadModsLock();
+  [lock lock];
+  @try {
+    NSDictionary *state = self.retroRewindModsState;
+    NSUInteger count = [state[@"mods"] count];
+    [NSFileManager.defaultManager removeItemAtPath:self.retroRewindModsRootPath error:nil];
+    KartPadPruneStaleModDirsLocked([NSSet set]);
+    KartPadRewriteOverlayRootsInConfig(NO, error);
+    return count;
+  } @finally {
+    [lock unlock];
+  }
 }
 
 + (nullable NSDictionary *)importRetroRewindModFromURL:(NSURL *)url error:(NSError **)error {
   BOOL accessed = [url startAccessingSecurityScopedResource];
   NSFileManager *fm = NSFileManager.defaultManager;
   NSString *modId = [NSUUID.UUID.UUIDString.lowercaseString substringToIndex:12];
-  NSString *stagingDir = [KartPadRetroRewindSupportRoot() stringByAppendingPathComponent:
-      [NSString stringWithFormat:@"RetroRewindMods.import-%@", modId]];
+  NSString *stagingName = [NSString stringWithFormat:@"RetroRewindMods.import-%@", modId];
+  NSString *stagingDir = [KartPadRetroRewindSupportRoot() stringByAppendingPathComponent:stagingName];
+  {
+    NSRecursiveLock *lock = KartPadModsLock();
+    [lock lock];
+    [KartPadActiveModStagingDirs() addObject:stagingName];
+    [lock unlock];
+  }
   @try {
+    if (KartPadURLIsSymlink(url)) {
+      KartPadRetroRewindFail(error, 62, @"Symbolic links are not supported.");
+      return nil;
+    }
     BOOL isDirectory = NO;
     if (![fm fileExistsAtPath:url.path isDirectory:&isDirectory]) {
       KartPadRetroRewindFail(error, 62, @"The selected mod file or folder could not be found.");
@@ -2405,62 +3078,126 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
     __block BOOL hasDisc = NO;
     __block BOOL hasByName = NO;
     NSSet<NSString *> *codeExts = KartPadModCodeExtensions();
+    NSString *stagingPrefix = KartPadLexicalPrefix(stagingDir);
 
-    BOOL (^writeAsset)(NSArray<NSString *> *, NSData *, NSError **) =
-        ^BOOL(NSArray<NSString *> *rawParts, NSData *data, NSError **writeErr) {
-      if (data == nil || data.length == 0 || data.length > kKartPadMaxModFileBytes) {
-        skippedFiles += 1;
-        return YES;
-      }
-      if (importedFiles >= kKartPadMaxModFiles || importedBytes + data.length > kKartPadMaxModTotalBytes) {
-        return KartPadRetroRewindFail(writeErr, 63, @"This mod exceeds KartPad's size or file-count limit.");
-      }
-      NSString *bucket = nil;
-      NSArray<NSString *> *relParts = nil;
-      if (!KartPadClassifyModEntry(rawParts, &bucket, &relParts)) {
-        skippedFiles += 1;
-        return YES;
-      }
+    NSString *(^resolveDestPath)(NSString *, NSArray<NSString *> *, NSError **) =
+        ^NSString *(NSString *bucket, NSArray<NSString *> *relParts, NSError **pathErr) {
       NSString *dest = [stagingDir stringByAppendingPathComponent:bucket];
-      for (NSString *part in relParts) dest = [dest stringByAppendingPathComponent:part];
-      if (![fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent
-         withIntermediateDirectories:YES attributes:nil error:writeErr]) {
-        return NO;
+      for (NSString *part in relParts) {
+        if (KartPadStringHasNul(part) || [part containsString:@"/"] || [part containsString:@"\\"] ||
+            [part isEqualToString:@".."] || [part isEqualToString:@"."]) {
+          KartPadRetroRewindFail(pathErr, 63, @"The mod contains an unsafe path.");
+          return nil;
+        }
+        dest = [dest stringByAppendingPathComponent:part];
       }
-      if (![data writeToFile:dest options:NSDataWritingAtomic error:writeErr]) {
-        return NO;
+      NSString *canonicalDest = KartPadLexicalStandardizedPath(dest);
+      if (stagingPrefix == nil || canonicalDest == nil || ![canonicalDest hasPrefix:stagingPrefix]) {
+        KartPadRetroRewindFail(pathErr, 63, @"The mod contains an unsafe path.");
+        return nil;
       }
-      importedFiles += 1;
-      importedBytes += data.length;
-      if ([bucket isEqualToString:@"disc"]) hasDisc = YES;
-      else hasByName = YES;
-      return YES;
+      return canonicalDest;
     };
 
     if (isDirectory) {
       NSDirectoryEnumerator<NSString *> *enumerator = [fm enumeratorAtPath:url.path];
+      NSUInteger entryCount = 0;
+      NSError *loopError = nil;
       for (NSString *relative in enumerator) {
-        NSString *sourcePath = [url.path stringByAppendingPathComponent:relative];
-        NSDictionary *attrs = [fm attributesOfItemAtPath:sourcePath error:nil];
-        if (![attrs[NSFileType] isEqualToString:NSFileTypeRegular]) continue;
-        NSString *ext = relative.pathExtension.lowercaseString;
-        if ([codeExts containsObject:ext]) {
-          KartPadRetroRewindFail(error, 64, kKartPadCodeModUnsupportedMessage);
-          [fm removeItemAtPath:stagingDir error:nil];
-          return nil;
-        }
-        if ([ext isEqualToString:@"xml"]) {
-          NSData *xmlData = [NSData dataWithContentsOfFile:sourcePath options:0 error:nil];
-          if (xmlData != nil && KartPadXmlHasMemoryPatch(xmlData)) {
-            KartPadRetroRewindFail(error, 64, kKartPadCodeModUnsupportedMessage);
-            [fm removeItemAtPath:stagingDir error:nil];
-            return nil;
+        BOOL abortLoop = NO;
+        @autoreleasepool {
+          entryCount += 1;
+          if (entryCount > kKartPadMaxModFiles) {
+            loopError = KartPadRetroRewindError(63, @"This mod exceeds KartPad's size or file-count limit.");
+            abortLoop = YES;
+          } else {
+            NSString *sourcePath = [url.path stringByAppendingPathComponent:relative];
+            NSURL *sourceURL = [NSURL fileURLWithPath:sourcePath];
+            if (KartPadURLIsSymlink(sourceURL)) {
+              [enumerator skipDescendants];
+              skippedFiles += 1;
+            } else {
+              NSDictionary *attrs = [fm attributesOfItemAtPath:sourcePath error:nil];
+              NSString *fileType = attrs[NSFileType];
+              NSArray<NSString *> *rawParts = relative.pathComponents;
+              if ([fileType isEqualToString:NSFileTypeDirectory]) {
+                if (rawParts.count >= kKartPadMaxArchiveDepth) [enumerator skipDescendants];
+              } else if ([fileType isEqualToString:NSFileTypeRegular]) {
+                if (rawParts.count > kKartPadMaxArchiveDepth || KartPadStringHasNul(relative)) {
+                  skippedFiles += 1;
+                } else {
+                  NSString *ext = relative.pathExtension.lowercaseString;
+                  if ([codeExts containsObject:ext]) {
+                    loopError = KartPadRetroRewindError(64, kKartPadCodeModUnsupportedMessage);
+                    abortLoop = YES;
+                  } else if ([ext isEqualToString:@"xml"]) {
+                    NSNumber *xmlSize = nil;
+                    [sourceURL getResourceValue:&xmlSize forKey:NSURLFileSizeKey error:nil];
+                    uint64_t fsize = xmlSize != nil ? xmlSize.unsignedLongLongValue : [attrs fileSize];
+                    NSData *xmlData = nil;
+                    if (fsize > 0 && fsize <= kKartPadMaxXmlScanBytes) {
+                      xmlData = [NSData dataWithContentsOfFile:sourcePath options:0 error:nil];
+                    }
+                    if (xmlData != nil && KartPadXmlHasMemoryPatch(xmlData)) {
+                      loopError = KartPadRetroRewindError(64, kKartPadCodeModUnsupportedMessage);
+                      abortLoop = YES;
+                    } else {
+                      skippedFiles += 1;
+                    }
+                  } else {
+                    NSString *bucket = nil;
+                    NSArray<NSString *> *relParts = nil;
+                    if (!KartPadClassifyModEntry(rawParts, &bucket, &relParts)) {
+                      skippedFiles += 1;
+                    } else {
+                      NSNumber *sizeNum = nil;
+                      [sourceURL getResourceValue:&sizeNum forKey:NSURLFileSizeKey error:nil];
+                      uint64_t fsize = sizeNum != nil ? sizeNum.unsignedLongLongValue : [attrs fileSize];
+                      BOOL isSilent = [rawParts.lastObject.lowercaseString hasSuffix:@".silent"];
+                      if ((!isSilent && fsize == 0) || fsize > kKartPadMaxModFileBytes) {
+                        skippedFiles += 1;
+                      } else if (importedFiles >= kKartPadMaxModFiles ||
+                                 importedBytes > kKartPadMaxModTotalBytes - fsize) {
+                        loopError = KartPadRetroRewindError(63, @"This mod exceeds KartPad's size or file-count limit.");
+                        abortLoop = YES;
+                      } else {
+                        NSString *dest = resolveDestPath(bucket, relParts, &loopError);
+                        if (dest == nil ||
+                            ![fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent
+                           withIntermediateDirectories:YES attributes:nil error:&loopError]) {
+                          abortLoop = YES;
+                        } else {
+                          uint64_t writtenBytes = 0;
+                          BOOL limitExceeded = NO;
+                          NSError *streamErr = nil;
+                          if (!KartPadStreamFileToPath(
+                                  sourcePath, dest, kKartPadMaxModFileBytes,
+                                  kKartPadMaxModTotalBytes - importedBytes,
+                                  &writtenBytes, &limitExceeded, &streamErr)) {
+                            loopError = limitExceeded
+                                ? KartPadRetroRewindError(63, @"This mod exceeds KartPad's size or file-count limit.")
+                                : (streamErr ?: KartPadRetroRewindError(62, @"Could not copy a mod file."));
+                            abortLoop = YES;
+                          } else if (!isSilent && writtenBytes == 0) {
+                            [fm removeItemAtPath:dest error:nil];
+                            skippedFiles += 1;
+                          } else {
+                            importedFiles += 1;
+                            importedBytes += writtenBytes;
+                            if ([bucket isEqualToString:@"disc"]) hasDisc = YES;
+                            else hasByName = YES;
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
           }
-          skippedFiles += 1;
-          continue;
         }
-        NSData *data = [NSData dataWithContentsOfFile:sourcePath options:0 error:nil];
-        if (!writeAsset(relative.pathComponents, data, error)) {
+        if (abortLoop) {
+          if (error != nullptr) *error = loopError;
           [fm removeItemAtPath:stagingDir error:nil];
           return nil;
         }
@@ -2475,41 +3212,110 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
       }
       BOOL abortCode = NO;
       NSError *innerErr = nil;
+      NSUInteger entryCount = 0;
       for (int32_t status = mz_zip_reader_goto_first_entry(reader);
            status == MZ_OK;
            status = mz_zip_reader_goto_next_entry(reader)) {
-        mz_zip_file *info = nullptr;
-        if (mz_zip_reader_entry_get_info(reader, &info) != MZ_OK || info == nullptr ||
-            info->filename == nullptr || mz_zip_reader_entry_is_dir(reader) == MZ_OK) continue;
-        NSString *raw = [[NSString alloc] initWithBytes:info->filename length:info->filename_size
-                                               encoding:NSUTF8StringEncoding];
-        if (raw == nil) { skippedFiles += 1; continue; }
-        NSArray<NSString *> *parts = [[raw stringByReplacingOccurrencesOfString:@"\\" withString:@"/"]
-            componentsSeparatedByString:@"/"];
-        NSString *ext = parts.lastObject.pathExtension.lowercaseString;
-        if ([codeExts containsObject:ext]) {
-          abortCode = YES;
-          break;
-        }
-        if ((info->flag & MZ_ZIP_FLAG_ENCRYPTED) != 0 ||
-            (uint64_t)info->uncompressed_size > kKartPadMaxModFileBytes) {
-          skippedFiles += 1;
-          continue;
-        }
-        NSMutableData *buf = [NSMutableData dataWithLength:(NSUInteger)info->uncompressed_size];
-        if (buf.length > 0 && mz_zip_reader_entry_save_buffer(reader, buf.mutableBytes, (int32_t)buf.length) != MZ_OK) {
-          skippedFiles += 1;
-          continue;
-        }
-        if ([ext isEqualToString:@"xml"]) {
-          if (KartPadXmlHasMemoryPatch(buf)) {
+        @autoreleasepool {
+          entryCount += 1;
+          if (entryCount > kKartPadMaxModFiles) {
+            KartPadRetroRewindFail(&innerErr, 63, @"This mod exceeds KartPad's size or file-count limit.");
+            break;
+          }
+          mz_zip_file *info = nullptr;
+          if (mz_zip_reader_entry_get_info(reader, &info) != MZ_OK || info == nullptr ||
+              info->filename == nullptr) {
+            skippedFiles += 1;
+            continue;
+          }
+          if (mz_zip_attrib_is_symlink(info->external_fa, info->version_madeby) == MZ_OK) {
+            skippedFiles += 1;
+            continue;
+          }
+          if (mz_zip_reader_entry_is_dir(reader) == MZ_OK) continue;
+          if (KartPadBytesHaveNul(info->filename, info->filename_size)) {
+            skippedFiles += 1;
+            continue;
+          }
+          NSString *raw = [[NSString alloc] initWithBytes:info->filename length:info->filename_size
+                                                 encoding:NSUTF8StringEncoding];
+          if (raw == nil || KartPadStringHasNul(raw)) { skippedFiles += 1; continue; }
+          NSArray<NSString *> *parts = [[raw stringByReplacingOccurrencesOfString:@"\\" withString:@"/"]
+              componentsSeparatedByString:@"/"];
+          if (parts.count > kKartPadMaxArchiveDepth) { skippedFiles += 1; continue; }
+          NSString *ext = parts.lastObject.pathExtension.lowercaseString;
+          if ([codeExts containsObject:ext]) {
             abortCode = YES;
             break;
           }
-          skippedFiles += 1;
-          continue;
+          if ((info->flag & MZ_ZIP_FLAG_ENCRYPTED) != 0 || info->uncompressed_size < 0) {
+            skippedFiles += 1;
+            continue;
+          }
+          if ([ext isEqualToString:@"xml"]) {
+            if ((uint64_t)info->uncompressed_size <= kKartPadMaxXmlScanBytes) {
+              NSData *xmlBuf = KartPadReadBoundedZipEntry(
+                  reader, info->uncompressed_size, kKartPadMaxXmlScanBytes);
+              if (xmlBuf != nil && KartPadXmlHasMemoryPatch(xmlBuf)) {
+                abortCode = YES;
+                break;
+              }
+            }
+            skippedFiles += 1;
+            continue;
+          }
+          NSString *bucket = nil;
+          NSArray<NSString *> *relParts = nil;
+          if (!KartPadClassifyModEntry(parts, &bucket, &relParts)) {
+            skippedFiles += 1;
+            continue;
+          }
+          NSString *leafLower = parts.lastObject.lowercaseString ?: @"";
+          BOOL isSilentMarker = [leafLower hasSuffix:@".silent"];
+          const uint64_t declaredSize = (uint64_t)info->uncompressed_size;
+          if ((!isSilentMarker && declaredSize == 0) || declaredSize > kKartPadMaxModFileBytes) {
+            skippedFiles += 1;
+            continue;
+          }
+          if (importedFiles >= kKartPadMaxModFiles ||
+              importedBytes > kKartPadMaxModTotalBytes - declaredSize) {
+            KartPadRetroRewindFail(&innerErr, 63, @"This mod exceeds KartPad's size or file-count limit.");
+            break;
+          }
+          NSString *dest = resolveDestPath(bucket, relParts, &innerErr);
+          if (dest == nil) break;
+          if (![fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent
+             withIntermediateDirectories:YES attributes:nil error:&innerErr]) {
+            break;
+          }
+          uint64_t writtenBytes = 0;
+          BOOL limitExceeded = NO;
+          NSError *streamErr = nil;
+          if (!KartPadStreamZipEntryToFile(
+                  reader, info->uncompressed_size, dest,
+                  kKartPadMaxModFileBytes, kKartPadMaxModTotalBytes - importedBytes,
+                  &writtenBytes, &limitExceeded, &streamErr)) {
+            if (limitExceeded) {
+              KartPadRetroRewindFail(&innerErr, 63, @"This mod exceeds KartPad's size or file-count limit.");
+              break;
+            }
+            if (streamErr != nil) {
+              innerErr = streamErr;
+              break;
+            }
+            skippedFiles += 1;
+            continue;
+          }
+          if (!isSilentMarker && writtenBytes == 0) {
+            [fm removeItemAtPath:dest error:nil];
+            skippedFiles += 1;
+            continue;
+          }
+          importedFiles += 1;
+          importedBytes += writtenBytes;
+          if ([bucket isEqualToString:@"disc"]) hasDisc = YES;
+          else hasByName = YES;
         }
-        if (!writeAsset(parts, buf, &innerErr)) break;
       }
       mz_zip_reader_close(reader);
       mz_zip_reader_delete(&reader);
@@ -2524,14 +3330,23 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
         return nil;
       }
     } else {
+      if (KartPadURLIsSymlink(url) || KartPadStringHasNul(url.lastPathComponent)) {
+        [fm removeItemAtPath:stagingDir error:nil];
+        KartPadRetroRewindFail(error, 63, @"The selected mod file is not supported.");
+        return nil;
+      }
       NSString *ext = url.pathExtension.lowercaseString;
       if ([codeExts containsObject:ext]) {
         [fm removeItemAtPath:stagingDir error:nil];
         KartPadRetroRewindFail(error, 64, kKartPadCodeModUnsupportedMessage);
         return nil;
       }
+      NSNumber *sizeNum = nil;
+      [url getResourceValue:&sizeNum forKey:NSURLFileSizeKey error:nil];
+      const uint64_t fileSize = sizeNum != nil ? sizeNum.unsignedLongLongValue : 0;
       if ([ext isEqualToString:@"xml"]) {
-        NSData *xmlData = [NSData dataWithContentsOfURL:url options:0 error:nil];
+        NSData *xmlData = (sizeNum != nil && fileSize <= kKartPadMaxXmlScanBytes)
+            ? [NSData dataWithContentsOfURL:url options:0 error:nil] : nil;
         [fm removeItemAtPath:stagingDir error:nil];
         KartPadRetroRewindFail(error, 64,
             (xmlData != nil && KartPadXmlHasMemoryPatch(xmlData))
@@ -2539,11 +3354,52 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
                 : @"Choose a mod folder, .zip archive, or Wii asset override file (.szs, .brres, .brstm, etc.).");
         return nil;
       }
-      NSData *data = [NSData dataWithContentsOfURL:url options:0 error:error];
-      if (data == nil || !writeAsset(@[url.lastPathComponent], data, error)) {
+      if (sizeNum == nil || fileSize > kKartPadMaxModFileBytes) {
+        [fm removeItemAtPath:stagingDir error:nil];
+        KartPadRetroRewindFail(error, 63, @"This mod exceeds KartPad's size or file-count limit.");
+        return nil;
+      }
+      NSString *bucket = nil;
+      NSArray<NSString *> *relParts = nil;
+      if (!KartPadClassifyModEntry(@[url.lastPathComponent], &bucket, &relParts)) {
+        [fm removeItemAtPath:stagingDir error:nil];
+        KartPadRetroRewindFail(error, 66,
+            @"No supported Mario Kart Wii asset overrides (.szs, .brres, .brlyt, .bmg, .brstm, etc.) were found.");
+        return nil;
+      }
+      NSString *dest = resolveDestPath(bucket, relParts, error);
+      if (dest == nil ||
+          ![fm createDirectoryAtPath:dest.stringByDeletingLastPathComponent
+         withIntermediateDirectories:YES attributes:nil error:error]) {
         [fm removeItemAtPath:stagingDir error:nil];
         return nil;
       }
+      uint64_t writtenBytes = 0;
+      BOOL limitExceeded = NO;
+      NSError *streamErr = nil;
+      if (!KartPadStreamFileToPath(
+              url.path, dest, kKartPadMaxModFileBytes,
+              kKartPadMaxModTotalBytes - importedBytes,
+              &writtenBytes, &limitExceeded, &streamErr)) {
+        [fm removeItemAtPath:stagingDir error:nil];
+        if (limitExceeded) {
+          KartPadRetroRewindFail(error, 63, @"This mod exceeds KartPad's size or file-count limit.");
+        } else if (error != nullptr) {
+          *error = streamErr ?: KartPadRetroRewindError(62, @"Could not copy the selected mod file.");
+        }
+        return nil;
+      }
+      BOOL isSilent = [url.lastPathComponent.lowercaseString hasSuffix:@".silent"];
+      if (!isSilent && writtenBytes == 0) {
+        [fm removeItemAtPath:stagingDir error:nil];
+        KartPadRetroRewindFail(error, 66,
+            @"No supported Mario Kart Wii asset overrides (.szs, .brres, .brlyt, .bmg, .brstm, etc.) were found.");
+        return nil;
+      }
+      importedFiles += 1;
+      importedBytes += writtenBytes;
+      if ([bucket isEqualToString:@"disc"]) hasDisc = YES;
+      else hasByName = YES;
     }
 
     if (importedFiles == 0) {
@@ -2553,43 +3409,68 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
       return nil;
     }
 
-    NSString *packsDir = KartPadModsPacksDir();
-    if (![fm createDirectoryAtPath:packsDir withIntermediateDirectories:YES attributes:nil error:error]) {
-      [fm removeItemAtPath:stagingDir error:nil];
-      return nil;
-    }
-    NSString *finalPackDir = [packsDir stringByAppendingPathComponent:modId];
-    if (![fm moveItemAtPath:stagingDir toPath:finalPackDir error:error]) {
-      [fm removeItemAtPath:stagingDir error:nil];
-      return nil;
-    }
+    NSRecursiveLock *lock = KartPadModsLock();
+    [lock lock];
+    @try {
+      NSString *packsDir = KartPadModsPacksDir();
+      if (![fm createDirectoryAtPath:packsDir withIntermediateDirectories:YES attributes:nil error:error]) {
+        [fm removeItemAtPath:stagingDir error:nil];
+        return nil;
+      }
+      NSString *finalPackDir = [packsDir stringByAppendingPathComponent:modId];
+      if (![fm moveItemAtPath:stagingDir toPath:finalPackDir error:error]) {
+        [fm removeItemAtPath:stagingDir error:nil];
+        return nil;
+      }
 
-    NSDictionary *entry = @{
-      @"id" : modId,
-      @"name" : modName,
-      @"enabled" : @YES,
-      @"files" : @(importedFiles),
-      @"bytes" : @(importedBytes),
-      @"hasDisc" : @(hasDisc),
-      @"hasByName" : @(hasByName),
-    };
-    NSDictionary *prev = self.retroRewindModsState;
-    NSMutableArray<NSDictionary *> *updated = [prev[@"mods"] mutableCopy];
-    [updated addObject:entry];
-    if (!KartPadWriteModsState(YES, updated, error)) return nil;
-    return @{@"mod" : entry, @"skipped" : @(skippedFiles)};
+      NSDictionary *entry = @{
+        @"id" : modId,
+        @"name" : modName,
+        @"enabled" : @YES,
+        @"files" : @(importedFiles),
+        @"bytes" : @(importedBytes),
+        @"hasDisc" : @(hasDisc),
+        @"hasByName" : @(hasByName),
+      };
+      NSDictionary *prev = self.retroRewindModsState;
+      NSMutableArray<NSDictionary *> *updated = [prev[@"mods"] mutableCopy];
+      [updated addObject:entry];
+      if (!KartPadWriteModsState(YES, updated, error)) {
+        [fm removeItemAtPath:finalPackDir error:nil];
+        return nil;
+      }
+      return @{@"mod" : entry, @"skipped" : @(skippedFiles)};
+    } @finally {
+      [lock unlock];
+    }
   } @finally {
+    NSRecursiveLock *lock = KartPadModsLock();
+    [lock lock];
+    [KartPadActiveModStagingDirs() removeObject:stagingName];
+    [lock unlock];
     if (accessed) [url stopAccessingSecurityScopedResource];
   }
 }
 
 + (BOOL)syncRetroRewindModsForRetroRewindSelected:(BOOL)retroRewind error:(NSError **)error {
-  NSDictionary *state = self.retroRewindModsState;
-  BOOL active = retroRewind && [state[@"enabled"] boolValue] && [state[@"enabledCount"] unsignedIntegerValue] > 0;
-  if (!KartPadWriteModsState([state[@"enabled"] boolValue], state[@"mods"], error)) {
-    return NO;
+  NSRecursiveLock *lock = KartPadModsLock();
+  [lock lock];
+  @try {
+    NSDictionary *state = self.retroRewindModsState;
+    NSMutableSet<NSString *> *activeIds = [NSMutableSet set];
+    for (NSDictionary *mod in state[@"mods"]) {
+      NSString *modId = mod[@"id"];
+      if (modId.length > 0) [activeIds addObject:modId];
+    }
+    KartPadPruneStaleModDirsLocked(activeIds);
+    BOOL active = retroRewind && [state[@"enabled"] boolValue] && [state[@"enabledCount"] unsignedIntegerValue] > 0;
+    if (!KartPadWriteModsState([state[@"enabled"] boolValue], state[@"mods"], error)) {
+      return NO;
+    }
+    return KartPadRewriteOverlayRootsInConfig(active, error);
+  } @finally {
+    [lock unlock];
   }
-  return KartPadRewriteOverlayRootsInConfig(active, error);
 }
 
 + (BOOL)skipUnreadyPipelinesEnabled {
@@ -2663,6 +3544,38 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
     @"shaderLabel" : shaderText,
     @"detail" : detail,
   };
+}
+
+static NSString *const kKartPadPendingShaderCacheClearKey = @"KartPadPendingShaderCacheClear";
+
++ (void)scheduleDriverShaderCacheClear {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  if (![[defaults stringForKey:kKartPadPendingShaderCacheClearKey] isEqualToString:@"all"]) {
+    [defaults setObject:@"driver" forKey:kKartPadPendingShaderCacheClearKey];
+    [defaults synchronize];
+  }
+}
+
++ (void)scheduleAllShaderCachesClear {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  [defaults setObject:@"all" forKey:kKartPadPendingShaderCacheClearKey];
+  [defaults synchronize];
+}
+
++ (nullable NSString *)pendingShaderCacheClearMode {
+  return [NSUserDefaults.standardUserDefaults stringForKey:kKartPadPendingShaderCacheClearKey];
+}
+
++ (NSUInteger)applyPendingShaderCacheClear {
+  NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+  NSString *mode = [defaults stringForKey:kKartPadPendingShaderCacheClearKey];
+  if (mode.length == 0) return 0;
+  [defaults removeObjectForKey:kKartPadPendingShaderCacheClearKey];
+  [defaults synchronize];
+  if ([mode isEqualToString:@"all"]) {
+    return [self clearAllShaderCaches];
+  }
+  return [self clearDriverShaderCache];
 }
 
 + (NSUInteger)clearDriverShaderCache {

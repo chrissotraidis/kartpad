@@ -9,11 +9,13 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.StandardCopyOption
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.locks.ReentrantLock
 import java.util.zip.ZipException
 import java.util.zip.ZipInputStream
 import org.json.JSONArray
@@ -39,6 +41,8 @@ internal object KartPadRetroRewindMods {
     private const val GENERATED_XML_NAME = "kartpad-mods.xml"
     private const val MANIFEST_NAME = "mods.json"
     private const val STAGING_PREFIX = "RetroRewindMods.import-"
+    private const val LOCK_NAME = "RetroRewindMods.transaction.lock"
+    private val IN_PROCESS_LOCK = ReentrantLock()
     private const val MAX_DEPTH = 16
     private const val MAX_FILES_PER_MOD = 10_000
     private const val MAX_FILE_BYTES = 256L shl 20
@@ -60,10 +64,6 @@ internal object KartPadRetroRewindMods {
         "thp" to "thp",
         "effect" to "Effect",
         "demo" to "Demo",
-        "font" to "Font",
-        "layout" to "Layout",
-        "model" to "Model",
-        "msg" to "Msg",
         "patches" to "patches",
     )
     private val CHARACTER_SUBDIR_MAP = mapOf(
@@ -162,55 +162,109 @@ internal object KartPadRetroRewindMods {
         else -> String.format(Locale.US, "%.2f GB", bytes / (1024.0 * 1024.0 * 1024.0))
     }
 
-    fun recoverInterruptedImport(filesDir: File) {
+    private fun <T> withModLock(filesDir: File, blocking: Boolean = true, block: () -> T): T? {
+        val support = supportRoot(filesDir)
+        if (!support.isDirectory && !support.mkdirs()) {
+            return if (blocking) throw IllegalStateException("Retro Rewind mod storage is unavailable.") else null
+        }
+        val lockFile = File(support, LOCK_NAME)
+        if (Files.isSymbolicLink(lockFile.toPath())) {
+            throw IOException("Retro Rewind mod lock path is invalid.")
+        }
+        val acquiredInProcess = if (blocking) {
+            IN_PROCESS_LOCK.lock()
+            true
+        } else {
+            IN_PROCESS_LOCK.tryLock()
+        }
+        if (!acquiredInProcess) return null
+        try {
+            RandomAccessFile(lockFile, "rw").use { raf ->
+                val lock = if (blocking) raf.channel.lock() else raf.channel.tryLock()
+                if (lock == null) return null
+                return try {
+                    block()
+                } finally {
+                    lock.release()
+                }
+            }
+        } finally {
+            IN_PROCESS_LOCK.unlock()
+        }
+    }
+
+    private fun recoverInterruptedImportLocked(filesDir: File) {
         val support = supportRoot(filesDir)
         if (!support.isDirectory) return
         support.listFiles().orEmpty()
             .filter { it.name.startsWith(STAGING_PREFIX) }
             .forEach { it.deleteRecursively() }
+        // Prune orphaned packs/mod-* directories left behind by an interrupted commit.
+        val packs = packsDir(filesDir)
+        if (packs.isDirectory) {
+            val referenced = loadState(filesDir).mods.map { it.id }.toSet()
+            packs.listFiles().orEmpty()
+                .filter { it.name.startsWith("mod-") && it.name !in referenced }
+                .forEach { it.deleteRecursively() }
+        }
     }
 
-    fun setMasterEnabled(filesDir: File, enabled: Boolean): State {
-        val updated = loadState(filesDir).copy(enabled = enabled)
-        saveStateAndXml(filesDir, updated)
-        return updated
+    fun recoverInterruptedImport(filesDir: File) {
+        val support = supportRoot(filesDir)
+        if (!support.isDirectory) return
+        runCatching {
+            withModLock(filesDir, blocking = false) {
+                recoverInterruptedImportLocked(filesDir)
+            }
+        }
     }
 
-    fun setModEnabled(filesDir: File, modId: String, enabled: Boolean): State {
-        val current = loadState(filesDir)
-        val updated = current.copy(
-            mods = current.mods.map { if (it.id == modId) it.copy(enabled = enabled) else it },
-        )
-        saveStateAndXml(filesDir, updated)
-        return updated
-    }
+    fun setMasterEnabled(filesDir: File, enabled: Boolean): State =
+        requireNotNull(withModLock(filesDir, blocking = true) {
+            val updated = loadState(filesDir).copy(enabled = enabled)
+            saveStateAndXml(filesDir, updated)
+            updated
+        })
+
+    fun setModEnabled(filesDir: File, modId: String, enabled: Boolean): State =
+        requireNotNull(withModLock(filesDir, blocking = true) {
+            val current = loadState(filesDir)
+            val updated = current.copy(
+                mods = current.mods.map { if (it.id == modId) it.copy(enabled = enabled) else it },
+            )
+            saveStateAndXml(filesDir, updated)
+            updated
+        })
 
     fun removeMod(filesDir: File, modId: String): State {
         require(isValidModId(modId)) { "Invalid mod identifier." }
-        val current = loadState(filesDir)
-        val packDir = File(packsDir(filesDir), modId)
-        if (Files.exists(packDir.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            check(packDir.deleteRecursively()) { "The selected mod could not be removed." }
-        }
-        val remaining = current.mods.filterNot { it.id == modId }
-        val updated = current.copy(
-            enabled = if (remaining.isEmpty()) false else current.enabled,
-            mods = remaining,
-        )
-        saveStateAndXml(filesDir, updated)
-        return updated
+        return requireNotNull(withModLock(filesDir, blocking = true) {
+            val current = loadState(filesDir)
+            val packDir = File(packsDir(filesDir), modId)
+            if (Files.exists(packDir.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                check(packDir.deleteRecursively()) { "The selected mod could not be removed." }
+            }
+            val remaining = current.mods.filterNot { it.id == modId }
+            val updated = current.copy(
+                enabled = if (remaining.isEmpty()) false else current.enabled,
+                mods = remaining,
+            )
+            saveStateAndXml(filesDir, updated)
+            updated
+        })
     }
 
-    fun removeAll(filesDir: File): Int {
-        recoverInterruptedImport(filesDir)
-        val removed = loadState(filesDir).mods.size
-        val root = overlayRoot(filesDir)
-        if (Files.exists(root.toPath(), LinkOption.NOFOLLOW_LINKS)) {
-            check(root.deleteRecursively()) { "Installed Retro Rewind mods could not be removed." }
-        }
-        syncConfigOverlayRoot(filesDir, attach = false)
-        return removed
-    }
+    fun removeAll(filesDir: File): Int =
+        requireNotNull(withModLock(filesDir, blocking = true) {
+            recoverInterruptedImportLocked(filesDir)
+            val removed = loadState(filesDir).mods.size
+            val root = overlayRoot(filesDir)
+            if (Files.exists(root.toPath(), LinkOption.NOFOLLOW_LINKS)) {
+                check(root.deleteRecursively()) { "Installed Retro Rewind mods could not be removed." }
+            }
+            syncConfigOverlayRoot(filesDir, attach = false)
+            removed
+        })
 
     /**
      * Synchronizes the generated Riivolution XML and `Config.toml` `[paths] overlay_roots`
@@ -218,13 +272,15 @@ internal object KartPadRetroRewindMods {
      * Original Mario Kart Wii.
      */
     fun syncForLaunch(filesDir: File, runtimeProfile: String) {
-        recoverInterruptedImport(filesDir)
-        val state = loadState(filesDir)
-        val shouldAttach = runtimeProfile == "retro_rewind" && state.enabled && state.enabledCount > 0
-        if (shouldAttach) {
-            writeGeneratedXml(filesDir, state)
+        withModLock(filesDir, blocking = true) {
+            recoverInterruptedImportLocked(filesDir)
+            val state = loadState(filesDir)
+            val shouldAttach = runtimeProfile == "retro_rewind" && state.enabled && state.enabledCount > 0
+            if (shouldAttach) {
+                writeGeneratedXml(filesDir, state)
+            }
+            syncConfigOverlayRoot(filesDir, attach = shouldAttach)
         }
-        syncConfigOverlayRoot(filesDir, attach = shouldAttach)
     }
 
     /** Imports a SAF mod folder (for example a CT-MKWii/Mods or WheelWizard mod folder). */
@@ -234,13 +290,13 @@ internal object KartPadRetroRewindMods {
         filesDir: File,
         fallbackName: String = "Imported Mod",
         progress: (String) -> Unit = {},
-    ): ImportResult {
+    ): ImportResult = requireNotNull(withModLock(filesDir, blocking = true) {
         val support = supportRoot(filesDir)
         check(support.isDirectory || support.mkdirs()) { "Retro Rewind mod storage is unavailable." }
-        recoverInterruptedImport(filesDir)
+        recoverInterruptedImportLocked(filesDir)
         val staging = File(support, "$STAGING_PREFIX${UUID.randomUUID()}")
         check(staging.mkdir()) { "The mod staging folder could not be created." }
-        return try {
+        try {
             val navigator = TreeNavigator(resolver, tree)
             val modName = sanitizeDisplayName(navigator.rootDisplayName() ?: fallbackName)
             val state = ImportState()
@@ -250,7 +306,7 @@ internal object KartPadRetroRewindMods {
         } finally {
             staging.deleteRecursively()
         }
-    }
+    })
 
     /** Imports a single mod archive (.zip) or supported asset override file (.szs, .brstm, etc.). */
     fun importFileStream(
@@ -270,27 +326,29 @@ internal object KartPadRetroRewindMods {
                 "Choose a mod .zip archive or a supported Mario Kart Wii asset file (.szs, .brstm, .bmg, .breff, etc.).",
             )
         }
-        val support = supportRoot(filesDir)
-        check(support.isDirectory || support.mkdirs()) { "Retro Rewind mod storage is unavailable." }
-        recoverInterruptedImport(filesDir)
-        val staging = File(support, "$STAGING_PREFIX${UUID.randomUUID()}")
-        check(staging.mkdir()) { "The mod staging folder could not be created." }
-        return try {
-            val state = ImportState()
-            val modName = sanitizeDisplayName(stripExtension(baseName(displayName)))
-            if (isZip) {
-                progress("Reading mod archive…")
-                stageZipStream(input, staging, state, progress)
-            } else {
-                val safeName = baseName(displayName)
-                val target = classifyAssetPath(listOf(safeName))
-                    ?: throw IllegalArgumentException("The selected file has an unsafe name.")
-                stageStream(staging, target, input, state)
+        return requireNotNull(withModLock(filesDir, blocking = true) {
+            val support = supportRoot(filesDir)
+            check(support.isDirectory || support.mkdirs()) { "Retro Rewind mod storage is unavailable." }
+            recoverInterruptedImportLocked(filesDir)
+            val staging = File(support, "$STAGING_PREFIX${UUID.randomUUID()}")
+            check(staging.mkdir()) { "The mod staging folder could not be created." }
+            try {
+                val state = ImportState()
+                val modName = sanitizeDisplayName(stripExtension(baseName(displayName)))
+                if (isZip) {
+                    progress("Reading mod archive…")
+                    stageZipStream(input, staging, state, progress)
+                } else {
+                    val safeName = baseName(displayName)
+                    val target = classifyAssetPath(listOf(safeName))
+                        ?: throw IllegalArgumentException("The selected file has an unsafe name.")
+                    stageStream(staging, target, input, state)
+                }
+                commitStagedMod(filesDir, staging, modName, state)
+            } finally {
+                staging.deleteRecursively()
             }
-            commitStagedMod(filesDir, staging, modName, state)
-        } finally {
-            staging.deleteRecursively()
-        }
+        })
     }
 
     internal enum class TargetBucket(val folder: String) {
@@ -403,16 +461,19 @@ internal object KartPadRetroRewindMods {
     }
 
     internal fun withOverlayRoot(config: String, attach: Boolean): String {
-        val lines = if (config.isEmpty()) mutableListOf() else config.split("\n").toMutableList()
-        val keyRegex = Regex("^[\\t ]*#?[\\t ]*overlay_roots[\\t ]*=(.*)$")
+        val normalized = config.replace("\r\n", "\n")
+        val lines = if (normalized.isEmpty()) mutableListOf() else normalized.split("\n").toMutableList()
+        val activeRegex = Regex("^[\\t ]*overlay_roots[\\t ]*=(.*)$")
+        val commentedRegex = Regex("^[\\t ]*#[\\t ]*overlay_roots[\\t ]*=(.*)$")
         var pathsHeader = -1
         var pathsEnd = lines.size
-        var existingLine = -1
+        val activeLines = mutableListOf<Int>()
+        var firstCommented = -1
         var existingEntries = mutableListOf<String>()
         for (i in lines.indices) {
-            val trimmed = lines[i].trim()
-            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-                val section = trimmed.substring(1, trimmed.length - 1).trim()
+            val headerLine = lines[i].substringBefore('#').trim()
+            if (headerLine.startsWith("[") && !headerLine.startsWith("[[") && headerLine.endsWith("]")) {
+                val section = headerLine.substring(1, headerLine.length - 1).trim()
                 if (pathsHeader >= 0) {
                     pathsEnd = i
                     break
@@ -421,12 +482,14 @@ internal object KartPadRetroRewindMods {
                     pathsHeader = i
                 }
             } else if (pathsHeader >= 0) {
-                val match = keyRegex.matchEntire(lines[i])
-                if (match != null) {
-                    existingLine = i
-                    if (!trimmed.startsWith("#")) {
-                        existingEntries = parseTomlStringList(match.groupValues[1]).toMutableList()
+                val activeMatch = activeRegex.matchEntire(lines[i])
+                if (activeMatch != null) {
+                    if (activeLines.isEmpty()) {
+                        existingEntries = parseTomlStringList(activeMatch.groupValues[1]).toMutableList()
                     }
+                    activeLines.add(i)
+                } else if (firstCommented < 0 && commentedRegex.matches(lines[i])) {
+                    firstCommented = i
                 }
             }
         }
@@ -440,15 +503,25 @@ internal object KartPadRetroRewindMods {
             val quoted = filtered.joinToString(", ") { "\"${escapeTomlString(it)}\"" }
             "overlay_roots = [$quoted]"
         }
-        if (existingLine >= 0) {
+        if (activeLines.isNotEmpty()) {
+            for (extra in activeLines.drop(1).asReversed()) {
+                lines.removeAt(extra)
+            }
+            val target = activeLines[0]
             if (formattedLine != null) {
-                lines[existingLine] = formattedLine
+                lines[target] = formattedLine
             } else {
-                lines.removeAt(existingLine)
+                lines.removeAt(target)
             }
             return lines.joinToString("\n")
         }
-        if (formattedLine == null) return config
+        if (firstCommented >= 0) {
+            if (formattedLine != null) {
+                lines[firstCommented] = formattedLine
+            }
+            return lines.joinToString("\n")
+        }
+        if (formattedLine == null) return normalized
         if (pathsHeader >= 0) {
             var insertAt = pathsEnd
             while (insertAt > pathsHeader + 1 && lines[insertAt - 1].isBlank()) {
@@ -457,7 +530,7 @@ internal object KartPadRetroRewindMods {
             lines.add(insertAt, formattedLine)
             return lines.joinToString("\n")
         }
-        val prefix = config.trimEnd()
+        val prefix = normalized.trimEnd()
         return if (prefix.isEmpty()) {
             "[paths]\n$formattedLine\n"
         } else {
@@ -465,8 +538,32 @@ internal object KartPadRetroRewindMods {
         }
     }
 
+    private fun stripUnquotedTomlComment(rawValue: String): String {
+        var inQuotes = false
+        var escaped = false
+        for (i in rawValue.indices) {
+            val ch = rawValue[i]
+            if (inQuotes) {
+                if (escaped) {
+                    escaped = false
+                } else if (ch == '\\') {
+                    escaped = true
+                } else if (ch == '"') {
+                    inQuotes = false
+                }
+            } else {
+                if (ch == '"') {
+                    inQuotes = true
+                } else if (ch == '#') {
+                    return rawValue.substring(0, i)
+                }
+            }
+        }
+        return rawValue
+    }
+
     private fun parseTomlStringList(rawValue: String): List<String> {
-        val withoutComment = rawValue.substringBefore('#').trim()
+        val withoutComment = stripUnquotedTomlComment(rawValue).trim()
         val matches = Regex("\"((?:[^\"\\\\]|\\\\.)*)\"").findAll(withoutComment)
         return matches.map { match ->
             match.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\")
@@ -568,13 +665,21 @@ internal object KartPadRetroRewindMods {
             ZipInputStream(input.buffered()).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
+                    state.entries += 1
+                    require(state.entries <= MAX_FILES_PER_MOD) {
+                        "This mod exceeds KartPad's limit of $MAX_FILES_PER_MOD files."
+                    }
                     val raw = entry.name.replace('\\', '/').trimEnd('/')
-                    if (raw.isEmpty() || entry.isDirectory) continue
+                    if (raw.isEmpty() || entry.isDirectory) {
+                        drainBounded(zip, state)
+                        continue
+                    }
                     val rawParts = raw.split('/')
                     if (rawParts.any { it.isBlank() || it == "." || it == ".." || '\u0000' in it }) {
                         throw IllegalArgumentException("The mod archive contains an unsafe file name.")
                     }
                     if (rawParts.any { it.equals("__MACOSX", ignoreCase = true) || it.startsWith("._") }) {
+                        drainBounded(zip, state)
                         continue
                     }
                     val filename = rawParts.last()
@@ -582,7 +687,7 @@ internal object KartPadRetroRewindMods {
                         throw IllegalArgumentException(CODE_MOD_UNSUPPORTED)
                     }
                     if (filename.lowercase(Locale.ROOT).endsWith(".xml")) {
-                        val xmlText = readBoundedUtf8(zip, MAX_XML_SCAN_BYTES)
+                        val xmlText = readBoundedUtf8(zip, MAX_XML_SCAN_BYTES, state)
                         if (xmlContainsMemoryPatch(xmlText)) {
                             throw IllegalArgumentException(CODE_MOD_UNSUPPORTED)
                         }
@@ -590,6 +695,7 @@ internal object KartPadRetroRewindMods {
                         continue
                     }
                     if (!isSupportedAssetFile(filename)) {
+                        drainBounded(zip, state)
                         state.skipped += 1
                         continue
                     }
@@ -622,6 +728,10 @@ internal object KartPadRetroRewindMods {
     ) {
         require(depth < MAX_DEPTH) { "The selected mod folder is nested too deeply." }
         for (child in navigator.children(folderId)) {
+            state.entries += 1
+            require(state.entries <= MAX_FILES_PER_MOD) {
+                "This mod exceeds KartPad's limit of $MAX_FILES_PER_MOD files."
+            }
             if (child.name.isBlank() || child.name == "." || child.name == ".." ||
                 '/' in child.name || '\\' in child.name || '\u0000' in child.name
             ) {
@@ -638,7 +748,7 @@ internal object KartPadRetroRewindMods {
                     throw IllegalArgumentException(CODE_MOD_UNSUPPORTED)
                 }
                 if (child.name.lowercase(Locale.ROOT).endsWith(".xml")) {
-                    val xmlText = navigator.open(child).use { readBoundedUtf8(it, MAX_XML_SCAN_BYTES) }
+                    val xmlText = navigator.open(child).use { readBoundedUtf8(it, MAX_XML_SCAN_BYTES, state) }
                     if (xmlContainsMemoryPatch(xmlText)) {
                         throw IllegalArgumentException(CODE_MOD_UNSUPPORTED)
                     }
@@ -661,15 +771,34 @@ internal object KartPadRetroRewindMods {
         }
     }
 
-    private fun readBoundedUtf8(input: InputStream, limit: Int): String {
+    private fun drainBounded(input: InputStream, state: ImportState) {
+        val buffer = ByteArray(16 * 1024)
+        while (true) {
+            val read = input.read(buffer)
+            if (read < 0) break
+            state.decompressedBytes += read
+            require(state.decompressedBytes <= MAX_MOD_BYTES) {
+                "This mod exceeds KartPad's 2 GB import limit."
+            }
+        }
+    }
+
+    private fun readBoundedUtf8(input: InputStream, limit: Int, state: ImportState): String {
         val out = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(8192)
-        var remaining = limit
-        while (remaining > 0) {
-            val read = input.read(buffer, 0, minOf(buffer.size, remaining))
+        var total = 0
+        while (true) {
+            val read = input.read(buffer)
             if (read < 0) break
+            total += read
+            state.decompressedBytes += read
+            require(total <= limit) {
+                "An XML file in this mod exceeds KartPad's size limit."
+            }
+            require(state.decompressedBytes <= MAX_MOD_BYTES) {
+                "This mod exceeds KartPad's 2 GB import limit."
+            }
             out.write(buffer, 0, read)
-            remaining -= read
         }
         return out.toString(Charsets.UTF_8.name())
     }
@@ -700,10 +829,11 @@ internal object KartPadRetroRewindMods {
                 val read = input.read(buffer)
                 if (read < 0) break
                 fileBytes += read
+                state.decompressedBytes += read
                 require(fileBytes <= MAX_FILE_BYTES) {
                     "A file in this mod exceeds KartPad's 256 MB per-file limit."
                 }
-                require(state.bytes + fileBytes <= MAX_MOD_BYTES) {
+                require(state.bytes + fileBytes <= MAX_MOD_BYTES && state.decompressedBytes <= MAX_MOD_BYTES) {
                     "This mod exceeds KartPad's 2 GB import limit."
                 }
                 out.write(buffer, 0, read)
@@ -752,14 +882,21 @@ internal object KartPadRetroRewindMods {
             enabled = true,
             mods = current.mods + entry,
         )
-        saveStateAndXml(filesDir, updated)
+        try {
+            saveStateAndXml(filesDir, updated)
+        } catch (error: Throwable) {
+            destination.deleteRecursively()
+            throw error
+        }
         return ImportResult(entry, state.skipped)
     }
 
     private class ImportState(
+        var entries: Int = 0,
         var files: Int = 0,
         var skipped: Int = 0,
         var bytes: Long = 0L,
+        var decompressedBytes: Long = 0L,
         var hasDisc: Boolean = false,
         var hasByName: Boolean = false,
     )
@@ -781,7 +918,12 @@ internal object KartPadRetroRewindMods {
                     null,
                     null,
                 )?.use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getString(0) else null
+                    if (cursor.moveToFirst()) {
+                        val name: String? = cursor.getString(0)
+                        name?.takeIf { it.isNotBlank() }
+                    } else {
+                        null
+                    }
                 }
             }.getOrNull()
         }
@@ -796,7 +938,11 @@ internal object KartPadRetroRewindMods {
             val result = mutableListOf<TreeNode>()
             resolver.query(uri, columns, null, null, null)?.use { cursor ->
                 while (cursor.moveToNext()) {
-                    result += TreeNode(cursor.getString(0), cursor.getString(1), cursor.getString(2))
+                    val id: String? = cursor.getString(0)
+                    val name: String? = cursor.getString(1)
+                    val mime: String? = cursor.getString(2)
+                    if (id == null || name == null || mime == null) continue
+                    result += TreeNode(id, name, mime)
                 }
             } ?: throw IllegalArgumentException("The selected mod folder could not be read.")
             return result

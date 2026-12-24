@@ -49,7 +49,7 @@ internal object KartPadRatingStorage {
         require(profile == "retro_rewind" || profile == "retro_rewind_separate") {
             "Rating restore requires a Retro Rewind save profile."
         }
-        return profileIds(KartPadSaveStorage.readActive(files, profile))
+        return profileIds(KartPadSaveStorage.readPendingOrActive(files, profile))
     }
 
     private fun verifyDefaultNandConfig(files: File) {
@@ -91,15 +91,29 @@ internal object KartPadRatingStorage {
 
     private fun readExistingDestination(files: File): ByteArray? {
         val v2 = v2File(files)
-        if (v2.isFile) return readRating(v2)
+        if (v2.isFile) return runCatching { readRating(v2) }.getOrNull()
         val v1 = legacyV1File(files)
-        if (v1.isFile) return readRating(v1)
+        if (v1.isFile) return runCatching { readRating(v1) }.getOrNull()
         return null
     }
 
+    private fun readRawExistingDestination(files: File): ByteArray? {
+        val source = when {
+            v2File(files).isFile -> v2File(files)
+            legacyV1File(files).isFile -> legacyV1File(files)
+            else -> return null
+        }
+        val maxBytes = KartPadRatingCompanion.FILE_BYTES.toLong() * 2L
+        return if (source.length() in 1L..maxBytes) runCatching { source.readBytes() }.getOrNull() else null
+    }
+
     fun stage(files: File, profile: String, source: ByteArray) {
-        require(!KartPadSaveStorage.hasPending(files) && !KartPadIdentityStorage.hasPending(files)) {
-            "Restart to apply pending save, rating, friend-list or identity changes first."
+        require(!KartPadSaveStorage.hasPendingProfileTransfer(files) &&
+            !KartPadSaveStorage.hasPendingGhost(files) &&
+            !KartPadSaveStorage.hasPendingRetroGhost(files) &&
+            !KartPadSaveStorage.hasPending(files, "original") &&
+            !KartPadIdentityStorage.hasPending(files)) {
+            "Restart to apply pending save, ghost, or identity changes first."
         }
         val ids = saveIds(files, profile)
         target(files)
@@ -130,11 +144,12 @@ internal object KartPadRatingStorage {
             }
             val source = Base64.getDecoder().decode(request.getString("source"))
             val active = target(files)
-            val current = readExistingDestination(files)
-            val replacement = KartPadRatingCompanion.merge(source, current, ids)
-            if (current != null) {
+            val currentValid = readExistingDestination(files)
+            val currentRaw = currentValid ?: readRawExistingDestination(files)
+            val replacement = KartPadRatingCompanion.merge(source, currentValid, ids)
+            if (currentRaw != null) {
                 val backup = File(files, "KartPad/SaveBackups/ratings-${UUID.randomUUID()}.pul")
-                write(backup, current)
+                write(backup, currentRaw)
             }
             write(active, replacement)
             write(requestFile, finalized)
@@ -185,8 +200,12 @@ internal object KartPadFriendStorage {
     }
 
     fun stage(files: File, source: ByteArray) {
-        require(!KartPadSaveStorage.hasPending(files) && !KartPadIdentityStorage.hasPending(files)) {
-            "Restart to apply pending save, rating, friend-list or identity changes first."
+        require(!KartPadSaveStorage.hasPendingProfileTransfer(files) &&
+            !KartPadSaveStorage.hasPendingGhost(files) &&
+            !KartPadSaveStorage.hasPendingRetroGhost(files) &&
+            !KartPadSaveStorage.hasPending(files, "original") &&
+            !KartPadIdentityStorage.hasPending(files)) {
+            "Restart to apply pending save, ghost, or identity changes first."
         }
         KartPadRatingCompanion.validateFriendList(source)
         val file = pending(files)

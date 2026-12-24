@@ -25,6 +25,8 @@ class KartPadGameDataActivity : Activity() {
     private val worker = Executors.newSingleThreadExecutor()
     private var changed = false
     private var automaticActionConsumed = false
+    private var gameDataInstalled = false
+    private var statusGeneration = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -158,10 +160,11 @@ class KartPadGameDataActivity : Activity() {
         worker.execute {
             runCatching {
                 KartPadGameDataStorage.importExtractedTree(contentResolver, tree, filesDir) { message ->
-                    runOnUiThread { status.text = message }
+                    runOnUiThread { if (!isFinishing && !isDestroyed) status.text = message }
                 }
             }.onSuccess { result ->
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     changed = true
                     setResult(RESULT_OK)
                     setWorking(false, "Game data is installed and checked (${result.files} items).")
@@ -174,6 +177,7 @@ class KartPadGameDataActivity : Activity() {
                 }
             }.onFailure { error ->
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     setWorking(false, safeError(error, "The selected folder could not be imported."))
                     AlertDialog.Builder(this)
                         .setTitle("Game Data Import Failed")
@@ -190,12 +194,12 @@ class KartPadGameDataActivity : Activity() {
         worker.execute {
             runCatching {
                 KartPadGameDataStorage.importDiscImage(contentResolver, image, filesDir) { message ->
-                    runOnUiThread { status.text = message }
+                    runOnUiThread { if (!isFinishing && !isDestroyed) status.text = message }
                 }
             }.onSuccess { result ->
-                runOnUiThread { showImportSuccess(result) }
+                runOnUiThread { if (!isFinishing && !isDestroyed) showImportSuccess(result) }
             }.onFailure { error ->
-                runOnUiThread { showImportFailure(error) }
+                runOnUiThread { if (!isFinishing && !isDestroyed) showImportFailure(error) }
             }
         }
     }
@@ -205,12 +209,12 @@ class KartPadGameDataActivity : Activity() {
         worker.execute {
             runCatching {
                 KartPadGameDataStorage.importZip(contentResolver, zip, filesDir) { message ->
-                    runOnUiThread { status.text = message }
+                    runOnUiThread { if (!isFinishing && !isDestroyed) status.text = message }
                 }
             }.onSuccess { result ->
-                runOnUiThread { showImportSuccess(result) }
+                runOnUiThread { if (!isFinishing && !isDestroyed) showImportSuccess(result) }
             }.onFailure { error ->
-                runOnUiThread { showImportFailure(error) }
+                runOnUiThread { if (!isFinishing && !isDestroyed) showImportFailure(error) }
             }
         }
     }
@@ -272,24 +276,43 @@ class KartPadGameDataActivity : Activity() {
     }
 
     private fun refreshStatus() {
+        val generation = ++statusGeneration
         val pending = KartPadGameDataStorage.removalScheduled(filesDir)
-        val error = KartPadGameDataStorage.validationError(filesDir)
-        status.text = when {
-            pending -> "Removal is scheduled for the next game restart."
-            error == null -> "Game data is installed and checked."
-            KartPadGameDataStorage.notImported(filesDir) ->
-                "No game data yet. Import the folder Dolphin made, or a zip of it."
-            else -> error
+        if (pending) {
+            gameDataInstalled = false
+            status.text = "Removal is scheduled for the next game restart."
+            removeButton.isEnabled = false
+            return
         }
-        removeButton.isEnabled = error == null && !pending
+        status.text = "Checking game data…"
+        removeButton.isEnabled = false
+        worker.execute {
+            val error = runCatching { KartPadGameDataStorage.validationError(filesDir) }
+                .getOrElse { safeError(it, "Could not verify game data.") }
+            val notImported = error != null && KartPadGameDataStorage.notImported(filesDir)
+            runOnUiThread {
+                if (isFinishing || isDestroyed || generation != statusGeneration) return@runOnUiThread
+                val nowPending = KartPadGameDataStorage.removalScheduled(filesDir)
+                gameDataInstalled = error == null && !nowPending
+                status.text = when {
+                    nowPending -> "Removal is scheduled for the next game restart."
+                    error == null -> "Game data is installed and checked."
+                    notImported ->
+                        "No game data yet. Import the folder Dolphin made, or a zip of it."
+                    else -> error
+                }
+                removeButton.isEnabled = gameDataInstalled
+            }
+        }
     }
 
     private fun setWorking(working: Boolean, message: String) {
+        if (working) ++statusGeneration
         progress.visibility = if (working) View.VISIBLE else View.GONE
         importButton.isEnabled = !working && BuildConfig.DISC_IMAGE_IMPORT
         importFolderButton.isEnabled = !working
         importZipButton.isEnabled = !working
-        removeButton.isEnabled = !working && KartPadGameDataStorage.validationError(filesDir) == null
+        removeButton.isEnabled = !working && gameDataInstalled
         status.text = message
     }
 

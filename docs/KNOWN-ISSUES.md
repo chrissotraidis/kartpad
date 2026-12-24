@@ -255,6 +255,13 @@ the [archive](archive/known-issues-through-2026-09.md).
 - **Finding a room fails on mobile data** (error 86420) while Wi-Fi works. Many
   carriers block the direct player-to-player connections the game uses; use
   Wi-Fi or a VPN. [#405](https://github.com/chrissotraidis/kartpad/issues/405)
+- **Retro WFC sign-in or room search drops with Error Code `61010` or `85020`.**
+  When Retro WFC's game servers (`gpcm.gs.play.rwfc.net:29900` or
+  `mariokartwii.ms19.gs.play.rwfc.net:28910`) are degraded (`Server Status:
+  UNSTABLE`) and reset incoming TCP connections, Mario Kart Wii reports `61010`
+  (login) or `85020` (Worldwide search). Retrying usually succeeds once a
+  connection is accepted; from KartPad 0.8.16, Apple builds also survive
+  mid-send TCP resets cleanly instead of exiting on `SIGPIPE`.
 - **An online race can drop with "You were disconnected from the other players."** The 0.8.14 candidate signs in to Retro WFC with Retro Rewind 6.14.0. Two Mac worldwide races disconnected before results. All three private Mac–iPad Simulator races disconnected. The iPad showed 83337 with the Mac hosting at 30 FPS and with the iPad hosting at 60 FPS. Both clients could reconnect. In a follow-up race the Mac login connection disappeared before the iPad showed 83337. The same code appeared when the Mac quit before racing. The controlled runs matched the game’s roughly 30-second timeout for unchanged controller input. An actively steered two-player race through results remains unverified. [Disconnect investigation](ONLINE.md#what-error-83337-establishes).
 - **Moving an online identity or rating** between devices: raw `rksys.dat` save restore alone does not carry console identity or Miis. For the next build after 0.8.13, **Game Data & Saves → Transfer Full Profile…** on Android, iPhone, and iPad exports/imports console identity (`setting.txt`), Miis, saves, Retro ratings, and country together as one validated private `.zip` between KartPad installs (still awaiting player confirmation on physical devices; importing a third-party Dolphin/Wheel Witch NAND directly remains separate).
   [#234](https://github.com/chrissotraidis/kartpad/issues/234) More in [online status](ONLINE.md).

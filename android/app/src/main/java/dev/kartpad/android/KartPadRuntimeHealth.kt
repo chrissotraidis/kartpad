@@ -26,8 +26,6 @@ internal object KartPadRuntimeHealth {
     private var sample: ScheduledFuture<*>? = null
     private var networkSample: ScheduledFuture<*>? = null
     private external fun nativeSampleNetworkWaits()
-    // Accessed only on the worker, including across brief activity pauses.
-    private var lastHeadroomMs = -10_000L
 
     // Touch state for the health line, written by KartPadOverlayView on the UI thread (#554: races
     // slow down while touch auto-accelerate holds A with no finger on the screen).
@@ -60,6 +58,26 @@ internal object KartPadRuntimeHealth {
         sample = null
     }
 
+    @Volatile private var lastPssMs: Long = Long.MIN_VALUE
+
+    private fun samplePssOrRssKib(elapsed: Long): Long? {
+        // Full Debug.getPss() walks /proc/self/smaps_rollup under mmap_lock and can cause
+        // periodic 10–100 ms hitches on Vulkan/Dawn VMAs. Sample full PSS at startup and
+        // every 60 s, using lock-free /proc/self/statm RSS on intermediate 10 s heartbeats.
+        if (lastPssMs == Long.MIN_VALUE || elapsed - lastPssMs >= 60_000L) {
+            lastPssMs = elapsed
+            return runCatching { android.os.Debug.getPss() }.getOrNull()
+        }
+        return runCatching {
+            val statm = java.io.File("/proc/self/statm").readText().trim().split(' ')
+            if (statm.size >= 2) {
+                val pages = statm[1].toLong()
+                val pageSize = android.system.Os.sysconf(android.system.OsConstants._SC_PAGESIZE)
+                (pages * pageSize) / 1024L
+            } else null
+        }.getOrNull() ?: runCatching { android.os.Debug.getPss() }.getOrNull()
+    }
+
     private fun record(context: Context, profile: String) {
         val elapsed = SystemClock.elapsedRealtime()
         val power = context.getSystemService(PowerManager::class.java)
@@ -70,10 +88,7 @@ internal object KartPadRuntimeHealth {
             context.getSystemService(BatteryManager::class.java)
                 ?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
         }.getOrNull()?.takeIf { it > 0 }
-        val headroom = if (Build.VERSION.SDK_INT >= 30 && elapsed - lastHeadroomMs >= 10_000) {
-            lastHeadroomMs = elapsed
-            runCatching { power.getThermalHeadroom(0) }.getOrNull()?.takeIf { it.isFinite() }
-        } else null
+        val headroom = KartPadThermalScaler.sampleThermalHeadroom(power)
         val temp = battery?.takeIf { it.hasExtra(BatteryManager.EXTRA_TEMPERATURE) }
             ?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0)?.div(10.0)
         val memory = runCatching {
@@ -85,7 +100,7 @@ internal object KartPadRuntimeHealth {
             .put("schema", 2)
             .put("pid", android.os.Process.myPid())
             .put("unix_ms", System.currentTimeMillis())
-            .put("pss_kib", runCatching { android.os.Debug.getPss() }.getOrNull() ?: JSONObject.NULL)
+            .put("pss_kib", samplePssOrRssKib(elapsed) ?: JSONObject.NULL)
             .put("physical_footprint_bytes", JSONObject.NULL)
             .put("device_ram_mib", memory?.totalMem?.div(1_048_576) ?: JSONObject.NULL)
             .put("available_ram_mib", memory?.availMem?.div(1_048_576) ?: JSONObject.NULL)

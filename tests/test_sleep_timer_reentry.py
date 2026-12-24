@@ -33,7 +33,9 @@ constexpr uint16_t kThreadStateReady=1, kThreadStateRunning=2;
 struct SleepTimerEntry {uint32_t threadPtr; std::chrono::steady_clock::time_point deadline;};
 std::mutex gSleepTimerMutex, gOutstandingParkMutex;
 std::vector<SleepTimerEntry> gSleepTimers;
+std::atomic<bool> gHasSleepTimers{false};
 std::unordered_set<uint32_t> gOutstandingParks;
+std::atomic<bool> gHasOutstandingParks{false};
 std::unordered_map<uint32_t,uint32_t> memory;
 namespace Memory {
 bool Contains(uint32_t address, size_t) {return address>4;}
@@ -41,7 +43,7 @@ uint16_t Read16(uint32_t address) {return memory.at(address);}
 uint32_t Read32(uint32_t address) {return memory.at(address);}
 }
 namespace Fiber { struct GuestFiberManager {static bool IsTerminated(uint32_t) {return false;}}; }
-void ClearOutstandingPark(uint32_t t) {gOutstandingParks.erase(t);}
+void ClearOutstandingPark(uint32_t t) {gOutstandingParks.erase(t); gHasOutstandingParks.store(!gOutstandingParks.empty(), std::memory_order_release);}
 bool SleepTimerIsPending(uint32_t t) {
     return std::any_of(gSleepTimers.begin(),gSleepTimers.end(),[t](auto e){return e.threadPtr==t;});
 }
@@ -67,9 +69,9 @@ int main() {
     memory[0x100]=memory[0x200]=kThreadStateReady;
     memory[0x104]=memory[0x204]=1;
     assert(!ProcessSleepTimers(&cpu));
-    gSleepTimers={{0x100,future}};
+    gSleepTimers={{0x100,future}}; gHasSleepTimers.store(true);
     assert(!ProcessSleepTimers(&cpu)); assert(gSleepTimers.size()==1);
-    gSleepTimers={{0x100,past},{0x200,past}};
+    gSleepTimers={{0x100,past},{0x200,past}}; gHasSleepTimers.store(true);
     reenter=true;
     assert(ProcessSleepTimers(&cpu));
     assert(resumed==std::vector<uint32_t>({0x100,0x200}));
@@ -79,11 +81,11 @@ int main() {
     test += f"assert(secondVisible=={expect}); assert(nestedProcessed=={expect});\n"
     test += r'''
     resumed.clear(); memory[0x100]=kThreadStateRunning;
-    gSleepTimers={{0x100,past}};
+    gSleepTimers={{0x100,past}}; gHasSleepTimers.store(true);
     assert(ProcessSleepTimers(&cpu)); assert(resumed.empty());
     assert(gSleepTimers.size()==1 && gSleepTimers.front().deadline>Clock::now());
     memory[0x100]=kThreadStateReady; memory[0x104]=0;
-    gSleepTimers={{0x100,past}};
+    gSleepTimers={{0x100,past}}; gHasSleepTimers.store(true);
     assert(ProcessSleepTimers(&cpu)); assert(resumed.empty()); assert(gSleepTimers.empty());
     resumed.clear();
     for (unsigned i=0;i<65;++i) {
@@ -91,10 +93,13 @@ int main() {
       memory[id]=kThreadStateReady;memory[id+4]=1;
       gSleepTimers.push_back({id,past});
     }
+    gHasSleepTimers.store(true);
     assert(ProcessSleepTimers(&cpu));assert(resumed.size()==64);assert(gSleepTimers.size()==1);
     assert(ProcessSleepTimers(&cpu));assert(resumed.size()==65);assert(gSleepTimers.empty());
-    gSleepTimers={{0,past}};assert(ProcessSleepTimers(&cpu));assert(resumed.size()==65);
+    gSleepTimers={{0,past}}; gHasSleepTimers.store(true);
+    assert(ProcessSleepTimers(&cpu));assert(resumed.size()==65);
     assert(gSleepTimers.empty());
+    assert(!gHasSleepTimers.load());
     std::cout << "timer cases passed; second due timer visible during reentry="
               << secondVisible << "; nested pump processed it=" << nestedProcessed << "\n";
 }
