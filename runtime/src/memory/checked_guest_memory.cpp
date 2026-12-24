@@ -82,7 +82,11 @@ void CheckedGuestMemory::Map(const Region& region) {
     throw GuestMemoryFault(FaultKind::InvalidMapping, region.guest_base, 0,
                            "backing does not fit the host size type");
   }
-  backings_[region.backing].resize(static_cast<std::size_t>(backing_end), std::byte{0});
+  auto& backing = backings_[region.backing];
+  const auto required = static_cast<std::size_t>(backing_end);
+  if (backing.size() < required) {
+    backing.resize(required, std::byte{0});
+  }
   mappings_.push_back({region.guest_base, region.size, region.backing, region.backing_offset});
   std::sort(mappings_.begin(), mappings_.end(),
             [](const Mapping& left, const Mapping& right) {
@@ -153,11 +157,11 @@ bool CheckedGuestMemory::IntersectsExecutable(const std::uint32_t address,
 
 std::uint64_t CheckedGuestMemory::LoadUnsigned(const std::uint32_t address,
                                                const std::size_t width) const {
-  (void)CheckedEnd(address, width);
   if (width != 1 && width != 2 && width != 4 && width != 8) {
     throw std::invalid_argument("guest scalar width must be 1, 2, 4, or 8 bytes");
   }
   std::unique_lock lock{mutex_};
+  (void)CheckedEnd(address, width);
   if (const MmioRange* range = FindMmio(address, width); range != nullptr) {
     MmioRead read = range->read;
     lock.unlock();
@@ -178,7 +182,7 @@ std::uint64_t CheckedGuestMemory::LoadUnsigned(const std::uint32_t address,
                       FaultMessage("load", address, width, "crosses a mapping boundary"));
     }
     first = mapping;
-    const std::uint64_t offset = mapping->backing_offset + current - mapping->guest_base;
+    const std::uint64_t offset = mapping->backing_offset + (current - mapping->guest_base);
     value = (value << 8U) |
             std::to_integer<std::uint8_t>(backings_.at(mapping->backing).at(offset));
   }
@@ -198,11 +202,11 @@ std::int64_t CheckedGuestMemory::LoadSigned(const std::uint32_t address,
 
 void CheckedGuestMemory::Store(const std::uint32_t address, const std::size_t width,
                                const std::uint64_t value) {
-  (void)CheckedEnd(address, width);
   if (width != 1 && width != 2 && width != 4 && width != 8) {
     throw std::invalid_argument("guest scalar width must be 1, 2, 4, or 8 bytes");
   }
   std::unique_lock lock{mutex_};
+  (void)CheckedEnd(address, width);
   if (IntersectsExecutable(address, width)) {
     throw MakeFault(FaultKind::ExecutableWrite, address, width,
                     FaultMessage("store", address, width, "intersects executable range"));
@@ -232,7 +236,7 @@ void CheckedGuestMemory::Store(const std::uint32_t address, const std::size_t wi
   for (std::size_t index = 0; index < width; ++index) {
     const std::uint32_t current = address + static_cast<std::uint32_t>(index);
     const Mapping* mapping = FindMapping(current);
-    const std::uint64_t offset = mapping->backing_offset + current - mapping->guest_base;
+    const std::uint64_t offset = mapping->backing_offset + (current - mapping->guest_base);
     const unsigned shift = static_cast<unsigned>((width - 1U - index) * 8U);
     backings_.at(mapping->backing).at(offset) =
         static_cast<std::byte>((value >> shift) & 0xFFU);

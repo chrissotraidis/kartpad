@@ -16,6 +16,49 @@ internal object KartPadVulkanOptions {
     private val dawnCacheBases = listOf("dawn_cache.db", "dawn_cache_wiicompiled.db")
     private val shaderListBases = listOf("pipeline_cache.db", "pipeline_cache_wiicompiled.db")
     private val sqliteSuffixes = listOf("", "-wal", "-shm", "-journal")
+    private const val PENDING_CLEAR_VULKAN = "clear_vulkan_cache.pending"
+    private const val PENDING_CLEAR_ALL = "clear_all_caches.pending"
+
+    private data class CachedVideoConfig(
+        val path: String,
+        val lastModified: Long,
+        val length: Long,
+        val values: Map<String, String>,
+    )
+
+    @Volatile private var cachedVideoConfig: CachedVideoConfig? = null
+
+    private fun readVideoValues(file: File): Map<String, String> {
+        if (!file.isFile) return emptyMap()
+        val path = file.path
+        val mtime = file.lastModified()
+        val len = file.length()
+        val existing = cachedVideoConfig
+        if (existing != null && existing.path == path && existing.lastModified == mtime && existing.length == len) {
+            return existing.values
+        }
+        val lines = runCatching { file.readLines(Charsets.UTF_8) }.getOrNull() ?: return emptyMap()
+        var inVideo = false
+        val parsed = HashMap<String, String>()
+        for (line in lines) {
+            val trimmed = line.trim()
+            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+                inVideo = trimmed.equals("[video]", ignoreCase = true)
+                continue
+            }
+            if (!inVideo || trimmed.startsWith("#")) continue
+            val eq = trimmed.indexOf('=')
+            if (eq > 0) {
+                val k = trimmed.substring(0, eq).trim().lowercase(Locale.US)
+                val v = trimmed.substring(eq + 1).trim()
+                if (k.isNotEmpty() && !parsed.containsKey(k)) {
+                    parsed[k] = v
+                }
+            }
+        }
+        cachedVideoConfig = CachedVideoConfig(path, mtime, len, parsed)
+        return parsed
+    }
 
     data class CacheStats(
         val vulkanBytes: Long,
@@ -33,22 +76,13 @@ internal object KartPadVulkanOptions {
      * Only inspects keys inside `[video]` so identically named keys in other sections are ignored.
      */
     fun readVideoBool(filesDir: File, key: String, defaultValue: Boolean): Boolean {
-        val file = configFile(filesDir)
-        if (!file.isFile) return defaultValue
-        val lines = runCatching { file.readLines(Charsets.UTF_8) }.getOrNull() ?: return defaultValue
-        var inVideo = false
-        val keyRegex = Regex("""^\s*${Regex.escape(key)}\s*=\s*(true|false)\b""", RegexOption.IGNORE_CASE)
-        for (line in lines) {
-            val trimmed = line.trim()
-            if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
-                inVideo = trimmed.equals("[video]", ignoreCase = true)
-                continue
-            }
-            if (!inVideo || trimmed.startsWith("#")) continue
-            val match = keyRegex.find(line) ?: continue
-            return match.groupValues[1].equals("true", ignoreCase = true)
+        val raw = readVideoValues(configFile(filesDir))[key.lowercase(Locale.US)] ?: return defaultValue
+        val token = raw.takeWhile { !it.isWhitespace() && it != '#' }
+        return when {
+            token.equals("true", ignoreCase = true) -> true
+            token.equals("false", ignoreCase = true) -> false
+            else -> defaultValue
         }
-        return defaultValue
     }
 
     /**
@@ -65,6 +99,10 @@ internal object KartPadVulkanOptions {
 
     private fun writeVideoRaw(filesDir: File, key: String, rawValue: String): Boolean = runCatching {
         val file = configFile(filesDir)
+        val existingRaw = readVideoValues(file)[key.lowercase(Locale.US)]
+        if (existingRaw != null && existingRaw.equals(rawValue, ignoreCase = true)) {
+            return@runCatching
+        }
         file.parentFile?.mkdirs()
         val lines = if (file.isFile) file.readLines(Charsets.UTF_8).toMutableList() else mutableListOf()
         val entry = "$key = $rawValue"
@@ -88,6 +126,9 @@ internal object KartPadVulkanOptions {
             var replaced = false
             for (i in (videoStart + 1) until videoEnd) {
                 if (keyRegex.matches(lines[i])) {
+                    if (lines[i].trim() == entry) {
+                        return@runCatching
+                    }
                     lines[i] = entry
                     replaced = true
                     break
@@ -109,6 +150,7 @@ internal object KartPadVulkanOptions {
             output.write(text.toByteArray(Charsets.UTF_8))
             output.fd.sync()
             atomic.finishWrite(output)
+            cachedVideoConfig = null
         } catch (error: Throwable) {
             atomic.failWrite(output)
             throw error
@@ -185,6 +227,37 @@ internal object KartPadVulkanOptions {
         val legacyMarker = File(filesDir, "KartPad/precompile_batches.active")
         if (legacyMarker.isFile && legacyMarker.delete()) deleted += 1
         return deleted
+    }
+
+    /** Schedules Vulkan cache clearing on next cold launch before Dawn opens its SQLite WAL files. */
+    fun scheduleVulkanDriverCacheClear(cacheDir: File): Boolean = runCatching {
+        val dir = File(cacheDir, "KartPad").apply { mkdirs() }
+        File(dir, PENDING_CLEAR_VULKAN).writeText("1\n", Charsets.UTF_8)
+    }.isSuccess
+
+    /** Schedules clearing all shader caches on next cold launch before Aurora/Dawn open SQLite WAL files. */
+    fun scheduleAllShaderCachesClear(cacheDir: File): Boolean = runCatching {
+        val dir = File(cacheDir, "KartPad").apply { mkdirs() }
+        File(dir, PENDING_CLEAR_ALL).writeText("1\n", Charsets.UTF_8)
+    }.isSuccess
+
+    /** Applies any scheduled cache clear before native libraries initialize SQLite WAL connections. */
+    fun applyPendingCacheClear(cacheDir: File, filesDir: File): Int {
+        val dir = File(cacheDir, "KartPad")
+        val allMarker = File(dir, PENDING_CLEAR_ALL)
+        val vulkanMarker = File(dir, PENDING_CLEAR_VULKAN)
+        return when {
+            allMarker.isFile -> {
+                allMarker.delete()
+                vulkanMarker.delete()
+                clearAllShaderCaches(cacheDir, filesDir)
+            }
+            vulkanMarker.isFile -> {
+                vulkanMarker.delete()
+                clearVulkanDriverCache(cacheDir)
+            }
+            else -> 0
+        }
     }
 
     fun formatBytes(bytes: Long): String = when {

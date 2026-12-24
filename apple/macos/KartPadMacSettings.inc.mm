@@ -123,9 +123,13 @@ static void KPApplyMacSpeedSettings(bool thirtyFps, bool simplerKarts) {
 }
 - (void)settingChanged:(NSControl *)sender {
   NSString *key=sender.identifier;NSArray *parts=[key componentsSeparatedByString:@"."];
+  if(parts.count<2) return;
   std::string value;
   if([sender isKindOfClass:NSPopUpButton.class]) {
-    id selected=self.settingChoices[key][((NSPopUpButton *)sender).indexOfSelectedItem];
+    NSArray *choices=self.settingChoices[key];
+    NSInteger idx=((NSPopUpButton *)sender).indexOfSelectedItem;
+    if(idx<0 || (NSUInteger)idx>=choices.count) { [self refreshSettings]; return; }
+    id selected=choices[(NSUInteger)idx];
     value=[selected isKindOfClass:NSString.class] ? RuntimeConfigFile::FormatString([selected UTF8String]) : [[selected stringValue] UTF8String];
   } else if([sender isKindOfClass:NSSlider.class]) {
     std::ostringstream stream;stream<<sender.doubleValue/100.0;value=stream.str();
@@ -136,7 +140,10 @@ static void KPApplyMacSpeedSettings(bool thirtyFps, bool simplerKarts) {
     value=std::to_string(mask);
   }
   if([key isEqual:@"video.speed_preset"]) {
-    id selected=self.settingChoices[key][((NSPopUpButton *)sender).indexOfSelectedItem];
+    NSArray *choices=self.settingChoices[key];
+    NSInteger idx=((NSPopUpButton *)sender).indexOfSelectedItem;
+    if(idx<0 || (NSUInteger)idx>=choices.count) { [self refreshSettings]; return; }
+    id selected=choices[(NSUInteger)idx];
     if([selected isEqual:@"custom"]) { [self refreshSettings]; return; }
     bool thirty=[selected isEqual:@"smoothest"];
     bool simpler=[selected isEqual:@"smoothest"] || [selected isEqual:@"balanced"];
@@ -209,7 +216,8 @@ static void KPApplyMacSpeedSettings(bool thirtyFps, bool simplerKarts) {
 - (void)showSettings:(id)sender {
   (void)sender;
   if(!self.settingsPanel) {
-    CGFloat height=std::min<CGFloat>(810,NSScreen.mainScreen.visibleFrame.size.height-70);
+    CGFloat screenHeight=NSScreen.mainScreen ? NSScreen.mainScreen.visibleFrame.size.height : 880;
+    CGFloat height=std::clamp<CGFloat>(screenHeight-70,570,810);
     self.settingsPanel=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,820,height)
       styleMask:NSWindowStyleMaskTitled|NSWindowStyleMaskClosable|NSWindowStyleMaskResizable
       backing:NSBackingStoreBuffered defer:NO];

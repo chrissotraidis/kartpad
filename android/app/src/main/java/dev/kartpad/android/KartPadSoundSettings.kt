@@ -72,13 +72,57 @@ internal object KartPadSoundSettings {
     }
 
     private fun withAudioKey(config: String, key: String, value: String): String {
-        val line = Regex("(?m)^[\\t ]*#?[\\t ]*${Regex.escape(key)}[\\t ]*=.*$")
-        if (line.containsMatchIn(config)) return config.replace(line, "$key = $value")
-        val audio = Regex("(?m)^[\\t ]*\\[audio][\\t ]*$").find(config)
-        return if (audio != null) {
-            config.substring(0, audio.range.last + 1) + "\n$key = $value" + config.substring(audio.range.last + 1)
+        val normalized = config.replace("\r\n", "\n")
+        val lines = if (normalized.isEmpty()) mutableListOf() else normalized.split("\n").toMutableList()
+        val activeRegex = Regex("^[\\t ]*${Regex.escape(key)}[\\t ]*=.*$")
+        val commentedRegex = Regex("^[\\t ]*#[\\t ]*${Regex.escape(key)}[\\t ]*=.*$")
+        var audioHeader = -1
+        var audioEnd = lines.size
+        val activeIndices = mutableListOf<Int>()
+        var firstCommented = -1
+        for (i in lines.indices) {
+            val headerLine = lines[i].substringBefore('#').trim()
+            if (headerLine.startsWith("[") && !headerLine.startsWith("[[") && headerLine.endsWith("]")) {
+                val section = headerLine.substring(1, headerLine.length - 1).trim()
+                if (audioHeader >= 0) {
+                    audioEnd = i
+                    break
+                }
+                if (section == "audio") {
+                    audioHeader = i
+                }
+            } else if (audioHeader >= 0) {
+                if (activeRegex.matches(lines[i])) {
+                    activeIndices.add(i)
+                } else if (firstCommented < 0 && commentedRegex.matches(lines[i])) {
+                    firstCommented = i
+                }
+            }
+        }
+        if (activeIndices.isNotEmpty()) {
+            lines[activeIndices[0]] = "$key = $value"
+            for (extra in activeIndices.drop(1).asReversed()) {
+                lines.removeAt(extra)
+            }
+            return lines.joinToString("\n")
+        }
+        if (firstCommented >= 0) {
+            lines[firstCommented] = "$key = $value"
+            return lines.joinToString("\n")
+        }
+        if (audioHeader >= 0) {
+            var insertAt = audioEnd
+            while (insertAt > audioHeader + 1 && lines[insertAt - 1].isBlank()) {
+                insertAt -= 1
+            }
+            lines.add(insertAt, "$key = $value")
+            return lines.joinToString("\n")
+        }
+        val prefix = normalized.trimEnd()
+        return if (prefix.isEmpty()) {
+            "[audio]\n$key = $value\n"
         } else {
-            config.trimEnd() + "\n\n[audio]\n$key = $value\n"
+            "$prefix\n\n[audio]\n$key = $value\n"
         }
     }
 }

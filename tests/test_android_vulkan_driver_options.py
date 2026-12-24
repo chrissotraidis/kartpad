@@ -47,10 +47,15 @@ object SystemClock {
  fun elapsedRealtime(): Long = 0L
 }
 class Looper { companion object { fun getMainLooper(): Looper = Looper() } }
+open class HandlerThread(name: String) : Thread(name) {
+ val looper: Looper = Looper()
+ fun quitSafely(): Boolean = true
+}
 class Handler(val looper: Looper) {
  fun post(r: Runnable): Boolean = true
  fun postDelayed(r: Runnable, delayMs: Long): Boolean = true
  fun removeCallbacks(r: Runnable) {}
+ fun removeCallbacksAndMessages(token: Any?) {}
 }
 class PowerManager {
  fun interface OnThermalStatusChangedListener {

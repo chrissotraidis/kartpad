@@ -74,7 +74,7 @@ internal object KartPadRatingCompanion {
             if (pid == 0 && penalizedVr == 0) {
                 PendingRace(0, 0)
             } else {
-                require(usable(pid) && penalizedVr in 1..MAX_V2_RATING) {
+                require(usable(pid) && penalizedVr in 0..MAX_V2_RATING) {
                     "Invalid pending race rating entry."
                 }
                 PendingRace(pid, penalizedVr)
@@ -160,23 +160,24 @@ internal object KartPadRatingCompanion {
         require(selectedProfileIds.isNotEmpty() && selectedProfileIds.size <= 4 &&
             selectedProfileIds.all(::usable)) { "Select one to four valid save profiles." }
         val parsedSource = parse(source)
-        require(parsedSource.entries.keys.containsAll(selectedProfileIds)) {
-            "A selected profile has no source rating."
+        val matchedIds = selectedProfileIds.filter { it in parsedSource.entries }
+        require(matchedIds.isNotEmpty()) {
+            "None of the save's online profiles match a rating in RRRating.pul."
         }
         val parsedDestination = destination?.let(::parse)
         val merged = linkedMapOf<Int, Entry>()
         if (parsedDestination != null) {
             merged.putAll(parsedDestination.entries)
         }
-        val addedCount = selectedProfileIds.count { it !in merged }
+        val addedCount = matchedIds.count { it !in merged }
         require(merged.size + addedCount <= CAPACITY) { "The destination rating file is full." }
-        for (id in selectedProfileIds.sorted()) {
+        for (id in matchedIds.sorted()) {
             merged[id] = parsedSource.entries.getValue(id)
         }
         val destinationPending = parsedDestination?.pendingRace
         val preservedPending = when {
             destinationPending == null -> null
-            destinationPending.pid != 0 && destinationPending.pid in selectedProfileIds -> PendingRace(0, 0)
+            destinationPending.pid != 0 && destinationPending.pid in matchedIds -> PendingRace(0, 0)
             else -> destinationPending
         }
         return encodeV2(merged.values.toList(), preservedPending)

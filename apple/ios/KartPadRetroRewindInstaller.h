@@ -85,6 +85,10 @@ typedef void (^KartPadRetroRewindInstallProgress)(NSString *status,
 + (BOOL)disableCopyFilterEnabled;
 + (BOOL)setDisableCopyFilterEnabled:(BOOL)disabled error:(NSError **)error;
 + (NSDictionary *)shaderCacheStats;
++ (void)scheduleDriverShaderCacheClear;
++ (void)scheduleAllShaderCachesClear;
++ (nullable NSString *)pendingShaderCacheClearMode;
++ (NSUInteger)applyPendingShaderCacheClear;
 + (NSUInteger)clearDriverShaderCache;
 + (NSUInteger)clearAllShaderCaches;
 

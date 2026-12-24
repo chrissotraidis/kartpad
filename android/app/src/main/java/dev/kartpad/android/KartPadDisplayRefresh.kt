@@ -34,6 +34,12 @@ internal object KartPadDisplayRefresh {
     private var lastModeId: Int? = null
 
     @Volatile
+    private var lastModeHz: Int = 0
+
+    @Volatile
+    private var lastTargetFps: Int = 0
+
+    @Volatile
     private var lastSustained: Boolean? = null
 
     @Volatile
@@ -68,6 +74,8 @@ internal object KartPadDisplayRefresh {
         lastWindowIdentity = null
         lastDisplayKey = null
         lastModeId = null
+        lastModeHz = 0
+        lastTargetFps = 0
         lastSustained = null
         lastSustainedUnsupported = false
         lastSummary = "unapplied"
@@ -85,6 +93,8 @@ internal object KartPadDisplayRefresh {
             lastWindowIdentity = windowIdentity
             lastDisplayKey = null
             lastModeId = null
+            lastModeHz = 0
+            lastTargetFps = 0
             lastSustained = null
             lastSustainedUnsupported = false
         }
@@ -119,6 +129,8 @@ internal object KartPadDisplayRefresh {
                         window.attributes = attrs
                     }
                     lastModeId = 0
+                    lastModeHz = 0
+                    lastTargetFps = 0
                     lastDisplayKey = null
                 }
             }
@@ -126,6 +138,7 @@ internal object KartPadDisplayRefresh {
         } else {
             val target = targetFps(activeFrameInterpolationFps)
             var currentDisplayKey: String? = null
+            var reusedCachedMode = false
             val chosen = runCatching {
                 @Suppress("DEPRECATION")
                 val display = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -137,20 +150,31 @@ internal object KartPadDisplayRefresh {
                 // Foldable cover/inner panels can reuse numeric modeId=1 on different displays
                 // without recreating the Activity; include displayId + physical dimensions (#637).
                 currentDisplayKey = "${display.displayId}:${current.physicalWidth}x${current.physicalHeight}"
+                val cachedModeId = lastModeId
+                if (cachedModeId != null && cachedModeId != 0 &&
+                    lastDisplayKey == currentDisplayKey && lastTargetFps == target
+                ) {
+                    reusedCachedMode = true
+                    return@runCatching null
+                }
                 val supported = display.supportedModes.map {
                     ModeInfo(it.modeId, it.physicalWidth, it.physicalHeight, it.refreshRate)
                 }
                 pickMode(current.physicalWidth, current.physicalHeight, target, supported)
             }.getOrNull()
 
-            if (chosen != null) {
-                if (lastModeId != chosen.modeId || lastDisplayKey != currentDisplayKey) {
+            if (reusedCachedMode) {
+                "${lastModeHz}Hz(mode=${lastModeId})"
+            } else if (chosen != null) {
+                if (lastModeId != chosen.modeId || lastDisplayKey != currentDisplayKey || lastTargetFps != target) {
                     runCatching {
                         val attrs = window.attributes
                         attrs.preferredDisplayModeId = chosen.modeId
                         attrs.preferredRefreshRate = chosen.refreshRate
                         window.attributes = attrs
                         lastModeId = chosen.modeId
+                        lastModeHz = chosen.refreshRate.toInt()
+                        lastTargetFps = target
                         lastDisplayKey = currentDisplayKey
                         Log.i(TAG, "preferredDisplayModeId=${chosen.modeId} hz=${chosen.refreshRate} target=${target} display=$currentDisplayKey")
                     }.onFailure { error ->

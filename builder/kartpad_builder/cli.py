@@ -8,6 +8,7 @@ from pathlib import Path
 from . import __version__, game_data
 from .game_pack import build_android_pack, build_ios_pack
 from .bootstrap import prepare_dependencies
+from .packaging import PackageError
 from .pipeline import BuildError, build
 from .profiles import ProfileError, load_profiles, select_profile, sha256_file
 
@@ -119,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"SHA-256: {result.ipa_sha256}")
         print("Game-code redistribution rights are not cleared; GPL-covered software remains redistributable under GPLv3.")
         return 0
-    except (ProfileError, BuildError, OSError, json.JSONDecodeError) as exc:
+    except (ProfileError, BuildError, PackageError, OSError, json.JSONDecodeError) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 

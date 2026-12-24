@@ -74,10 +74,23 @@ def _clone_pinned(dependency: dict[str, Any], path: Path) -> None:
     # first breaks when upstream later turns a tracked folder into a submodule: WiiCompiled
     # 0.9.0 did that with aurora-main, and the pinned checkout then refused to overwrite it
     # (kartpad#509).
-    run(["git", "clone", "--no-checkout", dependency["repository"], str(path)])
-    run(["git", "-C", str(path), "checkout", "--detach", dependency["commit"]])
-    run(["git", "-C", str(path), "submodule", "update", "--init", "--recursive"])
-    run(["git", "-C", str(path), "remote", "set-url", "--push", "origin", "DISABLED"])
+    if path.exists() or path.is_symlink():
+        if not path.is_dir() or path.is_symlink() or any(path.iterdir()):
+            raise BuildError(f"refusing to replace existing path: {path}")
+    partial = path.with_name(f"{path.name}.partial.{os.getpid()}")
+    if partial.exists() or partial.is_symlink():
+        shutil.rmtree(partial) if partial.is_dir() and not partial.is_symlink() else partial.unlink()
+    try:
+        run(["git", "clone", "--no-checkout", dependency["repository"], str(partial)])
+        run(["git", "-C", str(partial), "checkout", "--detach", dependency["commit"]])
+        run(["git", "-C", str(partial), "submodule", "update", "--init", "--recursive"])
+        run(["git", "-C", str(partial), "remote", "set-url", "--push", "origin", "DISABLED"])
+        if path.is_dir() and not path.is_symlink() and not any(path.iterdir()):
+            path.rmdir()
+        os.replace(partial, path)
+    finally:
+        if partial.exists() or partial.is_symlink():
+            shutil.rmtree(partial, ignore_errors=True) if partial.is_dir() and not partial.is_symlink() else partial.unlink(missing_ok=True)
 
 
 def _prepare_runtime_sources(repo: Path, dependency: dict[str, Any], install: bool) -> None:
@@ -113,21 +126,39 @@ def _prepare_gitlinks(repo: Path, relatives: list[str], install: bool) -> None:
 
 
 def _download(url: str, expected_sha256: str, output: Path) -> None:
+    import http.client
+
     output.parent.mkdir(parents=True, exist_ok=True)
-    partial = output.with_name(output.name + ".partial")
+    partial = output.with_name(f"{output.name}.partial.{os.getpid()}")
 
     def attempt() -> None:
         digest = hashlib.sha256()
+        total = 0
         try:
-            with urllib.request.urlopen(url, timeout=net.TIMEOUT) as response, partial.open("wb") as handle:
+            if partial.exists() or partial.is_symlink():
+                partial.unlink()
+            with urllib.request.urlopen(url, timeout=net.TIMEOUT) as response, partial.open("xb") as handle:
+                content_length: int | None = None
+                headers = getattr(response, "headers", None)
+                if headers is not None:
+                    raw_length = headers.get("Content-Length")
+                    if isinstance(raw_length, str) and raw_length.strip().isdigit():
+                        content_length = int(raw_length.strip())
                 while chunk := response.read(1024 * 1024):
+                    total += len(chunk)
                     digest.update(chunk)
                     handle.write(chunk)
+                remaining = getattr(response, "length", None)
+                if (isinstance(remaining, int) and remaining > 0) or (
+                    content_length is not None and total < content_length
+                ):
+                    short_by = remaining if (isinstance(remaining, int) and remaining > 0) else (content_length - total)
+                    raise http.client.IncompleteRead(b"", short_by)
             if digest.hexdigest() != expected_sha256:
                 raise BuildError(f"downloaded artifact hash mismatch: {output.name}")
             os.replace(partial, output)
         finally:
-            if partial.exists():
+            if partial.exists() or partial.is_symlink():
                 partial.unlink()
 
     net.retrying(url, output.name, attempt)
@@ -195,8 +226,12 @@ def prepare_dependencies(repo: Path, profile: Profile, install: bool, target: st
     # The Mac app build (scripts/prepare-g7-game-runtime.sh) reads this archive
     # but nothing fetched it, so fresh clones could not build the Mac app.
     mac_output = repo / "build/dependency-cache" / f"dawn-darwin-arm64-{dawn['version']}.tar.gz"
-    if install and (not mac_output.is_file()
-                    or hashlib.sha256(mac_output.read_bytes()).hexdigest() != dawn["darwinArm64Sha256"]):
+    if (install or target == "macos") and (
+        not mac_output.is_file()
+        or hashlib.sha256(mac_output.read_bytes()).hexdigest() != dawn["darwinArm64Sha256"]
+    ):
+        if not install:
+            raise BuildError("missing pinned macOS Dawn archive; run ./scripts/build-user-ipa.sh bootstrap")
         mac_url = f"{dawn['repository']}/releases/download/{dawn['version']}/{dawn['darwinArm64Artifact']}"
         _download(mac_url, dawn["darwinArm64Sha256"], mac_output)
     if "retroRewind" in profile.data:

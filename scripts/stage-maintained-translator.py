@@ -41,13 +41,16 @@ def _sync(source: Path, destination: Path) -> None:
                 shutil.rmtree(target) if target.is_dir() and not target.is_symlink() else target.unlink()
             target.symlink_to(entry.readlink())
         elif entry.is_dir():
-            if target.exists() and not target.is_dir():
+            if target.is_symlink() or (target.exists() and not target.is_dir()):
                 target.unlink()
             _sync(entry, target)
-        elif not target.is_file() or not filecmp.cmp(entry, target, shallow=False):
-            if target.is_dir():
-                shutil.rmtree(target)
-            shutil.copy2(entry, target)
+        else:
+            if target.is_symlink():
+                target.unlink()
+            if not target.is_file() or not filecmp.cmp(entry, target, shallow=False):
+                if target.is_dir() and not target.is_symlink():
+                    shutil.rmtree(target)
+                shutil.copy2(entry, target)
 
 
 def stage(repo: Path, destination: Path) -> None:

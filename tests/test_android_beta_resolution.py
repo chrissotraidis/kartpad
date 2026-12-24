@@ -50,7 +50,7 @@ struct Logger { template<class... T> void info(T...) {} } Log;
 int window;
 void* g_window=&window;
 void* g_renderer=nullptr;
-float g_frameBufferScale=1;
+std::atomic<float> g_frameBufferScale{1.f};
 std::atomic_bool g_nativeResizePending=false, g_pendingSurfaceRefresh=false;
 std::mutex g_pendingSurfaceMutex;
 std::optional<AuroraWindowSize> g_pendingSwapchainSize;
@@ -65,8 +65,9 @@ void push_future_resize_event() { ++queued; }
 // SDL/native dimensions stay constant; only the requested render size changes.
 AuroraWindowSize get_window_size() {
     auto size=g_windowSize;
-    size.fb_width=uint32_t(640*g_frameBufferScale);
-    size.fb_height=uint32_t(480*g_frameBufferScale);
+    const float fbScale=g_frameBufferScale.load(std::memory_order_acquire);
+    size.fb_width=uint32_t(640*fbScale);
+    size.fb_height=uint32_t(480*fbScale);
     return size;
 }
 namespace webgpu {

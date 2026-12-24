@@ -178,13 +178,29 @@ GuestScheduler::RunResult GuestScheduler::RunOne() {
     selected->snapshot.state = ThreadState::Running;
   }
 
+  GuestCpuContext working_context{};
+  {
+    std::scoped_lock lock{mutex_};
+    working_context = selected->snapshot.context;
+  }
+
   // Guest/translated code runs with no scheduler lock held.
-  const StepAction action = selected->step(selected->snapshot.context);
+  StepAction action{};
+  try {
+    action = selected->step(working_context);
+  } catch (...) {
+    std::scoped_lock lock{mutex_};
+    selected->snapshot.context = working_context;
+    selected->snapshot.state = ThreadState::Cancelled;
+    WakeJoiners(selected->snapshot.id);
+    throw;
+  }
   RetraceCallback retrace;
   std::uint64_t retrace_index = 0;
   bool shutdown_during_step = false;
   {
     std::unique_lock lock{mutex_};
+    selected->snapshot.context = working_context;
     ++operations_;
     ++tick_;
     if (shutdown_) {

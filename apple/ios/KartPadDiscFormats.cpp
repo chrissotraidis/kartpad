@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <utility>
 #include <vector>
@@ -56,28 +57,46 @@ bool IsValidTMDSize(size_t size) {
 TMDReader::TMDReader(std::vector<u8> bytes)
     : SignedBlobReader(std::move(bytes)) {}
 
+namespace {
+bool HasBytesAt(const std::vector<u8>& bytes, size_t offset, size_t count) {
+  return offset <= bytes.size() && count <= bytes.size() - offset;
+}
+}  // namespace
+
 u16 TMDReader::GetBootIndex() const {
-  return Common::swap16(m_bytes.data() + offsetof(TMDHeader, boot_index));
+  return HasBytesAt(m_bytes, offsetof(TMDHeader, boot_index), sizeof(u16))
+             ? Common::swap16(m_bytes.data() + offsetof(TMDHeader, boot_index))
+             : 0;
 }
 
 u64 TMDReader::GetIOSId() const {
-  return Common::swap64(m_bytes.data() + offsetof(TMDHeader, ios_id));
+  return HasBytesAt(m_bytes, offsetof(TMDHeader, ios_id), sizeof(u64))
+             ? Common::swap64(m_bytes.data() + offsetof(TMDHeader, ios_id))
+             : 0;
 }
 
 u64 TMDReader::GetTitleId() const {
-  return Common::swap64(m_bytes.data() + offsetof(TMDHeader, title_id));
+  return HasBytesAt(m_bytes, offsetof(TMDHeader, title_id), sizeof(u64))
+             ? Common::swap64(m_bytes.data() + offsetof(TMDHeader, title_id))
+             : 0;
 }
 
 u32 TMDReader::GetTitleFlags() const {
-  return Common::swap32(m_bytes.data() + offsetof(TMDHeader, title_flags));
+  return HasBytesAt(m_bytes, offsetof(TMDHeader, title_flags), sizeof(u32))
+             ? Common::swap32(m_bytes.data() + offsetof(TMDHeader, title_flags))
+             : 0;
 }
 
 u16 TMDReader::GetTitleVersion() const {
-  return Common::swap16(m_bytes.data() + offsetof(TMDHeader, title_version));
+  return HasBytesAt(m_bytes, offsetof(TMDHeader, title_version), sizeof(u16))
+             ? Common::swap16(m_bytes.data() + offsetof(TMDHeader, title_version))
+             : 0;
 }
 
 u16 TMDReader::GetGroupId() const {
-  return Common::swap16(m_bytes.data() + offsetof(TMDHeader, group_id));
+  return HasBytesAt(m_bytes, offsetof(TMDHeader, group_id), sizeof(u16))
+             ? Common::swap16(m_bytes.data() + offsetof(TMDHeader, group_id))
+             : 0;
 }
 
 DiscIO::Region TMDReader::GetRegion() const {
@@ -85,7 +104,9 @@ DiscIO::Region TMDReader::GetRegion() const {
 }
 
 u16 TMDReader::GetNumContents() const {
-  return Common::swap16(m_bytes.data() + offsetof(TMDHeader, num_contents));
+  return HasBytesAt(m_bytes, offsetof(TMDHeader, num_contents), sizeof(u16))
+             ? Common::swap16(m_bytes.data() + offsetof(TMDHeader, num_contents))
+             : 0;
 }
 
 bool TMDReader::IsValid() const {
@@ -127,13 +148,19 @@ bool TicketReader::IsV1Ticket() const { return GetVersion() == 1; }
 u32 TicketReader::GetTicketSize() const {
   if (!IsV1Ticket()) return sizeof(Ticket);
   const size_t offset = sizeof(Ticket) + offsetof(V1TicketHeader, v1_ticket_size);
-  if (m_bytes.size() < offset + sizeof(u32)) return 0;
-  return Common::swap32(m_bytes.data() + offset) + sizeof(Ticket);
+  if (!HasBytesAt(m_bytes, offset, sizeof(u32))) return 0;
+  const uint64_t total =
+      static_cast<uint64_t>(Common::swap32(m_bytes.data() + offset)) + sizeof(Ticket);
+  if (total > std::numeric_limits<u32>::max() || total < sizeof(Ticket) + sizeof(V1TicketHeader)) {
+    return 0;
+  }
+  return static_cast<u32>(total);
 }
 
 size_t TicketReader::GetNumberOfTickets() const {
   const u32 size = GetTicketSize();
-  return IsV1Ticket() ? 1 : (size == 0 ? 0 : m_bytes.size() / size);
+  if (size == 0) return 0;
+  return IsV1Ticket() ? (m_bytes.size() == size ? 1 : 0) : m_bytes.size() / size;
 }
 
 bool TicketReader::IsValid() const {
@@ -144,17 +171,25 @@ bool TicketReader::IsValid() const {
 }
 
 u64 TicketReader::GetTitleId() const {
-  return Common::swap64(m_bytes.data() + offsetof(Ticket, title_id));
+  return HasBytesAt(m_bytes, offsetof(Ticket, title_id), sizeof(u64))
+             ? Common::swap64(m_bytes.data() + offsetof(Ticket, title_id))
+             : 0;
 }
 
 u8 TicketReader::GetCommonKeyIndex() const {
-  return m_bytes[offsetof(Ticket, common_key_index)];
+  return HasBytesAt(m_bytes, offsetof(Ticket, common_key_index), sizeof(u8))
+             ? m_bytes[offsetof(Ticket, common_key_index)]
+             : 0xff;
 }
 
 std::array<u8, 16> TicketReader::GetTitleKey() const {
   // Only the retail common key (index 0) is supported; KartPad accepts PAL
   // RMCP01 discs only.
-  if (!g_hasUserCommonKey || GetCommonKeyIndex() != 0) return {};
+  if (!g_hasUserCommonKey || GetCommonKeyIndex() != 0 ||
+      !HasBytesAt(m_bytes, offsetof(Ticket, title_id), sizeof(Ticket::title_id)) ||
+      !HasBytesAt(m_bytes, offsetof(Ticket, title_key), 16)) {
+    return {};
+  }
   const std::array<u8, 16>& commonKey = g_userCommonKey;
   std::array<u8, 16> iv{};
   std::copy_n(m_bytes.data() + offsetof(Ticket, title_id), sizeof(Ticket::title_id),

@@ -103,7 +103,7 @@ struct AndroidMbedTlsSession::Impl {
   }
 
   ~Impl() {
-    if (ssl_ready) {
+    if (ssl_ready && handshaked && socket >= 0) {
       (void)mbedtls_ssl_close_notify(&ssl);
     }
     mbedtls_ssl_free(&ssl);
@@ -132,17 +132,17 @@ struct AndroidMbedTlsSession::Impl {
     }
 
     const std::uint32_t verify = mbedtls_ssl_get_verify_result(&ssl);
-    if ((verify & MBEDTLS_X509_BADCERT_CN_MISMATCH) != 0) {
-      return Code(AndroidTlsResult::kCommonName);
-    }
-    if ((verify & (MBEDTLS_X509_BADCERT_EXPIRED |
-                   MBEDTLS_X509_BADCERT_FUTURE)) != 0) {
-      return Code(AndroidTlsResult::kDate);
-    }
-    if ((verify & MBEDTLS_X509_BADCERT_NOT_TRUSTED) != 0) {
-      return Code(AndroidTlsResult::kRootCa);
-    }
-    if (verify != 0) {
+    if (verify != 0 && verify != 0xFFFFFFFFu) {
+      if ((verify & MBEDTLS_X509_BADCERT_CN_MISMATCH) != 0) {
+        return Code(AndroidTlsResult::kCommonName);
+      }
+      if ((verify & (MBEDTLS_X509_BADCERT_EXPIRED |
+                     MBEDTLS_X509_BADCERT_FUTURE)) != 0) {
+        return Code(AndroidTlsResult::kDate);
+      }
+      if ((verify & MBEDTLS_X509_BADCERT_NOT_TRUSTED) != 0) {
+        return Code(AndroidTlsResult::kRootCa);
+      }
       return Code(AndroidTlsResult::kChain);
     }
     (void)writing;
@@ -216,8 +216,18 @@ std::int32_t AndroidMbedTlsSession::SetBuiltinRootCaFile(
 
   mbedtls_x509_crt_free(&impl_->roots);
   mbedtls_x509_crt_init(&impl_->roots);
-  if (mbedtls_x509_crt_parse(&impl_->roots, certificate.data(),
-                             certificate.size()) != 0) {
+  std::vector<std::uint8_t> pem = certificate;
+  if (pem.empty() || pem.back() != 0) {
+    pem.push_back(0);
+  }
+  const bool is_pem =
+      std::strstr(reinterpret_cast<const char*>(pem.data()),
+                  "-----BEGIN CERTIFICATE-----") != nullptr;
+  const int parsed = is_pem
+      ? mbedtls_x509_crt_parse(&impl_->roots, pem.data(), pem.size())
+      : mbedtls_x509_crt_parse_der(&impl_->roots, certificate.data(),
+                                   certificate.size());
+  if (parsed != 0) {
     return Code(AndroidTlsResult::kServerCertificate);
   }
   mbedtls_ssl_conf_ca_chain(&impl_->config, &impl_->roots, nullptr);
@@ -233,15 +243,17 @@ std::int32_t AndroidMbedTlsSession::AttachSocket(int native_socket) {
   if (setup != 0) {
     return impl_->Classify(setup, false);
   }
-  impl_->ssl_ready = true;
   const int hostname = mbedtls_ssl_set_hostname(&impl_->ssl,
                                                 impl_->hostname.c_str());
   if (hostname != 0) {
+    mbedtls_ssl_free(&impl_->ssl);
+    mbedtls_ssl_init(&impl_->ssl);
     return impl_->Classify(hostname, false);
   }
   impl_->socket = native_socket;
   mbedtls_ssl_set_bio(&impl_->ssl, &impl_->socket, SocketSend, SocketReceive,
                       nullptr);
+  impl_->ssl_ready = true;
   return Code(AndroidTlsResult::kSuccess);
 }
 
@@ -268,6 +280,9 @@ std::int32_t AndroidMbedTlsSession::Read(std::uint8_t* data, std::size_t size) {
   const int result = mbedtls_ssl_read(
       &impl_->ssl, data, std::min<std::size_t>(size, INT_MAX));
   impl_->last_native_error = result;
+  if (result == 0) {
+    return Code(AndroidTlsResult::kClosed);
+  }
   return impl_->Classify(result, false);
 }
 
@@ -286,6 +301,10 @@ std::int32_t AndroidMbedTlsSession::Write(const std::uint8_t* data,
       total_written += static_cast<std::size_t>(result);
       continue;
     }
+    if (result == 0) {
+      return total_written > 0 ? static_cast<std::int32_t>(total_written)
+                               : Code(AndroidTlsResult::kClosed);
+    }
     if (total_written > 0 &&
         (result == MBEDTLS_ERR_SSL_WANT_WRITE ||
          result == MBEDTLS_ERR_SSL_WANT_READ)) {
@@ -302,7 +321,13 @@ int AndroidMbedTlsSession::LastNativeError() const {
 
 void AndroidMbedTlsSession::Close() {
   if (impl_->ssl_ready) {
-    (void)mbedtls_ssl_close_notify(&impl_->ssl);
+    if (impl_->handshaked && impl_->socket >= 0) {
+      (void)mbedtls_ssl_close_notify(&impl_->ssl);
+    }
+    mbedtls_ssl_free(&impl_->ssl);
+    mbedtls_ssl_init(&impl_->ssl);
+    impl_->handshaked = false;
+    impl_->socket = -1;
     impl_->ssl_ready = false;
   }
 }

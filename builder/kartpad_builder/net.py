@@ -20,8 +20,8 @@ T = TypeVar("T")
 ATTEMPTS = 4
 # Seconds without any data before a request counts as stalled.
 TIMEOUT = 60
-TRANSIENT = (http.client.RemoteDisconnected, http.client.IncompleteRead, ConnectionError,
-             TimeoutError, socket.timeout, urllib.error.URLError, ssl.SSLCertVerificationError)
+TRANSIENT = (http.client.HTTPException, ConnectionError,
+             TimeoutError, socket.timeout, urllib.error.URLError, ssl.SSLError)
 
 
 def _reason(error: BaseException) -> str:

@@ -17,4 +17,8 @@ if [[ -e "${output}" || -L "${output}" || -e "${app}" || -L "${app}" ]]; then
 fi
 "${repo_root}/scripts/build-macos-app.sh" "${translation}" \
   "${work}/macos-source" "${work}/macos-build" "${app}" dual
-/usr/bin/ditto -c -k --keepParent "${app}" "${output}"
+partial="${output}.partial.$$"
+trap 'rm -f "${partial}"' EXIT
+rm -f "${partial}"
+/usr/bin/ditto -c -k --keepParent "${app}" "${partial}"
+mv -f "${partial}" "${output}"

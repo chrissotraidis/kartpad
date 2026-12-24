@@ -94,6 +94,11 @@ extern "C" void KartPadLoadCustomGpuDriver() {
     if (driverDir == nullptr || driverLib == nullptr) {
         return; // the phone's own driver
     }
+    if (std::strchr(driverLib, '/') != nullptr || std::strchr(driverLib, '\\') != nullptr ||
+        std::strcmp(driverLib, ".") == 0 || std::strcmp(driverLib, "..") == 0) {
+        Report("fallback", "invalid_driver_name", driverLib);
+        return;
+    }
     const std::string dir = WithSlash(driverDir);
     const char* hookEnv = Env("KARTPAD_GPU_HOOK_DIR");
     const std::string hookDir = hookEnv != nullptr ? WithSlash(hookEnv) : std::string();

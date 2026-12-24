@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import stat
 import sys
 from pathlib import Path
@@ -67,14 +68,25 @@ def stage(repo: Path, platform: str, destination: Path) -> str:
         raise ValueError(f"output already exists; choose a fresh path: {destination}")
     source, actual = source_checkout(repo, platform, initialize=True)
     files = maintained_files(source)
-    destination.mkdir(parents=True)
-    for name, original in files.items():
-        target = destination / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if original.is_symlink():
-            target.symlink_to(original.readlink())
-        else:
-            shutil.copy2(original, target)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    partial = destination.with_name(f"{destination.name}.partial.{os.getpid()}")
+    if partial.exists() or partial.is_symlink():
+        shutil.rmtree(partial) if partial.is_dir() and not partial.is_symlink() else partial.unlink()
+    try:
+        partial.mkdir(parents=True)
+        for name, original in files.items():
+            target = partial / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if original.is_symlink():
+                target.symlink_to(original.readlink())
+            else:
+                shutil.copy2(original, target)
+        if destination.exists() or destination.is_symlink():
+            raise ValueError(f"output already exists; choose a fresh path: {destination}")
+        os.replace(partial, destination)
+    finally:
+        if partial.exists() or partial.is_symlink():
+            shutil.rmtree(partial, ignore_errors=True) if partial.is_dir() and not partial.is_symlink() else partial.unlink(missing_ok=True)
     return actual
 
 

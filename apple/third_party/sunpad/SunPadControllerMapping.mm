@@ -1,6 +1,7 @@
 #import "SunPadControllerMapping.h"
 
 #include <initializer_list>
+#include <os/lock.h>
 
 static NSString *const SunPadControllerMappingDefaultsKey =
     @"SunPadControllerButtonMappingV2";
@@ -52,8 +53,13 @@ SunPadControllerButtonMapping SunPadDefaultControllerButtonMapping(void) {
 }
 
 BOOL SunPadControllerButtonMappingIsValid(SunPadControllerButtonMapping mapping) {
-    for (NSNumber *number in SunPadMappingValues(mapping)) {
-        const uint16_t value = number.unsignedShortValue;
+    const uint16_t values[11] = {
+        mapping.gameA, mapping.gameB, mapping.gameX, mapping.gameY,
+        mapping.gameZ, mapping.gameR, mapping.gameL,
+        mapping.gameUp, mapping.gameDown, mapping.gameLeft, mapping.gameRight,
+    };
+    for (size_t index = 0; index < 11; ++index) {
+        const uint16_t value = values[index];
         if (value == 0 || (value & ~0x0fffu) != 0) return NO;
     }
     return YES;
@@ -128,9 +134,11 @@ uint8_t SunPadControllerRightTriggerPressure(
         : triggerPressure;
 }
 
-@implementation SunPadControllerMappingStore
+static os_unfair_lock gSunPadMappingCacheLock = OS_UNFAIR_LOCK_INIT;
+static BOOL gSunPadMappingCacheValid = NO;
+static SunPadControllerButtonMapping gSunPadCachedMapping = {};
 
-+ (SunPadControllerButtonMapping)mapping {
+static SunPadControllerButtonMapping SunPadLoadMappingFromDefaults(void) {
     NSDictionary *saved = [[NSUserDefaults standardUserDefaults]
         dictionaryForKey:SunPadControllerMappingDefaultsKey];
     BOOL legacy = saved == nil;
@@ -150,6 +158,29 @@ uint8_t SunPadControllerRightTriggerPressure(
         ? mapping : SunPadDefaultControllerButtonMapping();
 }
 
+@implementation SunPadControllerMappingStore
+
++ (SunPadControllerButtonMapping)mapping {
+    os_unfair_lock_lock(&gSunPadMappingCacheLock);
+    if (gSunPadMappingCacheValid) {
+        const SunPadControllerButtonMapping cached = gSunPadCachedMapping;
+        os_unfair_lock_unlock(&gSunPadMappingCacheLock);
+        return cached;
+    }
+    os_unfair_lock_unlock(&gSunPadMappingCacheLock);
+
+    const SunPadControllerButtonMapping loaded = SunPadLoadMappingFromDefaults();
+
+    os_unfair_lock_lock(&gSunPadMappingCacheLock);
+    if (!gSunPadMappingCacheValid) {
+        gSunPadCachedMapping = loaded;
+        gSunPadMappingCacheValid = YES;
+    }
+    const SunPadControllerButtonMapping result = gSunPadCachedMapping;
+    os_unfair_lock_unlock(&gSunPadMappingCacheLock);
+    return result;
+}
+
 + (void)setMapping:(SunPadControllerButtonMapping)mapping {
     if (!SunPadControllerButtonMappingIsValid(mapping))
         mapping = SunPadDefaultControllerButtonMapping();
@@ -160,9 +191,16 @@ uint8_t SunPadControllerRightTriggerPressure(
         saved[keys[index]] = values[index];
     [[NSUserDefaults standardUserDefaults] setObject:saved
                                               forKey:SunPadControllerMappingDefaultsKey];
+    os_unfair_lock_lock(&gSunPadMappingCacheLock);
+    gSunPadCachedMapping = mapping;
+    gSunPadMappingCacheValid = YES;
+    os_unfair_lock_unlock(&gSunPadMappingCacheLock);
 }
 
 + (void)reset {
+    os_unfair_lock_lock(&gSunPadMappingCacheLock);
+    gSunPadMappingCacheValid = NO;
+    os_unfair_lock_unlock(&gSunPadMappingCacheLock);
     [self setMapping:SunPadDefaultControllerButtonMapping()];
 }
 

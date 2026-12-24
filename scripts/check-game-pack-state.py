@@ -59,7 +59,16 @@ def pack_symbols(nm, pack):
         record = json.loads(Path(pack).read_text())
         return set(record["data"]), list(record["undefined"])
     data = {name for name, kind in symbols(nm, pack, False).items() if kind in DATA_TYPES}
-    undefined = subprocess.run([nm, "-u", pack], check=True, capture_output=True, text=True).stdout.split()
+    out = subprocess.run([nm, "-u", pack], check=True, capture_output=True, text=True).stdout
+    undefined = []
+    for line in out.splitlines():
+        parts = line.split()
+        if not parts:
+            continue
+        if len(parts) >= 2 and len(parts[-2]) == 1:
+            undefined.append(parts[-1])
+        elif len(parts) == 1 and not parts[0].endswith(":"):
+            undefined.append(parts[0])
     return data, undefined
 
 
@@ -78,9 +87,21 @@ def main():
         Path(record).write_text(json.dumps({"data": sorted(pack_data), "undefined": sorted(undefined)}) + "\n")
     app_defined = set(symbols(nm, app, True)) | set(symbols(nm, app, False))
     cxxfilt = _demangler(nm)
-    demangle = (lambda names: subprocess.run(
-        [cxxfilt], input="\n".join(names), capture_output=True, text=True).stdout.split("\n")) \
-        if cxxfilt else list
+
+    def demangle(names):
+        if not names or not cxxfilt:
+            return list(names)
+        try:
+            run = subprocess.run(
+                [cxxfilt], input="\n".join(names) + "\n", capture_output=True, text=True, check=False
+            )
+        except OSError:
+            return list(names)
+        lines = run.stdout.splitlines()
+        if run.returncode != 0 or len(lines) != len(names):
+            return list(names)
+        return lines
+
     shared = sorted(pack_data & app_defined)
     bad = [readable for name, readable in zip(shared, demangle(shared))
            if not any(allowed in readable for allowed in ALLOWED)]

@@ -134,7 +134,7 @@ FileDescriptor OpenOrCreateDirectory(const int parent, const std::string& name) 
 
 FileDescriptor OpenParent(const int staging, const ArchiveMemberPath& path,
                           const std::size_t component_count) {
-  const int duplicate = dup(staging);
+  const int duplicate = fcntl(staging, F_DUPFD_CLOEXEC, 0);
   FileDescriptor current{duplicate};
   if (!current) return FileDescriptor{-1};
   for (std::size_t index = 0; index < component_count; ++index) {
@@ -190,16 +190,27 @@ ArchiveExtractResult ExtractArchive(
   }
 
   ArchiveScan scan{expected_root, maximum_entries, maximum_expanded_bytes};
+  constexpr std::size_t kMaxTotalArchiveEntries = 100000;
+  constexpr std::size_t kMaxArchivePathDepth = 64;
+  std::size_t total_entries = 0;
   int32_t status = mz_zip_reader_goto_first_entry(reader);
   while (status == MZ_OK && result.error == ArchiveExtractError::None) {
     if (IsCancelled(callbacks)) {
       result.error = ArchiveExtractError::Cancelled;
       break;
     }
+    if (++total_entries > kMaxTotalArchiveEntries) {
+      result.error = ArchiveExtractError::LimitExceeded;
+      break;
+    }
     mz_zip_file* info = nullptr;
     ArchiveMemberPath path;
     bool directory = false;
     if (!EntryInfo(reader, &info, &path, &directory, &result.error)) break;
+    if (path.components.size() > kMaxArchivePathDepth) {
+      result.error = ArchiveExtractError::MalformedArchive;
+      break;
+    }
     const auto observation = scan.Observe(
         path, info->uncompressed_size,
         mz_zip_attrib_is_symlink(info->external_fa, info->version_madeby) == MZ_OK,
@@ -209,6 +220,10 @@ ArchiveExtractResult ExtractArchive(
       break;
     }
     if (observation.selected && directory && info->uncompressed_size != 0) {
+      result.error = ArchiveExtractError::UnsupportedEntry;
+      break;
+    }
+    if (observation.selected && !directory && path.components.size() == 1) {
       result.error = ArchiveExtractError::UnsupportedEntry;
       break;
     }
@@ -223,8 +238,9 @@ ArchiveExtractResult ExtractArchive(
     result.error = ArchiveExtractError::MissingRoot;
   }
 
-  std::vector<std::uint8_t> buffer(kCopyBufferBytes);
+  std::vector<std::uint8_t> buffer;
   if (result.error == ArchiveExtractError::None) {
+    buffer.resize(kCopyBufferBytes);
     status = mz_zip_reader_goto_first_entry(reader);
   }
   while (status == MZ_OK && result.error == ArchiveExtractError::None) {

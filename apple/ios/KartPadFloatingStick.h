@@ -26,6 +26,7 @@
   UITouch *_ownedTouch;
   CGPoint _anchor;
   CGPoint _axis;
+  CGSize _lastLayoutSize;
 }
 @synthesize floatingEnabled = _floatingEnabled;
 
@@ -80,8 +81,12 @@
 
 - (void)layoutSubviews {
   [super layoutSubviews];
-  // Rotation/resizing must not carry an old steering value into a new surface.
-  if (_ownedTouch != nil) [self reset];
+  // Rotation/resizing must not carry an old steering value into a new surface,
+  // but routine overlay layout passes with unchanged bounds must not drop steering.
+  if (!CGSizeEqualToSize(self.bounds.size, _lastLayoutSize)) {
+    _lastLayoutSize = self.bounds.size;
+    if (_ownedTouch != nil) [self reset];
+  }
   [self refreshPresentation];
 }
 

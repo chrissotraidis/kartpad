@@ -11,7 +11,7 @@ import android.widget.Toast
 import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 import java.util.zip.ZipFile
 import java.util.zip.ZipInputStream
 import org.json.JSONArray
@@ -109,9 +109,16 @@ internal object KartPadGpuDriverSettings {
 
     private fun readDriver(dir: File): Driver? =
         runCatching {
-            val meta = JSONObject(File(dir, "meta.json").readText())
+            val metaFile = File(dir, "meta.json")
+            val metaBytes = metaFile.inputStream().use { it.readBytesBounded(MAX_META_BYTES) }
+            if (metaBytes.size > MAX_META_BYTES) return null
+            val meta = JSONObject(metaBytes.toString(Charsets.UTF_8))
             val library = meta.getString("libraryName")
-            if (library.contains('/') || !File(dir, library).isFile) return null
+            if (library.isBlank() || library == "." || library == ".." ||
+                '/' in library || '\\' in library || '\u0000' in library
+            ) return null
+            val libFile = File(dir, library)
+            if (!libFile.isFile || libFile.canonicalFile.parentFile != dir.canonicalFile) return null
             val details = listOf(meta.optString("driverVersion"), meta.optString("description"))
                 .filter { it.isNotBlank() }
                 .joinToString(" - ")
@@ -226,8 +233,15 @@ internal object KartPadGpuDriverSettings {
                 "If characters, tracks or the whole picture look wrong, or the game stops with a renderer error, " +
                 "use the phone's driver. You can change this anytime in ⋯ → Speed & Graphics → GPU Driver.")
             .setPositiveButton("Use Phone's Driver") { _, _ ->
-                if (!select(activity, null)) {
-                    Toast.makeText(activity, "The driver choice could not be saved.", Toast.LENGTH_LONG).show()
+                runDriverActionAsync(
+                    activity = activity,
+                    title = "GPU Driver",
+                    message = "Switching to Phone's Driver…",
+                    work = { select(activity, null) },
+                ) { ok ->
+                    if (!ok) {
+                        Toast.makeText(activity, "The driver choice could not be saved.", Toast.LENGTH_LONG).show()
+                    }
                 }
             }
             .setNegativeButton("Keep ${driver.name}", null)
@@ -247,18 +261,48 @@ internal object KartPadGpuDriverSettings {
             markRunsNowNoticeShown(context)
             // Dawn's saved Vulkan pipeline data belongs to the previous driver. Drivers should
             // reject another driver's data, but old Adreno drivers are the ones this is for.
-            // The engine's own list of shaders (pipeline_cache.db) is driver-independent and stays.
-            val cache = File(context.cacheDir, "KartPad")
-            for (base in listOf("dawn_cache.db", "dawn_cache_wiicompiled.db")) {
-                for (suffix in listOf("", "-wal", "-shm")) File(cache, base + suffix).delete()
+            // Defer deletion when running inside the live game process so we never unlink SQLite
+            // WAL/SHM files underneath open Dawn connections.
+            if (context is KartPadActivity) {
+                KartPadVulkanOptions.scheduleVulkanDriverCacheClear(context.cacheDir)
+            } else {
+                KartPadVulkanOptions.clearVulkanDriverCache(context.cacheDir)
             }
         }.isSuccess
 
+    private fun runDriverActionAsync(
+        activity: Activity,
+        title: String,
+        message: String,
+        work: () -> Boolean,
+        onComplete: (Boolean) -> Unit,
+    ) {
+        val progress = AlertDialog.Builder(activity)
+            .setTitle(title)
+            .setMessage(message)
+            .setCancelable(false)
+            .show()
+        Thread {
+            val ok = runCatching { work() }.getOrDefault(false)
+            activity.runOnUiThread {
+                runCatching { progress.dismiss() }
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                onComplete(ok)
+            }
+        }.apply {
+            isDaemon = true
+            name = "KartPadGpuDriverAction"
+            start()
+        }
+    }
+
     /** Deletes an installed custom driver directory. Reverts to Phone's Driver if it was selected. */
     fun removeDriver(context: Context, folderName: String): Boolean = runCatching {
-        require(folderName.isNotBlank() && folderName != "hooks" && !folderName.contains('/'))
-        val target = File(driversDir(context), folderName)
+        require(KartPadGpuDriverCatalog.isSafeFolderName(folderName))
+        val root = driversDir(context).canonicalFile
+        val target = File(root, folderName)
         if (!target.exists()) return@runCatching false
+        require(target.canonicalFile.parentFile == root)
         val wasSelected = readSelectedFolder(context) == folderName
         if (wasSelected) {
             check(select(context, null))
@@ -297,11 +341,18 @@ internal object KartPadGpuDriverSettings {
             .setPositiveButton("Save") { _, _ ->
                 val driver = drivers.getOrNull(choice - 1)
                 if (driver?.dir == current?.dir) return@setPositiveButton
-                if (!select(activity, driver)) {
-                    Toast.makeText(activity, "The driver choice could not be saved.", Toast.LENGTH_LONG).show()
-                    return@setPositiveButton
+                runDriverActionAsync(
+                    activity = activity,
+                    title = "GPU Driver",
+                    message = if (driver != null) "Applying ${driver.name}…" else "Switching to Phone's Driver…",
+                    work = { select(activity, driver) },
+                ) { ok ->
+                    if (!ok) {
+                        Toast.makeText(activity, "The driver choice could not be saved.", Toast.LENGTH_LONG).show()
+                        return@runDriverActionAsync
+                    }
+                    onChanged()
                 }
-                onChanged()
             }
             .show()
     }
@@ -321,14 +372,41 @@ internal object KartPadGpuDriverSettings {
                     "Install from a .zip File…" -> pickZip(activity)
                     "Remove an Installed Driver…" -> showRemoveDriver(activity, onChanged)
                     "Clear Vulkan Driver Cache" -> {
-                        val cleared = KartPadVulkanOptions.clearVulkanDriverCache(activity.cacheDir)
-                        val message = if (cleared > 0) {
-                            "Cleared Vulkan driver cache ($cleared files). KartPad will rebuild pipelines cleanly on next start."
+                        if (activity is KartPadActivity) {
+                            KartPadVulkanOptions.scheduleVulkanDriverCacheClear(activity.cacheDir)
+                            Toast.makeText(
+                                activity,
+                                "Vulkan driver cache will clear on next restart so pipelines rebuild cleanly.",
+                                Toast.LENGTH_LONG,
+                            ).show()
+                            show(activity, onChanged)
                         } else {
-                            "Vulkan driver cache is already empty."
+                            val progress = AlertDialog.Builder(activity)
+                                .setTitle("Vulkan Driver Cache")
+                                .setMessage("Clearing cached shader pipelines…")
+                                .setCancelable(false)
+                                .show()
+                            Thread {
+                                val cleared = runCatching {
+                                    KartPadVulkanOptions.clearVulkanDriverCache(activity.cacheDir)
+                                }.getOrDefault(0)
+                                activity.runOnUiThread {
+                                    runCatching { progress.dismiss() }
+                                    if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+                                    val message = if (cleared > 0) {
+                                        "Cleared Vulkan driver cache ($cleared files). KartPad will rebuild pipelines cleanly on next start."
+                                    } else {
+                                        "Vulkan driver cache is already empty."
+                                    }
+                                    Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
+                                    show(activity, onChanged)
+                                }
+                            }.apply {
+                                isDaemon = true
+                                name = "KartPadClearVulkanCache"
+                                start()
+                            }
                         }
-                        Toast.makeText(activity, message, Toast.LENGTH_LONG).show()
-                        show(activity, onChanged)
                     }
                 }
             }
@@ -360,11 +438,18 @@ internal object KartPadGpuDriverSettings {
                         "Remove ${driver.name} from KartPad's installed drivers?"
                     })
                     .setPositiveButton("Remove") { _, _ ->
-                        if (removeDriver(activity, driver.dir.name)) {
-                            Toast.makeText(activity, "Removed ${driver.name}.", Toast.LENGTH_SHORT).show()
-                            if (wasActive) onChanged() else show(activity, onChanged)
-                        } else {
-                            Toast.makeText(activity, "Could not remove ${driver.name}.", Toast.LENGTH_LONG).show()
+                        runDriverActionAsync(
+                            activity = activity,
+                            title = "Removing Driver",
+                            message = "Removing ${driver.name}…",
+                            work = { removeDriver(activity, driver.dir.name) },
+                        ) { ok ->
+                            if (ok) {
+                                Toast.makeText(activity, "Removed ${driver.name}.", Toast.LENGTH_SHORT).show()
+                                if (wasActive) onChanged() else show(activity, onChanged)
+                            } else {
+                                Toast.makeText(activity, "Could not remove ${driver.name}.", Toast.LENGTH_LONG).show()
+                            }
                         }
                     }
                     .setNegativeButton("Cancel") { _, _ -> showRemoveDriver(activity, onChanged) }
@@ -422,8 +507,12 @@ internal object KartPadGpuDriverSettings {
         source: KartPadGpuDriverCatalog.SourceSpec,
         gpu: KartPadPhoneAdvice.Gpu?,
     ): List<Download> {
-        val releases = JSONArray(httpGet("https://api.github.com/repos/${source.repository}/releases?per_page=8")
-            .bufferedReader().use { it.readText() })
+        val bodyBytes = httpGet("https://api.github.com/repos/${source.repository}/releases?per_page=8") { input ->
+            val bytes = input.readBytesBounded(MAX_JSON_BYTES)
+            if (bytes.size > MAX_JSON_BYTES) error("The driver list response is larger than expected.")
+            bytes
+        }
+        val releases = JSONArray(bodyBytes.toString(Charsets.UTF_8))
         val assets = mutableListOf<KartPadGpuDriverCatalog.ReleaseAsset>()
         for (i in 0 until releases.length()) {
             val release = releases.getJSONObject(i)
@@ -435,7 +524,9 @@ internal object KartPadGpuDriverSettings {
                 val asset = list.getJSONObject(j)
                 val name = asset.optString("name")
                 val url = asset.optString("browser_download_url")
-                if (!name.endsWith(".zip", ignoreCase = true) || !url.startsWith("https://")) continue
+                if (!name.endsWith(".zip", ignoreCase = true) ||
+                    !KartPadGpuDriverCatalog.isAllowedDownloadUrl(url)
+                ) continue
                 if (asset.optLong("size") > MAX_PACKAGE_BYTES) continue
                 assets += KartPadGpuDriverCatalog.ReleaseAsset(name, title, date, url)
             }
@@ -448,7 +539,7 @@ internal object KartPadGpuDriverSettings {
         val waiting = AlertDialog.Builder(activity).setTitle("Downloading Driver")
             .setMessage(item.label.substringBefore('\n')).setCancelable(false).show()
         Thread {
-            val result = runCatching { httpGet(item.url).use { install(activity, it) } }
+            val result = runCatching { httpGet(item.url) { install(activity, it) } }
             activity.runOnUiThread {
                 runCatching { waiting.dismiss() }
                 if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
@@ -470,28 +561,60 @@ internal object KartPadGpuDriverSettings {
             .setMessage("${driver.name} is ready. Switch to it now?\n\n" +
                 "KartPad clears Dawn's previous Vulkan cache automatically and reverts to the phone's driver if a new driver fails to start.")
             .setPositiveButton("Use ${driver.name}") { _, _ ->
-                if (!select(activity, driver)) {
-                    Toast.makeText(activity, "The driver choice could not be saved.", Toast.LENGTH_LONG).show()
-                } else {
-                    onChanged()
+                runDriverActionAsync(
+                    activity = activity,
+                    title = "GPU Driver",
+                    message = "Applying ${driver.name}…",
+                    work = { select(activity, driver) },
+                ) { ok ->
+                    if (!ok) {
+                        Toast.makeText(activity, "The driver choice could not be saved.", Toast.LENGTH_LONG).show()
+                    } else {
+                        onChanged()
+                    }
                 }
             }
             .setNegativeButton("Choose Later") { _, _ -> show(activity, onChanged) }
             .show()
     }
 
-    private fun httpGet(url: String): InputStream {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        connection.connectTimeout = 15_000
-        connection.readTimeout = 30_000
-        connection.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream")
-        connection.setRequestProperty("User-Agent", "KartPad/${BuildConfig.VERSION_NAME}")
-        if (connection.responseCode !in 200..299) {
-            val code = connection.responseCode
-            connection.disconnect()
-            error("The download failed (HTTP $code).")
+    private fun <T> httpGet(url: String, read: (InputStream) -> T): T {
+        var currentUri = URI(url)
+        var redirects = 0
+        while (true) {
+            check(KartPadGpuDriverCatalog.isAllowedDownloadUri(currentUri)) {
+                "Unexpected driver download address."
+            }
+            val connection = currentUri.toURL().openConnection() as HttpURLConnection
+            try {
+                connection.instanceFollowRedirects = false
+                connection.connectTimeout = 15_000
+                connection.readTimeout = 30_000
+                connection.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream")
+                connection.setRequestProperty("User-Agent", "KartPad/${BuildConfig.VERSION_NAME}")
+                val code = connection.responseCode
+                if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                    code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                    code == HttpURLConnection.HTTP_SEE_OTHER ||
+                    code == 307 || code == 308
+                ) {
+                    val location = connection.getHeaderField("Location")
+                        ?: error("The download redirect had no destination.")
+                    redirects += 1
+                    check(redirects <= MAX_REDIRECTS) {
+                        "Too many redirects while downloading the driver."
+                    }
+                    currentUri = currentUri.resolve(location)
+                    continue
+                }
+                if (code !in 200..299) {
+                    error("The download failed (HTTP $code).")
+                }
+                return connection.inputStream.use(read)
+            } finally {
+                connection.disconnect()
+            }
         }
-        return connection.inputStream
     }
 
     private fun pickZip(activity: Activity) {
@@ -528,21 +651,45 @@ internal object KartPadGpuDriverSettings {
     }
 
     private const val MAX_PACKAGE_BYTES = 512L * 1024 * 1024
+    private const val MAX_ZIP_ENTRIES = 64
+    private const val MAX_META_BYTES = 64 * 1024
+    private const val MAX_JSON_BYTES = 4 * 1024 * 1024
+    private const val MAX_REDIRECTS = 5
 
     private fun install(context: Context, input: InputStream): Driver {
-        val staging = File(driversDir(context), ".staging")
+        val driversRoot = driversDir(context).apply { mkdirs() }.canonicalFile
+        val staging = File(driversRoot, ".staging")
         staging.deleteRecursively()
         staging.mkdirs()
         try {
             ZipInputStream(input).use { zip ->
+                val buffer = ByteArray(1 shl 16)
                 var total = 0L
+                var entries = 0
                 while (true) {
                     val entry = zip.nextEntry ?: break
+                    entries += 1
+                    if (entries > MAX_ZIP_ENTRIES) {
+                        error("That archive has too many files to be a driver package.")
+                    }
                     // Packages are flat; keeping only the file name also rules out path tricks.
                     val name = File(entry.name).name
-                    if (entry.isDirectory || name.isEmpty() || name.startsWith(".")) continue
-                    File(staging, name).outputStream().use { output ->
-                        val buffer = ByteArray(1 shl 16)
+                    if (entry.isDirectory || name.isEmpty() || name.startsWith(".") ||
+                        '/' in name || '\\' in name || '\u0000' in name
+                    ) {
+                        while (true) {
+                            val read = zip.read(buffer)
+                            if (read < 0) break
+                            total += read
+                            if (total > MAX_PACKAGE_BYTES) error("That file is too large to be a driver package.")
+                        }
+                        continue
+                    }
+                    val outFile = File(staging, name)
+                    require(outFile.canonicalFile.parentFile == staging.canonicalFile) {
+                        "The driver package contains an unsafe file name."
+                    }
+                    outFile.outputStream().use { output ->
                         while (true) {
                             val read = zip.read(buffer)
                             if (read < 0) break
@@ -555,18 +702,29 @@ internal object KartPadGpuDriverSettings {
             }
             val metaFile = File(staging, "meta.json")
             if (!metaFile.isFile) error("That is not a driver package (there is no meta.json inside the zip).")
-            val meta = runCatching { JSONObject(metaFile.readText()) }.getOrElse { error("The package's meta.json could not be read.") }
+            val metaBytes = metaFile.inputStream().use { it.readBytesBounded(MAX_META_BYTES) }
+            if (metaBytes.size > MAX_META_BYTES) error("The package's meta.json is too large.")
+            val meta = runCatching { JSONObject(metaBytes.toString(Charsets.UTF_8)) }
+                .getOrElse { error("The package's meta.json could not be read.") }
             val library = meta.optString("libraryName")
-            if (library.isBlank() || library.contains('/') || !File(staging, library).isFile) {
+            if (library.isBlank() || library == "." || library == ".." ||
+                '/' in library || '\\' in library || '\u0000' in library ||
+                !File(staging, library).let { it.isFile && it.canonicalFile.parentFile == staging.canonicalFile }
+            ) {
                 error("The driver package is incomplete: its driver file is missing.")
             }
             if (meta.optInt("minApi", 0) > Build.VERSION.SDK_INT) {
                 error("This driver needs a newer Android version than this phone has.")
             }
             val name = meta.optString("name").ifBlank { "driver" }
-            val folder = name.replace(Regex("[^A-Za-z0-9._-]+"), "_").trim('_', '.').ifBlank { "driver" }
-            if (folder == "hooks") error("That package name is reserved; rename the package and try again.")
-            val target = File(driversDir(context), folder)
+            val folder = KartPadGpuDriverCatalog.sanitizeFolderName(name)
+            require(KartPadGpuDriverCatalog.isSafeFolderName(folder)) {
+                "That package name is invalid."
+            }
+            val target = File(driversRoot, folder)
+            require(target.canonicalFile.parentFile == driversRoot) {
+                "That driver destination path is unsafe."
+            }
             target.deleteRecursively()
             if (!staging.renameTo(target)) error("Could not store the driver.")
             return readDriver(target) ?: error("The driver package could not be verified after install.")

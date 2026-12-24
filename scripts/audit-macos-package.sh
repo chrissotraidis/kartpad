@@ -165,8 +165,9 @@ for shell_contract in \
 done
 
 codesign --verify --deep --strict --verbose=2 "${app}"
-codesign -d --entitlements - "${app}" 2>/dev/null | \
-  grep -A2 -F '[Key] com.apple.security.device.bluetooth' | grep -q '\[Bool\] true'
+entitlements="$(codesign -d --entitlements - "${app}" 2>/dev/null)"
+entitlements_bluetooth="$(grep -A2 -F '[Key] com.apple.security.device.bluetooth' <<<"${entitlements}")"
+grep -q '\[Bool\] true' <<<"${entitlements_bluetooth}"
 app_hash="$(find "${app}" -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256 | awk '{print $1}')"
 echo "macOS package audit passed: ${app}"
 echo "Bundle content hash: ${app_hash}"

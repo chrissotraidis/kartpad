@@ -84,6 +84,7 @@ object KartPadNativeRuntime {
  const val CLASSIC = "classic"
  const val WIICOMPILED = "wiicompiled"
  fun engine(filesDir: java.io.File) = CLASSIC
+ fun activeEngine(filesDir: java.io.File) = engine(filesDir)
 }
 object KartPadTouchSettings {
  fun precompileShadersAtLaunch(context: android.content.Context) = false

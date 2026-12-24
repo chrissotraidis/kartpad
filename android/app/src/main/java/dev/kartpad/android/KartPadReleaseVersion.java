@@ -1,8 +1,11 @@
 package dev.kartpad.android;
 
+import java.net.URI;
+
 /** Pure rules for the update notice: version order and trusted release URLs. */
 final class KartPadReleaseVersion {
     static final String RELEASES = "https://github.com/chrissotraidis/kartpad/releases/";
+    private static final String RELEASES_PATH = "/chrissotraidis/kartpad/releases/";
     private static final int MAXIMUM_PARTS = 4;
 
     private KartPadReleaseVersion() {}
@@ -32,11 +35,69 @@ final class KartPadReleaseVersion {
     }
 
     static boolean isReleasePage(String url) {
-        return url != null && url.startsWith(RELEASES + "tag/");
+        return isTrustedReleaseUri(url, RELEASES_PATH + "tag/");
     }
 
     static boolean isReleaseDownload(String url) {
-        return url != null && url.startsWith(RELEASES + "download/");
+        return isTrustedReleaseUri(url, RELEASES_PATH + "download/");
+    }
+
+    private static boolean isTrustedReleaseUri(String url, String requiredPrefix) {
+        if (url == null || url.isEmpty()) {
+            return false;
+        }
+        if (url.indexOf('?') >= 0 || url.indexOf('#') >= 0 || url.indexOf('\\') >= 0) {
+            return false;
+        }
+        final URI uri;
+        try {
+            uri = URI.create(url);
+        } catch (IllegalArgumentException ignored) {
+            return false;
+        }
+        if (!"https".equals(uri.getScheme())) {
+            return false;
+        }
+        if (!"github.com".equals(uri.getHost())) {
+            return false;
+        }
+        if (uri.getPort() != -1 || uri.getRawUserInfo() != null) {
+            return false;
+        }
+        if (uri.getRawQuery() != null || uri.getRawFragment() != null) {
+            return false;
+        }
+        String rawPath = uri.getRawPath();
+        if (rawPath == null || !rawPath.startsWith(requiredPrefix)) {
+            return false;
+        }
+        String rawSuffix = rawPath.substring(requiredPrefix.length());
+        if (rawSuffix.isEmpty()) {
+            return false;
+        }
+        for (String segment : rawSuffix.split("/", -1)) {
+            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)) {
+                return false;
+            }
+            String lower = segment.toLowerCase(java.util.Locale.ROOT);
+            if (lower.contains("..") || lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c")) {
+                return false;
+            }
+        }
+        String decodedPath = uri.getPath();
+        if (decodedPath == null || !decodedPath.startsWith(requiredPrefix)) {
+            return false;
+        }
+        String decodedSuffix = decodedPath.substring(requiredPrefix.length());
+        if (decodedSuffix.isEmpty()) {
+            return false;
+        }
+        for (String segment : decodedSuffix.split("/", -1)) {
+            if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment) || segment.contains("..")) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** The release's checksum list, published next to the APK. */

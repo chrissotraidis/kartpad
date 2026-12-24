@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import http.client
 import os
 import re
 import shutil
@@ -158,7 +159,12 @@ def validate_pack(root: Path, config: dict[str, Any]) -> None:
 
 
 def _validated_member_path(name: str) -> PurePosixPath:
-    path = PurePosixPath(name)
+    if not name or "\0" in name or "\\" in name or ":" in name or name.startswith("/"):
+        raise BuildError(f"Retro Rewind archive contains an unsafe path: {name}")
+    raw_parts = name.rstrip("/").split("/")
+    if not raw_parts or any(part in ("", ".", "..") for part in raw_parts):
+        raise BuildError(f"Retro Rewind archive contains an unsafe path: {name}")
+    path = PurePosixPath(*raw_parts)
     if path.is_absolute() or not path.parts or any(part in ("", ".", "..") for part in path.parts):
         raise BuildError(f"Retro Rewind archive contains an unsafe path: {name}")
     return path
@@ -178,8 +184,9 @@ def extract_archive(archive: Path, destination: Path, config: dict[str, Any],
             raise BuildError("Retro Rewind archive does not match the pinned profile")
     root_name = config["root"]
     stage = destination.with_name(destination.name + f".partial.{os.getpid()}")
-    if stage.exists():
-        shutil.rmtree(stage)
+    old = destination.with_name(destination.name + f".old.{os.getpid()}")
+    if stage.exists() or stage.is_symlink():
+        shutil.rmtree(stage) if stage.is_dir() and not stage.is_symlink() else stage.unlink()
     try:
         for index, (archive_path, pin) in enumerate(archives):
             with zipfile.ZipFile(archive_path) as bundle:
@@ -197,31 +204,52 @@ def extract_archive(archive: Path, destination: Path, config: dict[str, Any],
                         raise BuildError("Retro Rewind archive contains too many entries")
                     if path.parts[0] != root_name:
                         continue
+                    if not info.is_dir() and len(path.parts) == 1:
+                        raise BuildError(f"Retro Rewind archive contains an unsupported entry: {info.filename}")
                     expanded += info.file_size
                     if expanded > pin["maximumExpandedBytes"]:
                         raise BuildError("Retro Rewind archive expands beyond the pinned safety limit")
                     selected.append((info, path))
                 if not selected:
                     raise BuildError(f"Retro Rewind archive does not contain {root_name}")
+                stage.mkdir(parents=True, exist_ok=True)
+                stage_root = stage.resolve()
+                actual_expanded = 0
                 for info, path in selected:
                     output = stage / Path(*path.parts[1:])
+                    if not output.resolve().is_relative_to(stage_root):
+                        raise BuildError(f"Retro Rewind archive entry escapes staging directory: {info.filename}")
                     if info.is_dir():
                         output.mkdir(parents=True, exist_ok=True)
                         continue
                     output.parent.mkdir(parents=True, exist_ok=True)
                     # Replacement is permitted only between independently verified archives.
                     with bundle.open(info) as source, output.open("wb" if index else "xb") as target:
-                        shutil.copyfileobj(source, target, 1024 * 1024)
+                        while True:
+                            chunk = source.read(1024 * 1024)
+                            if not chunk:
+                                break
+                            actual_expanded += len(chunk)
+                            if actual_expanded > pin["maximumExpandedBytes"]:
+                                raise BuildError("Retro Rewind archive expands beyond the pinned safety limit")
+                            target.write(chunk)
         validate_pack(stage, config)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        if destination.exists():
-            validate_pack(destination, config)
-            return destination
+        if destination.exists() or destination.is_symlink():
+            try:
+                validate_pack(destination, config)
+                return destination
+            except (BuildError, OSError):
+                if old.exists() or old.is_symlink():
+                    shutil.rmtree(old) if old.is_dir() and not old.is_symlink() else old.unlink()
+                os.replace(destination, old)
         os.replace(stage, destination)
         return destination
     finally:
-        if stage.exists():
-            shutil.rmtree(stage)
+        if stage.exists() or stage.is_symlink():
+            shutil.rmtree(stage, ignore_errors=True) if stage.is_dir() and not stage.is_symlink() else stage.unlink(missing_ok=True)
+        if old.exists() or old.is_symlink():
+            shutil.rmtree(old, ignore_errors=True) if old.is_dir() and not old.is_symlink() else old.unlink(missing_ok=True)
 
 
 def _download(
@@ -236,21 +264,35 @@ def _download(
         total = 0
         request = urllib.request.Request(url, headers={"User-Agent": "KartPad-Builder/0.3"})
         try:
+            if partial.exists() or partial.is_symlink():
+                partial.unlink()
             with urllib.request.urlopen(request, timeout=net.TIMEOUT) as response, \
                     partial.open("xb") as handle:
                 if response.geturl() != url:
                     raise BuildError(f"pinned {label} download redirected to an unexpected URL")
+                content_length: int | None = None
+                headers = getattr(response, "headers", None)
+                if headers is not None:
+                    raw_length = headers.get("Content-Length")
+                    if isinstance(raw_length, str) and raw_length.strip().isdigit():
+                        content_length = int(raw_length.strip())
                 while chunk := response.read(1024 * 1024):
                     total += len(chunk)
                     if total > expected_size:
                         raise BuildError(f"pinned {label} download is larger than expected")
                     digest.update(chunk)
                     handle.write(chunk)
+                remaining = getattr(response, "length", None)
+                if (isinstance(remaining, int) and remaining > 0) or (
+                    content_length is not None and total < content_length
+                ):
+                    short_by = remaining if (isinstance(remaining, int) and remaining > 0) else (content_length - total)
+                    raise http.client.IncompleteRead(b"", short_by)
             if total != expected_size or digest.hexdigest() != expected_sha256:
                 raise BuildError(f"pinned {label} download identity does not match the profile")
             os.replace(partial, output)
         finally:
-            if partial.exists():
+            if partial.exists() or partial.is_symlink():
                 partial.unlink()
 
     net.retrying(url, label, attempt)
@@ -265,34 +307,41 @@ def _shared_path(name: str) -> Path | None:
 def _link_or_copy(source: Path, target: Path) -> None:
     partial = target.with_name(target.name + f".partial.{os.getpid()}")
     try:
+        if partial.exists() or partial.is_symlink():
+            partial.unlink()
         try:
             os.link(source, partial)
         except OSError:
             shutil.copy2(source, partial)
         os.replace(partial, target)
     finally:
-        if partial.exists():
+        if partial.exists() or partial.is_symlink():
             partial.unlink()
 
 
 def _reuse_shared(path: Path, size: int, sha256: str) -> bool:
     """Take the pinned download from PadMint's cache instead of downloading it
     again after a KartPad update. The copy must match the pinned size and hash."""
-    shared = _shared_path(path.name)
-    if shared is None or not shared.is_file() or shared.stat().st_size != size or sha256_file(shared) != sha256:
-        return False
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _link_or_copy(shared, path)
-    print(f"Reused {path.name} from PadMint's download cache", flush=True)
-    return True
+    for candidate_name in (f"{sha256[:16]}-{path.name}", path.name):
+        shared = _shared_path(candidate_name)
+        if shared is not None and shared.is_file() and shared.stat().st_size == size and sha256_file(shared) == sha256:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            _link_or_copy(shared, path)
+            print(f"Reused {path.name} from PadMint's download cache", flush=True)
+            return True
+    return False
 
 
-def _share(path: Path) -> None:
+def _share(path: Path, sha256: str | None = None) -> None:
     """Keep a verified download for the next KartPad version (best effort)."""
-    shared = _shared_path(path.name)
-    if shared is None or shared.exists():
+    name = f"{sha256[:16]}-{path.name}" if sha256 else path.name
+    shared = _shared_path(name)
+    if shared is None:
         return
     try:
+        if shared.is_file() and shared.stat().st_size == path.stat().st_size:
+            if sha256 is None or sha256_file(shared) == sha256:
+                return
         shared.parent.mkdir(parents=True, exist_ok=True)
         _link_or_copy(path, shared)
     except OSError as error:
@@ -320,7 +369,7 @@ def prepare_inputs(profile: Profile, work_root: Path, install: bool) -> RetroRew
                     raise BuildError("missing pinned Retro Rewind pack; run ./scripts/build-user-ipa.sh bootstrap")
                 if not _reuse_shared(path, pin["bytes"], pin["sha256"]):
                     _download(pin["url"], path, pin["bytes"], pin["sha256"])
-                    _share(path)
+                    _share(path, pin["sha256"])
             paths.append(path)
         extract_archive(paths[0], root, config, paths[1] if len(paths) > 1 else None)
 
@@ -331,7 +380,7 @@ def prepare_inputs(profile: Profile, work_root: Path, install: bool) -> RetroRew
             raise BuildError("missing pinned Retro-WFC payload; run ./scripts/build-user-ipa.sh bootstrap")
         if not _reuse_shared(payload, config["payload"]["bytes"], config["payload"]["sha256"]):
             _download(config["payload"]["url"], payload, config["payload"]["bytes"], config["payload"]["sha256"], label="Retro-WFC payload")
-            _share(payload)
+            _share(payload, config["payload"]["sha256"])
         validate_rwfc_payload(payload, config["payload"])
 
     return RetroRewindInputs(

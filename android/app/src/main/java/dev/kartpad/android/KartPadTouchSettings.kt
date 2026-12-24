@@ -322,6 +322,10 @@ internal object KartPadTouchSettings {
         ).apply()
     }
 
+    fun hiddenControls(context: Context): Set<String> = preferences(context)
+        .getStringSet(HIDDEN_CONTROLS, setOf("Dpad"))
+        ?.toSet() ?: setOf("Dpad")
+
     fun isHidden(context: Context, identifier: String): Boolean = preferences(context)
         .getStringSet(HIDDEN_CONTROLS, setOf("Dpad"))
         ?.contains(identifier) == true

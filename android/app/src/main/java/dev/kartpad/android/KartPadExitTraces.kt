@@ -46,10 +46,15 @@ internal object KartPadExitTraces {
                         else {
                             val name = "OS-exits/exit-$index-${exit.timestamp}." + if (native) "pb" else "txt"
                             if (native) row.put("native_summary", KartPadTombstoneSummary.summarize(trace))
-                            row.put("availability", if (zip == null) "retained" else "included").put("bytes", trace.size)
+                            val output = if (native) trace
+                            else KartPadDiagnosticExport.redactPaths(
+                                context,
+                                String(trace, Charsets.UTF_8),
+                            ).toByteArray(Charsets.UTF_8)
+                            row.put("availability", if (zip == null) "retained" else "included").put("bytes", output.size)
                             if (zip != null) {
                                 zip.putNextEntry(ZipEntry(name))
-                                zip.write(trace)
+                                zip.write(output)
                                 zip.closeEntry()
                                 row.put("file", name)
                             }

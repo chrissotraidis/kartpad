@@ -53,6 +53,63 @@ internal object KartPadGpuDriverCatalog {
     const val SOURCE_WHITEBELYASH = "whitebelyash"
     const val SOURCE_WEAB_CHAN = "weabchan"
 
+    val RESERVED_DRIVER_NAMES: Set<String> = setOf(
+        ".",
+        "..",
+        "hooks",
+        "starts",
+        "selected-driver",
+        "last-status",
+        "runs-now-notice-shown",
+    )
+
+    private val SAFE_FOLDER_NAME_PATTERN = Regex("^[A-Za-z0-9._-]{1,128}$")
+
+    val ALLOWED_DOWNLOAD_HOSTS: Set<String> = setOf(
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+        "codeload.github.com",
+        "raw.githubusercontent.com",
+    )
+
+    fun isSafeFolderName(name: String): Boolean {
+        if (name.isEmpty() || name.length > 128) return false
+        if ('/' in name || '\\' in name || '\u0000' in name) return false
+        if (name == "." || name == ".." || name == ".staging" || name in RESERVED_DRIVER_NAMES) return false
+        return SAFE_FOLDER_NAME_PATTERN.matches(name)
+    }
+
+    fun sanitizeFolderName(rawName: String): String {
+        val base = rawName.replace(Regex("[^A-Za-z0-9._-]+"), "_")
+            .trim('_', '.')
+            .take(120)
+            .trim('_', '.')
+            .ifBlank { "driver" }
+        val candidate = if (base in RESERVED_DRIVER_NAMES ||
+            base.lowercase(java.util.Locale.ROOT) in RESERVED_DRIVER_NAMES ||
+            !isSafeFolderName(base)
+        ) {
+            "$base-driver"
+        } else {
+            base
+        }
+        return if (isSafeFolderName(candidate)) candidate else "driver"
+    }
+
+    fun isAllowedDownloadUrl(url: String): Boolean {
+        val uri = runCatching { java.net.URI(url) }.getOrNull() ?: return false
+        return isAllowedDownloadUri(uri)
+    }
+
+    fun isAllowedDownloadUri(uri: java.net.URI): Boolean {
+        if (!"https".equals(uri.scheme, ignoreCase = true)) return false
+        if (uri.rawUserInfo != null || uri.port != -1) return false
+        val host = uri.host?.lowercase(java.util.Locale.ROOT) ?: return false
+        return host in ALLOWED_DOWNLOAD_HOSTS
+    }
+
     val defaultSources: List<SourceSpec> = listOf(
         SourceSpec(
             SOURCE_MR_PURPLE,

@@ -20,6 +20,7 @@ object KartPadGamePack {
     // KARTPAD_GAME_PACK_FINGERPRINT_PREFIX in the runtime's game_pack.h.
     private val FINGERPRINT_PREFIX = "kartpad-pack-fingerprint:".toByteArray()
     private const val FINGERPRINT_LENGTH = 64
+    private const val MAX_PACK_BYTES = 512L * 1024 * 1024
 
     // Lives with the app process, so a copy survives the launcher screen being
     // rebuilt (for example when the file picker rotates the screen).
@@ -72,7 +73,27 @@ object KartPadGamePack {
         try {
             val input = context.contentResolver.openInputStream(source)
                 ?: return "The chosen file could not be opened."
-            input.use { stream -> partial.outputStream().use { stream.copyTo(it) } }
+            var tooLarge = false
+            input.use { stream ->
+                partial.outputStream().use { out ->
+                    val buffer = ByteArray(256 * 1024)
+                    var total = 0L
+                    while (true) {
+                        val read = stream.read(buffer)
+                        if (read < 0) break
+                        total += read
+                        if (total > MAX_PACK_BYTES) {
+                            tooLarge = true
+                            break
+                        }
+                        out.write(buffer, 0, read)
+                    }
+                }
+            }
+            if (tooLarge) {
+                partial.delete()
+                return "That file is too large to be a KartPad game pack."
+            }
             if (!looksLikeGamePack(partial)) {
                 partial.delete()
                 return "That file is not a KartPad game pack. Choose the file PadMint made."

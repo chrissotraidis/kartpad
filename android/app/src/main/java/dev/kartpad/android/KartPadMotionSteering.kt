@@ -32,27 +32,36 @@ internal class KartPadMotionSteering(
     private var centerAngle = 0.0
     private var lastLoggedBucket = Int.MIN_VALUE
 
+    private var cachedShakeTricksEnabled = KartPadTouchSettings.shakeTricksEnabled(applicationContext)
+    private var cachedShakeSensitivity = KartPadTouchSettings.shakeSensitivity(applicationContext)
+    private var cachedEnabled = KartPadTouchSettings.motionEnabled(applicationContext)
+    private var cachedInverted = KartPadTouchSettings.motionInverted(applicationContext)
+    private var cachedSensitivity = KartPadTouchSettings.motionSensitivity(applicationContext)
+
     val sensorAvailable: Boolean get() = sensor != null
     val shakeSensorAvailable: Boolean get() = shakeSensor != null
-    val shakeTricksEnabled: Boolean get() = KartPadTouchSettings.shakeTricksEnabled(applicationContext)
+    val shakeTricksEnabled: Boolean get() = cachedShakeTricksEnabled
 
     fun setShakeTricksEnabled(value: Boolean) {
+        cachedShakeTricksEnabled = value
         KartPadTouchSettings.setShakeTricksEnabled(applicationContext, value)
         stop()
         start()
     }
 
-    val shakeSensitivity: Int get() = KartPadTouchSettings.shakeSensitivity(applicationContext)
+    val shakeSensitivity: Int get() = cachedShakeSensitivity
 
     fun setShakeSensitivity(level: Int) {
         KartPadTouchSettings.setShakeSensitivity(applicationContext, level)
-        shakeDetector.triggerAcceleration = KartPadShakeDetector.LEVELS[shakeSensitivity]
+        cachedShakeSensitivity = KartPadTouchSettings.shakeSensitivity(applicationContext)
+        shakeDetector.triggerAcceleration = KartPadShakeDetector.LEVELS[cachedShakeSensitivity]
     }
-    val enabled: Boolean get() = KartPadTouchSettings.motionEnabled(applicationContext)
-    val inverted: Boolean get() = KartPadTouchSettings.motionInverted(applicationContext)
-    val sensitivity: Float get() = KartPadTouchSettings.motionSensitivity(applicationContext)
+    val enabled: Boolean get() = cachedEnabled
+    val inverted: Boolean get() = cachedInverted
+    val sensitivity: Float get() = cachedSensitivity
 
     fun setEnabled(value: Boolean) {
+        cachedEnabled = value
         KartPadTouchSettings.setMotionEnabled(applicationContext, value)
         stop()
         start()
@@ -60,24 +69,31 @@ internal class KartPadMotionSteering(
     }
 
     fun setInverted(value: Boolean) {
+        cachedInverted = value
         KartPadTouchSettings.setMotionInverted(applicationContext, value)
         publishCurrentAngle()
     }
 
     fun setSensitivity(value: Float) {
         KartPadTouchSettings.setMotionSensitivity(applicationContext, value)
+        cachedSensitivity = KartPadTouchSettings.motionSensitivity(applicationContext)
         publishCurrentAngle()
     }
 
     fun start() {
-        if (shakeTricksEnabled && !shakeRegistered && shakeSensor != null) {
+        cachedShakeTricksEnabled = KartPadTouchSettings.shakeTricksEnabled(applicationContext)
+        cachedShakeSensitivity = KartPadTouchSettings.shakeSensitivity(applicationContext)
+        cachedEnabled = KartPadTouchSettings.motionEnabled(applicationContext)
+        cachedInverted = KartPadTouchSettings.motionInverted(applicationContext)
+        cachedSensitivity = KartPadTouchSettings.motionSensitivity(applicationContext)
+        if (cachedShakeTricksEnabled && !shakeRegistered && shakeSensor != null) {
             shakeDetector.reset()
-            shakeDetector.triggerAcceleration = KartPadShakeDetector.LEVELS[shakeSensitivity]
+            shakeDetector.triggerAcceleration = KartPadShakeDetector.LEVELS[cachedShakeSensitivity]
             shakeRegistered = sensorManager.registerListener(
                 this, shakeSensor, SensorManager.SENSOR_DELAY_GAME,
             )
         }
-        if (!enabled || registered) return
+        if (!cachedEnabled || registered) return
         val availableSensor = sensor ?: return
         calibrated = false
         onSteeringChanged(0f)

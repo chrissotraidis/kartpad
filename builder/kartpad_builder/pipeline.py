@@ -168,14 +168,15 @@ def write_translator_manifest(
     dol = executables["dol"]
     rel = executables["rel"]
     entry_points = "\n".join(f"    - {_hex(value)}" for value in config["entryPoints"])
+    q = lambda value: json.dumps(str(value))
     text = f"""schema_version: 1
-workspace_root: {repo}
+workspace_root: {q(repo)}
 
 project:
-  id: {profile.id}
-  display_name: {profile.display_name}
-  game_id: {profile.data['game']['discId']}
-  region: {profile.data['game']['region']}
+  id: {q(profile.id)}
+  display_name: {q(profile.display_name)}
+  game_id: {q(profile.data['game']['discId'])}
+  region: {q(profile.data['game']['region'])}
 
 memory:
   base: {_hex(config['memoryBase'])}
@@ -185,27 +186,27 @@ memory:
 
 inputs:
   dol:
-    path: {extraction / dol['path']}
-    sha256: {dol['sha256']}
+    path: {q(extraction / dol['path'])}
+    sha256: {q(dol['sha256'])}
   rel:
-    path: {extraction / rel['path']}
+    path: {q(extraction / rel['path'])}
     load_address: {_hex(rel['loadAddress'])}
-    sha256: {rel['sha256']}
+    sha256: {q(rel['sha256'])}
 
 translation:
   entry_points:
 {entry_points}
   function_map:
-    path: {repo / config['functionMap']}
+    path: {q(repo / config['functionMap'])}
   allow_unsupported_instructions: false
 
 runtime:
-  native_registration_root: {repo / 'build/wiicompiled-fpscr/runtime/src'}
+  native_registration_root: {q(repo / 'build/wiicompiled-fpscr/runtime/src')}
   native_abi_directories:
-    - {repo / 'build/wiicompiled-fpscr/runtime/src/hle/gx'}
+    - {q(repo / 'build/wiicompiled-fpscr/runtime/src/hle/gx')}
 
 output:
-  root: {translation}
+  root: {q(translation)}
   functions: functions
   runtime_config: RuntimeConfig.h
   data_initializer: data_sections_init.cpp
@@ -214,16 +215,16 @@ output:
 profiles:
   retro-rewind:
     enabled: true
-    requires_game_id: {profile.data['game']['discId']}
-    requires_dol_sha256: {dol['sha256']}
-    code_pul: {retro.code_pul}
-    mod_root: {retro.root}
-    region: {profile.data['game']['region']}
+    requires_game_id: {q(profile.data['game']['discId'])}
+    requires_dol_sha256: {q(dol['sha256'])}
+    code_pul: {q(retro.code_pul)}
+    mod_root: {q(retro.root)}
+    region: {q(profile.data['game']['region'])}
     module_guest_base: 0x81800000
     module_link_base: 0x803992E0
-    output: {mod_output}
+    output: {q(mod_output)}
     enable_retro_wfc: true
-    retro_wfc_payload: {retro.payload}
+    retro_wfc_payload: {q(retro.payload)}
     retro_wfc_legacy_bootstrap_hook: 0x800ED6E8
     riivolution:
       xml: xml/RetroRewind6.xml
@@ -348,21 +349,27 @@ def translate(
     mod_blob = mod_output / "cpp/mod_data_patches_blobs.S"
     if mod_blob.is_file() and ".globl _k" not in mod_blob.read_text():
         _add_underscore_aliases(mod_blob, "k")
-    run([dotnet, str(translator), "emit-build-shards", "--project", str(manifest), "--profile", "retro-rewind", "--base-metadata", str(metadata), "--base-functions-dir", str(output / "functions"), "--native-source-dir", str(repo / "build/wiicompiled-fpscr/runtime/src"), "--resolved-profile", str(mod_output / "resolved_dispatch_profile.json"), "--retro-cpp-dir", str(mod_output / "cpp"), "--out", str(output / "build_shards")])
-    for script, function in guards:
-        guard = _script(repo / script)
-        run(guard + ["--inject-shards", str(output / "build_shards")])
-        run(guard + ["--verify", str(output / "functions" / function)])
-        run(guard + ["--verify-shards", str(output / "build_shards")])
-    count = len(list((output / "functions").glob("func_*.cpp")))
-    graph = shards.read_text()
-    if (
-        count != expected_generated
-        or f"set(MKW_BASE_FUNCTION_COUNT {expected_base})" not in graph
-        or f"set(MKW_RETRO_REWIND_FUNCTION_COUNT {expected_retro})" not in graph
-        or "set(MKW_HAVE_RETRO_REWIND_SHARDS ON)" not in graph
-    ):
-        raise BuildError("new translation failed profile validation")
+    try:
+        run([dotnet, str(translator), "emit-build-shards", "--project", str(manifest), "--profile", "retro-rewind", "--base-metadata", str(metadata), "--base-functions-dir", str(output / "functions"), "--native-source-dir", str(repo / "build/wiicompiled-fpscr/runtime/src"), "--resolved-profile", str(mod_output / "resolved_dispatch_profile.json"), "--retro-cpp-dir", str(mod_output / "cpp"), "--out", str(output / "build_shards")])
+        for script, function in guards:
+            guard = _script(repo / script)
+            run(guard + ["--inject-shards", str(output / "build_shards")])
+            run(guard + ["--verify", str(output / "functions" / function)])
+            run(guard + ["--verify-shards", str(output / "build_shards")])
+        count = len(list((output / "functions").glob("func_*.cpp")))
+        graph = shards.read_text()
+        if (
+            count != expected_generated
+            or f"set(MKW_BASE_FUNCTION_COUNT {expected_base})" not in graph
+            or f"set(MKW_RETRO_REWIND_FUNCTION_COUNT {expected_retro})" not in graph
+            or "set(MKW_HAVE_RETRO_REWIND_SHARDS ON)" not in graph
+        ):
+            raise BuildError("new translation failed profile validation")
+    except BaseException:
+        # Never leave an unvalidated shards.cmake on disk to poison subsequent retries.
+        if shards.exists() or shards.is_symlink():
+            shards.unlink(missing_ok=True)
+        raise
 
 
 @dataclass

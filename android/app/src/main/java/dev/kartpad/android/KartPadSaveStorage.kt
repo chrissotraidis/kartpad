@@ -50,13 +50,23 @@ internal object KartPadSaveStorage {
         return readExact(file).also(::validate)
     }
 
+    fun readPendingOrActive(filesDir: File, profile: String = "original"): ByteArray {
+        val staged = pending(filesDir, profile)
+        if (staged.isFile) {
+            return readExact(staged).also(::validate)
+        }
+        return readActive(filesDir, profile)
+    }
+
     fun writePending(filesDir: File, data: ByteArray, profile: String = "original") {
         require(!hasPendingProfileTransfer(filesDir)) { "Restart to apply the pending profile transfer first." }
         require(!hasPendingGhost(filesDir) && !hasPendingRetroGhost(filesDir)) { "Apply or cancel the pending ghost import first." }
         require(!KartPadIdentityStorage.hasPending(filesDir)) { "Apply pending identity edits before restoring a save." }
         require(!hasPending(filesDir, profile)) { "Restart to apply this profile's pending restore first." }
         require(!KartPadRatingStorage.hasPending(filesDir)) { "Restart to apply the pending rating restore first." }
-        require(!KartPadFriendStorage.hasPending(filesDir)) { "Restart to apply the pending friend-list restore first." }
+        if (profile == "original") {
+            require(!KartPadFriendStorage.hasPending(filesDir)) { "Restart to apply the pending friend-list restore first." }
+        }
         validate(data)
         val file = pending(filesDir, profile)
         check(file.parentFile?.let { it.isDirectory || it.mkdirs() } == true) {
@@ -86,21 +96,24 @@ internal object KartPadSaveStorage {
                 "Save storage is unavailable."
             }
             if (active.isFile) {
-                val current = readExact(active).also(::validate)
+                // Back up raw bytes even if the live save is truncated or corrupt so a valid backup can still restore it.
+                val current = if (active.length() <= SAVE_BYTES * 2L) active.readBytes() else null
                 val backups = File(filesDir, "KartPad/SaveBackups")
                 check(backups.isDirectory || backups.mkdirs()) { "Save backup storage is unavailable." }
                 val prefix = if (profile == "original") "rksys" else profile
                 val backup = File(backups, "$prefix-${System.currentTimeMillis()}-${UUID.randomUUID()}.dat")
-                KartPadAtomicFile.write(backup, current)
+                if (current != null) {
+                    KartPadAtomicFile.write(backup, current)
+                }
             }
-            KartPadAtomicFile.write(active, replacement)
             if ((profile == "retro_rewind" || profile == "retro_rewind_separate") &&
                 !KartPadFriendStorage.hasPending(filesDir)
             ) {
                 // Retro Rewind 6.14+ reads friends from RRFriend.pul over rksys.dat; back up and
-                // clear any stale local friend file so the imported save's friends appear (#634).
+                // clear any stale local friend file before publishing the restored save (#634).
                 KartPadFriendStorage.backupAndClearIfPresent(filesDir)
             }
+            KartPadAtomicFile.write(active, replacement)
             check(pending.delete()) { "The pending save restore could not be finalized." }
             pending.parentFile?.delete()
         }.exceptionOrNull()?.let { "The pending ${title(profile)} save restore could not be applied safely. It remains staged; your existing save and any backups have been retained." }

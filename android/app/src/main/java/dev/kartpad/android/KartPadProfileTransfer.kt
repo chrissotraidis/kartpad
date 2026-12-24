@@ -29,6 +29,7 @@ internal object KartPadProfileTransfer {
     const val SCHEMA_VERSION = 1
     const val SETTING_BYTES = 256
     private const val MAX_ZIP_ENTRIES = 12
+    private const val MAX_TOTAL_ZIP_ENTRIES = 64
     private const val MAX_TOTAL_UNCOMPRESSED_BYTES = 16L * 1024L * 1024L
     private const val MAX_MANIFEST_BYTES = 16 * 1024
     private const val SUPPORT_DIR = "KartPad"
@@ -282,31 +283,61 @@ internal object KartPadProfileTransfer {
                 KartPadAtomicFile.write(File(backupDir, "retro_friend.before"), existingFriends.readBytes())
             }
 
-            // Ensure managed NAND marker exists when restoring console identity / NAND files.
+            // Atomically write each verified component (migrating legacy v1 ratings to 6.14+ v2)
+            // and retire PendingProfileTransfer inside one rollback-protected region.
             val managedMarker = File(supportRoot(filesDir), MANAGED_NAND_MARKER)
-            if (!managedMarker.exists() && (verified.containsKey("setting") || verified.containsKey("mii") || verified.containsKey("original"))) {
-                managedMarker.parentFile?.mkdirs()
-                KartPadAtomicFile.write(managedMarker, "managed\n".toByteArray(Charsets.UTF_8))
+            var managedMarkerCreated = false
+            val writtenKeys = mutableListOf<String>()
+            var friendsCleared = false
+            val retiredPendingDir = File(dir.parentFile, "PendingProfileTransfer.applied-${UUID.randomUUID()}")
+            try {
+                if (!managedMarker.exists() && (verified.containsKey("setting") || verified.containsKey("mii") || verified.containsKey("original"))) {
+                    managedMarker.parentFile?.mkdirs()
+                    KartPadAtomicFile.write(managedMarker, "managed\n".toByteArray(Charsets.UTF_8))
+                    managedMarkerCreated = true
+                }
+                for ((key, bytes) in verified) {
+                    val target = targetFile(filesDir, key)
+                    target.parentFile?.mkdirs()
+                    val outputBytes = if (key == "retro_rating") KartPadRatingCompanion.normalizeToV2(bytes) else bytes
+                    KartPadAtomicFile.write(target, outputBytes)
+                    writtenKeys.add(key)
+                }
+                if (clearsStaleFriends && existingFriends.isFile) {
+                    check(existingFriends.delete()) { "Stale RRFriend.pul could not be cleared." }
+                    friendsCleared = true
+                }
+                check(dir.renameTo(retiredPendingDir)) { "Staged profile directory could not be retired." }
+            } catch (writeFailure: Throwable) {
+                if (friendsCleared) {
+                    val backupFriends = File(backupDir, "retro_friend.before")
+                    if (backupFriends.isFile) {
+                        runCatching { KartPadAtomicFile.write(existingFriends, backupFriends.readBytes()) }
+                    }
+                }
+                for (key in writtenKeys.asReversed()) {
+                    val target = targetFile(filesDir, key)
+                    val backup = File(backupDir, "$key.before")
+                    runCatching {
+                        if (backup.isFile) {
+                            KartPadAtomicFile.write(target, backup.readBytes())
+                        } else if (target.exists()) {
+                            target.delete()
+                        }
+                    }
+                }
+                if (managedMarkerCreated && managedMarker.exists()) {
+                    runCatching { managedMarker.delete() }
+                }
+                throw writeFailure
             }
 
-            // Atomically write each verified component (migrating legacy v1 ratings to 6.14+ v2).
-            for ((key, bytes) in verified) {
-                val target = targetFile(filesDir, key)
-                target.parentFile?.mkdirs()
-                val outputBytes = if (key == "retro_rating") KartPadRatingCompanion.normalizeToV2(bytes) else bytes
-                KartPadAtomicFile.write(target, outputBytes)
-            }
-            if (clearsStaleFriends && existingFriends.isFile) {
-                check(existingFriends.delete()) { "Stale RRFriend.pul could not be cleared." }
-            }
-
+            runCatching { retiredPendingDir.deleteRecursively() }
             val country = manifest.optString("country", "").trim().uppercase(Locale.ROOT)
                 .takeIf { Regex("^[A-Z]{2}$").matches(it) }
             if (country != null) {
                 onCountryRestored?.invoke(country)
             }
-
-            check(dir.deleteRecursively()) { "Staged profile directory could not be cleaned up." }
             null
         }.getOrElse {
             "The pending profile transfer could not be applied safely. Existing saves, identity and backups were preserved."
@@ -372,16 +403,28 @@ internal object KartPadProfileTransfer {
     private fun readValidatedZip(input: InputStream): Map<String, ByteArray> {
         val result = linkedMapOf<String, ByteArray>()
         var totalBytes = 0L
-        var count = 0
+        var fileCount = 0
+        var totalEntries = 0
+        val buf = ByteArray(8192)
         ZipInputStream(input).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
+                totalEntries++
+                require(totalEntries <= MAX_TOTAL_ZIP_ENTRIES) { "Profile backup contains too many files." }
                 if (entry.isDirectory) {
+                    while (true) {
+                        val n = zip.read(buf)
+                        if (n < 0) break
+                        totalBytes += n.toLong()
+                        require(totalBytes <= MAX_TOTAL_UNCOMPRESSED_BYTES) {
+                            "Profile backup exceeds the maximum allowed size."
+                        }
+                    }
                     zip.closeEntry()
                     continue
                 }
-                count++
-                require(count <= MAX_ZIP_ENTRIES) { "Profile backup contains too many files." }
+                fileCount++
+                require(fileCount <= MAX_ZIP_ENTRIES) { "Profile backup contains too many files." }
                 val name = entry.name.replace('\\', '/')
                 require(
                     name.isNotEmpty() &&
@@ -389,7 +432,6 @@ internal object KartPadProfileTransfer {
                         !name.split('/').any { it == ".." || it == "." || it.isEmpty() },
                 ) { "Profile backup contains an unsafe path." }
                 val out = ByteArrayOutputStream()
-                val buf = ByteArray(8192)
                 while (true) {
                     val n = zip.read(buf)
                     if (n < 0) break

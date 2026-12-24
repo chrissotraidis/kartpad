@@ -16,6 +16,7 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import java.io.InputStream
 import java.nio.file.Files
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -25,21 +26,32 @@ internal class RetroRewindInstallWorker(
     appContext: Context,
     parameters: WorkerParameters,
 ) : CoroutineWorker(appContext, parameters) {
+    @Volatile
+    private var foregroundAvailable = true
+
     override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo("Preparing installation…")
 
     private suspend fun setForegroundSafely(info: ForegroundInfo) {
+        if (!foregroundAvailable) return
         try {
             setForeground(info)
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: IllegalStateException) {
             // Android 12+ throws ForegroundServiceStartNotAllowedException (subclass of
             // IllegalStateException) when WorkManager retries while the app is backgrounded.
             // Continue the install cleanly without foreground promotion instead of crashing.
+            foregroundAvailable = false
             Log.w("RetroRewindInstall", "Foreground service promotion unavailable: ${error.message}")
+        } catch (error: SecurityException) {
+            foregroundAvailable = false
+            Log.w("RetroRewindInstall", "Foreground service promotion denied: ${error.message}")
         }
     }
 
     private fun setForegroundAsyncSafely(info: ForegroundInfo) {
-        runCatching { setForegroundAsync(info) }
+        if (!foregroundAvailable) return
+        runCatching { setForegroundAsync(info) }.onFailure { foregroundAvailable = false }
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
@@ -89,7 +101,7 @@ internal class RetroRewindInstallWorker(
         }
 
         setForegroundSafely(foregroundInfo("Downloading Retro Rewind…"))
-        setPhase("download", 0, RetroRewindRelease.ARCHIVE_BYTES)
+        setPhase("download", 0, RetroRewindRelease.ARCHIVE_BYTES + RetroRewindRelease.UPDATE_BYTES)
         var lastDownloadPercent = -1L
         val download = RetroRewindArchiveDownload.downloadRelease(
             applicationContext.cacheDir.toPath(),
@@ -147,9 +159,9 @@ internal class RetroRewindInstallWorker(
         }
 
         try {
-            Files.deleteIfExists(
-                RetroRewindArchiveDownload.archivePath(applicationContext.cacheDir.toPath()),
-            )
+            val cachePath = applicationContext.cacheDir.toPath()
+            Files.deleteIfExists(RetroRewindArchiveDownload.archivePath(cachePath))
+            Files.deleteIfExists(RetroRewindArchiveDownload.updatePath(cachePath))
         } catch (_: Exception) {
             // A verified cache file is safe to reuse or remove on a later launch.
         }

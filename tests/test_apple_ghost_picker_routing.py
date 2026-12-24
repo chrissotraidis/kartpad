@@ -15,10 +15,12 @@ class AppleGhostPickerRouting(unittest.TestCase):
         source = source[source.index("@implementation KartPadRuntimeOverlayHost {"):]
         methods = []
         for signature in (
+            "- (void)cleanupPendingExportTempDir",
             "- (void)clearDocumentPickerFlags",
             "- (void)presentDocumentPicker:",
             "- (void)chooseSaveRestore:",
-            "- (void)presentGhostPicker:",
+            "- (void)presentGhostPicker:(UIDocumentPickerViewController *)picker importing:",
+            "- (void)presentGhostPicker:(UIDocumentPickerViewController *)picker\n",
             "- (void)documentPickerWasCancelled:",
             "- (void)documentPicker:(UIDocumentPickerViewController *)controller\n",
         ):
@@ -106,12 +108,17 @@ static BOOL KartPadStageMiiImport(NSData *, NSString **, NSError **) { ++miiCall
   NSString *_retroRatingImportProfile;
   NSDictionary *_retroGhostSelection;
   NSUInteger _ghostLicense;
+  NSURL *_pendingExportTempDir;
 }
+- (void)cleanupPendingExportTempDir;
 - (void)clearDocumentPickerFlags;
 - (void)presentDocumentPicker:(UIDocumentPickerViewController *)picker
                   prepareFlags:(void (^)(void))prepareFlags;
 - (void)chooseSaveRestore:(NSString *)profile;
 - (void)presentGhostPicker:(UIDocumentPickerViewController *)picker importing:(BOOL)importing;
+- (void)presentGhostPicker:(UIDocumentPickerViewController *)picker
+                 importing:(BOOL)importing
+             exportTempDir:(NSURL *)exportTempDir;
 - (void)showIntegrationAlert:(NSString *)title message:(NSString *)message;
 - (void)importRetroMusicFromURLs:(NSArray<NSURL *> *)urls;
 - (void)importTextureReplacementsFromURLs:(NSArray<NSURL *> *)urls deleteCopies:(BOOL)deleteCopies;
@@ -238,6 +245,14 @@ int main(int argc, char **argv) { @autoreleasepool {
     host->_choosingRetroFriendImport = YES;
     [host documentPicker:[UIDocumentPickerViewController new] didPickDocumentsAtURLs:@[friendUrl]];
     assert(retroFriendCalls == 1 && !host->_choosingRetroFriendImport && gameDataCalls == 0);
+    // Export temp directory must be removed when the export picker completes or cancels.
+    NSURL *exportDir = [directory URLByAppendingPathComponent:@"KartPadExport-test" isDirectory:YES];
+    assert([NSFileManager.defaultManager createDirectoryAtURL:exportDir withIntermediateDirectories:YES attributes:nil error:nil]);
+    [host presentGhostPicker:[UIDocumentPickerViewController new] importing:NO exportTempDir:exportDir];
+    assert(activePicker.delegate == host);
+    [host documentPickerWasCancelled:activePicker];
+    assert(host->_pendingExportTempDir == nil);
+    assert(![NSFileManager.defaultManager fileExistsAtPath:exportDir.path]);
   }
 } }
 '''

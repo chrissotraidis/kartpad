@@ -16,6 +16,7 @@ from __future__ import annotations
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -112,7 +113,9 @@ def arm64_ndk(ndk: Path, llvm: Path, shim: Path) -> Path:
     (resources / "lib/linux").symlink_to(clang_root / major / "lib/linux")
     for name in ("clang", "clang++"):
         wrapper = prebuilt / "bin" / name
-        wrapper.write_text(f'#!/bin/sh\nexec "{llvm / "bin" / name}" -resource-dir "{resources}" '
+        compiler_path = shlex.quote(str(llvm / "bin" / name))
+        resource_dir = shlex.quote(str(resources))
+        wrapper.write_text(f"#!/bin/sh\nexec {compiler_path} -resource-dir {resource_dir} "
                            '-rtlib=compiler-rt -unwindlib=libunwind -fuse-ld=lld "$@"\n')
         wrapper.chmod(0o755)
     for name in LLVM_TOOLS:
@@ -172,20 +175,33 @@ def keep_pack(platform_name: str, fingerprint: str, image_sha256: str, pack: Pat
     if folder is None:
         return
     stage = folder.with_name(folder.name + f".partial.{os.getpid()}")
+    old = folder.with_name(folder.name + f".old.{os.getpid()}")
+    moved_old = False
     try:
-        if stage.exists():
-            shutil.rmtree(stage)
+        if stage.exists() or stage.is_symlink():
+            shutil.rmtree(stage) if stage.is_dir() and not stage.is_symlink() else stage.unlink()
+        if old.exists() or old.is_symlink():
+            shutil.rmtree(old) if old.is_dir() and not old.is_symlink() else old.unlink()
         stage.mkdir(parents=True)
         shutil.copyfile(pack, stage / PACK_FILES[platform_name])
         shutil.copyfile(record, stage / PACK_RECORD)
-        if folder.exists():
-            shutil.rmtree(folder)
+        if folder.exists() or folder.is_symlink():
+            folder.rename(old)
+            moved_old = True
         stage.rename(folder)
+        moved_old = False
     except OSError as error:
+        if moved_old and old.exists() and not folder.exists():
+            try:
+                old.rename(folder)
+            except OSError:
+                pass
         print(f"Could not keep the game pack for the next update: {error}", flush=True)
     finally:
-        if stage.exists():
-            shutil.rmtree(stage, ignore_errors=True)
+        if stage.exists() or stage.is_symlink():
+            shutil.rmtree(stage, ignore_errors=True) if stage.is_dir() and not stage.is_symlink() else stage.unlink(missing_ok=True)
+        if old.exists() or old.is_symlink():
+            shutil.rmtree(old, ignore_errors=True) if old.is_dir() and not old.is_symlink() else old.unlink(missing_ok=True)
 
 
 def host_ndk(repo: Path, work_root: Path) -> Path:
@@ -205,11 +221,14 @@ def app_runtime(app: Path, destination: Path) -> Path:
     if app.suffix == ".so":
         return app
     destination.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(app) as archive:
-        try:
-            data = archive.read("lib/arm64-v8a/libmain.so")
-        except KeyError as error:
-            raise BuildError(f"not a KartPad APK (no lib/arm64-v8a/libmain.so): {app}") from error
+    try:
+        with zipfile.ZipFile(app) as archive:
+            try:
+                data = archive.read("lib/arm64-v8a/libmain.so")
+            except KeyError as error:
+                raise BuildError(f"not a KartPad APK (no lib/arm64-v8a/libmain.so): {app}") from error
+    except zipfile.BadZipFile as error:
+        raise BuildError(f"not a valid KartPad APK: {app}") from error
     library = destination / "libmain.so"
     library.write_bytes(data)
     return library
@@ -293,17 +312,28 @@ def build_android_pack(
             + ([] if cached else ["--record", str(record)]))
     with progress.stage("package"):
         output.parent.mkdir(parents=True, exist_ok=True)
-        if cached:
-            shutil.copyfile(cached / "libkartpad_game.so", output)
-        else:
-            run([str(_ndk_tool(ndk, "llvm-strip")), "--strip-unneeded", "-o", str(output), str(built)])
-            keep_pack("android", fingerprint, image_sha256, output, record)
+        partial = output.with_name(output.name + f".partial.{os.getpid()}")
+        try:
+            if partial.exists() or partial.is_symlink():
+                partial.unlink()
+            if cached:
+                shutil.copyfile(cached / "libkartpad_game.so", partial)
+            else:
+                run([str(_ndk_tool(ndk, "llvm-strip")), "--strip-unneeded", "-o", str(partial), str(built)])
+            partial.replace(output)
+            if not cached:
+                keep_pack("android", fingerprint, image_sha256, output, record)
+        finally:
+            if partial.exists() or partial.is_symlink():
+                partial.unlink()
     return PackResult(pack=output, pack_sha256=sha256_file(output))
 
 
 def _xcrun(tool: str) -> str:
-    import subprocess
-    return subprocess.check_output(["xcrun", "--find", tool], text=True).strip()
+    try:
+        return subprocess.check_output(["xcrun", "--find", tool], text=True).strip()
+    except (subprocess.CalledProcessError, OSError) as error:
+        raise BuildError(f"missing Xcode tool {tool}: {error}") from error
 
 
 def _ios_llvm() -> Path | None:
@@ -318,7 +348,10 @@ def _ios_llvm() -> Path | None:
 
 
 def _names(command: list[str]) -> set[str]:
-    return set(subprocess.run(command, check=True, capture_output=True, text=True).stdout.split())
+    try:
+        return set(subprocess.run(command, check=True, capture_output=True, text=True).stdout.split())
+    except subprocess.CalledProcessError as error:
+        raise BuildError(f"command failed ({command[0]}): {(error.stderr or '').strip() or error}") from error
 
 
 def mach_o_blobs(translation: Path) -> None:
@@ -348,8 +381,11 @@ def mach_o_blobs(translation: Path) -> None:
 
 def app_thread_locals(llvm: Path, executable: Path) -> list[str]:
     """The published app's thread-local exports (its __thread_vars section)."""
-    listing = subprocess.run([str(ios_sdk.llvm_tool(llvm, "llvm-nm")), "-m", "-g", "--defined-only",
-                              str(executable)], check=True, capture_output=True, text=True).stdout
+    try:
+        listing = subprocess.run([str(ios_sdk.llvm_tool(llvm, "llvm-nm")), "-m", "-g", "--defined-only",
+                                  str(executable)], check=True, capture_output=True, text=True).stdout
+    except subprocess.CalledProcessError as error:
+        raise BuildError(f"failed to inspect app thread-local exports: {(error.stderr or '').strip() or error}") from error
     return sorted(line.split()[-1] for line in listing.splitlines() if "(__DATA,__thread_vars)" in line)
 
 
@@ -362,8 +398,11 @@ def check_pack_imports(llvm: Path, pack: Path, executable: Path) -> None:
     imports = _names([nm, "-u", "-j", str(pack)])
     system = sorted(imports - _names([nm, "-g", "--defined-only", "-j", str(executable)]))
     cxx = [name for name in system if name.startswith("__Z")]
-    readable = subprocess.run([str(ios_sdk.llvm_tool(llvm, "llvm-cxxfilt"))], input="\n".join(cxx),
-                              capture_output=True, text=True, check=True).stdout.splitlines()
+    try:
+        readable = subprocess.run([str(ios_sdk.llvm_tool(llvm, "llvm-cxxfilt"))], input="\n".join(cxx),
+                                  capture_output=True, text=True, check=True).stdout.splitlines()
+    except subprocess.CalledProcessError as error:
+        raise BuildError(f"failed to demangle game pack imports: {(error.stderr or '').strip() or error}") from error
     standard = re.compile(r"((typeinfo name|typeinfo|construction vtable|vtable|VTT|guard variable) for "
                           r"|(non-)?virtual thunk to )?(std::|__cxxabiv1::|operator (new|delete))")
     unknown = [text for text in readable if not standard.match(text)]
@@ -400,13 +439,16 @@ def build_ios_pack(
     with progress.stage("compile"):
         executable = workspace / "app" / "KartPad"
         executable.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(app) as archive:
-            try:
-                executable.write_bytes(archive.read("Payload/KartPad.app/KartPad"))
-            except KeyError as error:
-                raise BuildError(f"not a KartPad IPA: {app}") from error
-            if "Payload/KartPad.app/Frameworks/libkartpad_game.dylib" in archive.namelist():
-                raise BuildError(f"this IPA already contains a game pack: {app}")
+        try:
+            with zipfile.ZipFile(app) as archive:
+                try:
+                    executable.write_bytes(archive.read("Payload/KartPad.app/KartPad"))
+                except KeyError as error:
+                    raise BuildError(f"not a KartPad IPA: {app}") from error
+                if "Payload/KartPad.app/Frameworks/libkartpad_game.dylib" in archive.namelist():
+                    raise BuildError(f"this IPA already contains a game pack: {app}")
+        except zipfile.BadZipFile as error:
+            raise BuildError(f"not a valid KartPad IPA: {app}") from error
         build = workspace / "ios-pack-build"
         record = workspace / "ios-pack.pack-symbols.json"
         if cached is None:
@@ -428,34 +470,44 @@ def build_ios_pack(
              f"-DKARTPAD_PACK_FINGERPRINT={fingerprint}",
              "-DMKW_GAME_PACK_DEFINITIONS=" + ";".join(pack_fingerprint.definitions(repo, "ios"))])
             run(["cmake", "--build", str(build), "--target", "kartpad_game", "--parallel", str(jobs)])
-            if llvm:
-                check_pack_imports(llvm, build / "libkartpad_game.dylib", executable)
     built = build / "libkartpad_game.dylib"
     tool = (lambda name: str(ios_sdk.llvm_tool(llvm, name))) if llvm else _xcrun
     with progress.stage("check"):
         checked = cached / PACK_RECORD if cached else built
         run([sys.executable, str(repo / "scripts/check-game-pack-state.py"),
              tool("llvm-nm"), str(checked), str(executable)] + ([] if cached else ["--record", str(record)]))
+        if llvm:
+            check_pack_imports(llvm, cached / PACK_FILES["ios"] if cached else built, executable)
     with progress.stage("package"):
         pack = workspace / "libkartpad_game.dylib"
         if cached:
             shutil.copyfile(cached / PACK_FILES["ios"], pack)
         else:
-            pack.write_bytes(built.read_bytes())
+            shutil.copyfile(built, pack)
             run([tool("llvm-strip" if llvm else "strip"), "-x", str(pack)])
             run([tool("llvm-install-name-tool" if llvm else "install_name_tool"),
                  "-id", "@rpath/libkartpad_game.dylib", str(pack)])
             keep_pack("ios", fingerprint, image_sha256, pack, record)
         output.parent.mkdir(parents=True, exist_ok=True)
-        partial = output.with_name(output.name + ".partial")
-        with zipfile.ZipFile(app) as source, zipfile.ZipFile(
-                partial, "w", compression=zipfile.ZIP_DEFLATED) as target:
-            for item in source.infolist():
-                target.writestr(item, source.read(item))
-            info = zipfile.ZipInfo("Payload/KartPad.app/Frameworks/libkartpad_game.dylib",
-                                   (1980, 1, 1, 0, 0, 0))
-            info.create_system = 3
-            info.external_attr = 0o100755 << 16
-            target.writestr(info, pack.read_bytes(), compress_type=zipfile.ZIP_DEFLATED)
-        partial.replace(output)
+        partial = output.with_name(output.name + f".partial.{os.getpid()}")
+        try:
+            if partial.exists() or partial.is_symlink():
+                partial.unlink()
+            with zipfile.ZipFile(app) as source, zipfile.ZipFile(
+                    partial, "w", compression=zipfile.ZIP_DEFLATED) as target:
+                for item in source.infolist():
+                    target.writestr(item, source.read(item))
+                info = zipfile.ZipInfo("Payload/KartPad.app/Frameworks/libkartpad_game.dylib",
+                                       (1980, 1, 1, 0, 0, 0))
+                info.create_system = 3
+                info.external_attr = 0o100755 << 16
+                info.compress_type = zipfile.ZIP_DEFLATED
+                with pack.open("rb") as src, target.open(info, "w") as dst:
+                    shutil.copyfileobj(src, dst, 1024 * 1024)
+            partial.replace(output)
+        except zipfile.BadZipFile as error:
+            raise BuildError(f"not a valid KartPad IPA: {app}") from error
+        finally:
+            if partial.exists() or partial.is_symlink():
+                partial.unlink()
     return PackResult(pack=output, pack_sha256=sha256_file(output))

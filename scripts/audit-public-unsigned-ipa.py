@@ -77,7 +77,8 @@ def main() -> int:
             lowered = name.lower()
             if Path(lowered).suffix in FORBIDDEN_SUFFIXES:
                 fail(f"forbidden private or signing file: {name}")
-            if "_codesignature" in path.parts or path.name == "embedded.mobileprovision":
+            lowered_parts = [part.lower() for part in path.parts]
+            if "_codesignature" in lowered_parts or path.name.lower() == "embedded.mobileprovision":
                 fail(f"signing residue found: {name}")
         app_roots = {
             "/".join(PurePosixPath(name).parts[:2])

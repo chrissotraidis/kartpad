@@ -6,8 +6,11 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInstaller
+import android.content.pm.PackageManager
 import android.content.res.ColorStateList
+import androidx.core.content.ContextCompat
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -52,8 +55,10 @@ open class KartPadChooserActivity : Activity() {
     private var updateLink: Button? = null
     private var updateAfterSettings: KartPadUpdateCheck.Update? = null
     private var updateReceiver: BroadcastReceiver? = null
+    private var activeUpdateDialog: AlertDialog? = null
     @Volatile private var updateCancelled = false
-    private var updateInstalling = false
+    @Volatile private var updateInstalling = false
+    @Volatile private var activeUpdateSessionId = -1
     private val primaryTextColor get() = if (darkMode) Color.rgb(247, 247, 247) else Color.rgb(12, 17, 26)
     private val secondaryForeground get() = if (darkMode) Color.rgb(170, 170, 170) else Color.rgb(94, 94, 94)
     private val racingRed get() = if (darkMode) Color.rgb(255, 51, 66) else Color.rgb(204, 9, 31)
@@ -77,6 +82,7 @@ open class KartPadChooserActivity : Activity() {
         super.onCreate(savedInstanceState)
         KartPadPhoneAdviceDialog.warmUp()
         exportSession = savedInstanceState?.getString("diagnostic_session")
+        exportDiagnosticsPending = savedInstanceState?.getBoolean("diagnostic_export_pending", false) == true
         preferredLaunch = KartPadPreferredLaunch(
             savedInstanceState?.getBoolean(STATE_PREFERRED_CONSUMED) == true ||
                 intent.getBooleanExtra(EXTRA_SKIP_PREFERRED_GAME, false) || pausedProfile() != null,
@@ -141,6 +147,7 @@ open class KartPadChooserActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString("diagnostic_session", exportSession)
+        outState.putBoolean("diagnostic_export_pending", exportDiagnosticsPending)
         outState.putBoolean(STATE_PREFERRED_CONSUMED, preferredLaunch.consumed)
         super.onSaveInstanceState(outState)
     }
@@ -151,6 +158,8 @@ open class KartPadChooserActivity : Activity() {
         updateCancelled = true
         updateReceiver?.let { runCatching { unregisterReceiver(it) } }
         updateReceiver = null
+        runCatching { activeUpdateDialog?.dismiss() }
+        activeUpdateDialog = null
         super.onDestroy()
     }
 
@@ -300,16 +309,21 @@ open class KartPadChooserActivity : Activity() {
                     "KartPad asks again only when an update needs a new game pack.",
             )
             .setNegativeButton("Get PadMint") { _, _ ->
-                startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(KartPadGamePack.PADMINT_URL)))
+                openWeb(KartPadGamePack.PADMINT_URL)
             }
             .setNeutralButton("Cancel") { _, _ -> pendingProfile = null }
             .setPositiveButton("Choose file") { _, _ ->
-                startActivityForResult(
-                    Intent(Intent.ACTION_OPEN_DOCUMENT)
-                        .addCategory(Intent.CATEGORY_OPENABLE)
-                        .setType("*/*"),
-                    REQUEST_GAME_PACK,
-                )
+                runCatching {
+                    startActivityForResult(
+                        Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .setType("*/*"),
+                        REQUEST_GAME_PACK,
+                    )
+                }.onFailure {
+                    pendingProfile = null
+                    showStatus("No file picker is available on this device.")
+                }
             }
             .show()
     }
@@ -421,6 +435,7 @@ open class KartPadChooserActivity : Activity() {
             .setNegativeButton("Cancel") { _, _ -> updateCancelled = true }
             .setCancelable(false)
             .show()
+        activeUpdateDialog = dialog
         listenForInstall(update, dialog)
         val context = applicationContext
         Thread {
@@ -441,14 +456,19 @@ open class KartPadChooserActivity : Activity() {
                     bar.isIndeterminate = true
                     dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.isEnabled = false
                 }
+                activeUpdateSessionId = -1
                 updateInstalling = true
-                KartPadUpdateInstaller.install(context, apk)
+                KartPadUpdateInstaller.install(context, apk) { sessionId ->
+                    activeUpdateSessionId = sessionId
+                }
             }
             result.onFailure { error ->
                 updateInstalling = false
+                activeUpdateSessionId = -1
                 runOnUiThread {
                     if (isFinishing || isDestroyed) return@runOnUiThread
-                    dialog.dismiss()
+                    if (activeUpdateDialog === dialog) activeUpdateDialog = null
+                    runCatching { if (dialog.isShowing) dialog.dismiss() }
                     if (error !is KartPadUpdateInstaller.Cancelled) showUpdateFailed(update, error.message)
                 }
             }
@@ -460,7 +480,17 @@ open class KartPadChooserActivity : Activity() {
         updateReceiver?.let { runCatching { unregisterReceiver(it) } }
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
-                if (!updateInstalling) return
+                if (isFinishing || isDestroyed || !updateInstalling) return
+                val expectedSessionId = activeUpdateSessionId
+                if (expectedSessionId == -1 ||
+                    intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1) != expectedSessionId
+                ) {
+                    return
+                }
+                val dismissUpdateDialog = {
+                    if (activeUpdateDialog === dialog) activeUpdateDialog = null
+                    runCatching { if (dialog.isShowing) dialog.dismiss() }
+                }
                 when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
                     PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                         val confirm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -468,18 +498,30 @@ open class KartPadChooserActivity : Activity() {
                         } else {
                             @Suppress("DEPRECATION") intent.getParcelableExtra(Intent.EXTRA_INTENT)
                         }
-                        // Only Android's own confirmation screen, never one of KartPad's.
-                        if (confirm != null && confirm.component?.packageName != packageName) {
-                            runCatching { startActivity(confirm) }
+                        // Only Android's own system confirmation screen, never KartPad or a third-party app.
+                        if (isTrustedInstallerConfirmIntent(confirm)) {
+                            runCatching { startActivity(confirm!!) }.onFailure {
+                                updateInstalling = false
+                                activeUpdateSessionId = -1
+                                dismissUpdateDialog()
+                                showUpdateFailed(update, "Could not open Android's update confirmation screen.")
+                            }
+                        } else {
+                            updateInstalling = false
+                            activeUpdateSessionId = -1
+                            dismissUpdateDialog()
+                            showUpdateFailed(update, "Could not verify Android's update confirmation screen.")
                         }
                     }
                     PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> {
                         updateInstalling = false
-                        dialog.dismiss()
+                        activeUpdateSessionId = -1
+                        dismissUpdateDialog()
                     }
                     else -> {
                         updateInstalling = false
-                        dialog.dismiss()
+                        activeUpdateSessionId = -1
+                        dismissUpdateDialog()
                         showUpdateFailed(update, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE))
                     }
                 }
@@ -487,11 +529,27 @@ open class KartPadChooserActivity : Activity() {
         }
         updateReceiver = receiver
         val filter = IntentFilter(KartPadUpdateInstaller.ACTION_STATUS)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(receiver, filter)
-        }
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+    }
+
+    private fun isTrustedInstallerConfirmIntent(confirm: Intent?): Boolean {
+        if (confirm == null) return false
+        if (confirm.component?.packageName == packageName) return false
+        val resolved = confirm.resolveActivity(packageManager) ?: return false
+        if (resolved.packageName == packageName) return false
+        val appInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                packageManager.getApplicationInfo(
+                    resolved.packageName,
+                    PackageManager.ApplicationInfoFlags.of(0),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                packageManager.getApplicationInfo(resolved.packageName, 0)
+            }
+        }.getOrNull() ?: return false
+        val systemFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+        return (appInfo.flags and systemFlags) != 0
     }
 
     private fun showUpdateFailed(update: KartPadUpdateCheck.Update, reason: String?) {
@@ -750,12 +808,16 @@ open class KartPadChooserActivity : Activity() {
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton("Choose file") { _, _ ->
                             pendingProfile = null
-                            startActivityForResult(
-                                Intent(Intent.ACTION_OPEN_DOCUMENT)
-                                    .addCategory(Intent.CATEGORY_OPENABLE)
-                                    .setType("*/*"),
-                                REQUEST_GAME_PACK,
-                            )
+                            runCatching {
+                                startActivityForResult(
+                                    Intent(Intent.ACTION_OPEN_DOCUMENT)
+                                        .addCategory(Intent.CATEGORY_OPENABLE)
+                                        .setType("*/*"),
+                                    REQUEST_GAME_PACK,
+                                )
+                            }.onFailure {
+                                showStatus("No file picker is available on this device.")
+                            }
                         }
                         .show()
                 }
@@ -777,21 +839,31 @@ open class KartPadChooserActivity : Activity() {
                             // Early startup failures still have OS exit history, even without console.log.
                             exportSession = null
                             exportDiagnosticsPending = true
-                            startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                                addCategory(Intent.CATEGORY_OPENABLE)
-                                type = "application/zip"
-                                putExtra(Intent.EXTRA_TITLE, "KartPad-private-diagnostics.zip")
-                            }, REQUEST_DIAGNOSTICS)
-                        }
-                        else AlertDialog.Builder(this@KartPadChooserActivity).setTitle("Choose the game session")
-                            .setItems(sessions.map { "${it.profileLabel}\nLast written: ${java.util.Date(it.modified)}" }.toTypedArray()) { _, index ->
-                                exportSession = sessions[index].id
-                                exportDiagnosticsPending = true
+                            runCatching {
                                 startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                     addCategory(Intent.CATEGORY_OPENABLE)
                                     type = "application/zip"
                                     putExtra(Intent.EXTRA_TITLE, "KartPad-private-diagnostics.zip")
                                 }, REQUEST_DIAGNOSTICS)
+                            }.onFailure {
+                                exportDiagnosticsPending = false
+                                showStatus("No file picker is available to save diagnostics on this device.")
+                            }
+                        }
+                        else AlertDialog.Builder(this@KartPadChooserActivity).setTitle("Choose the game session")
+                            .setItems(sessions.map { "${it.profileLabel}\nLast written: ${java.util.Date(it.modified)}" }.toTypedArray()) { _, index ->
+                                exportSession = sessions[index].id
+                                exportDiagnosticsPending = true
+                                runCatching {
+                                    startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                                        addCategory(Intent.CATEGORY_OPENABLE)
+                                        type = "application/zip"
+                                        putExtra(Intent.EXTRA_TITLE, "KartPad-private-diagnostics.zip")
+                                    }, REQUEST_DIAGNOSTICS)
+                                }.onFailure {
+                                    exportDiagnosticsPending = false
+                                    showStatus("No file picker is available to save diagnostics on this device.")
+                                }
                             }.setNegativeButton("Back", null).show()
                     }.show()
             }

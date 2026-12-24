@@ -48,16 +48,50 @@ static const NSUInteger KartPadUpdateMaximumBytes = 512 * 1024;
   return NO;
 }
 
+[[maybe_unused]] static BOOL KartPadIsValidReleaseURL(NSString *rawURL) {
+  if (![rawURL isKindOfClass:NSString.class] || rawURL.length == 0) return NO;
+  NSURLComponents *components = [NSURLComponents componentsWithString:rawURL];
+  if (components == nil || components.URL == nil) return NO;
+  if (![components.scheme.lowercaseString isEqualToString:@"https"]) return NO;
+  if (![components.host.lowercaseString isEqualToString:@"github.com"]) return NO;
+  if (components.user != nil || components.password != nil || components.port != nil ||
+      components.query != nil || components.fragment != nil) {
+    return NO;
+  }
+  NSString *path = components.path;
+  if (![path hasPrefix:@"/chrissotraidis/kartpad/releases/tag/"]) return NO;
+  NSString *tag = [path substringFromIndex:[@"/chrissotraidis/kartpad/releases/tag/" length]];
+  if (tag.length == 0 || [tag containsString:@"/"]) return NO;
+  for (NSString *segment in [path componentsSeparatedByString:@"/"]) {
+    if ([segment isEqualToString:@".."] || [segment isEqualToString:@"."]) return NO;
+  }
+  NSString *encodedPath = components.percentEncodedPath ?: @"";
+  if ([encodedPath rangeOfString:@".."].location != NSNotFound ||
+      [encodedPath rangeOfString:@"%2e" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+      [encodedPath rangeOfString:@"%2f" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+      [encodedPath rangeOfString:@"%5c" options:NSCaseInsensitiveSearch].location != NSNotFound ||
+      [encodedPath rangeOfString:@"\\"].location != NSNotFound) {
+    return NO;
+  }
+  return YES;
+}
+
 // @{@"version", @"page"} for a published release, or nil.
 [[maybe_unused]] static NSDictionary<NSString *, NSString *> *KartPadParseRelease(NSData *data) {
   if (data.length == 0 || data.length > KartPadUpdateMaximumBytes) return nil;
   id release = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
   if (![release isKindOfClass:NSDictionary.class]) return nil;
-  if ([release[@"draft"] boolValue] || [release[@"prerelease"] boolValue]) return nil;
+  id draft = release[@"draft"];
+  id prerelease = release[@"prerelease"];
+  if ((draft != nil && (![draft isKindOfClass:NSNumber.class] || [draft boolValue])) ||
+      (prerelease != nil && (![prerelease isKindOfClass:NSNumber.class] || [prerelease boolValue]))) {
+    return nil;
+  }
   NSArray<NSNumber *> *parts = KartPadReleaseParts(release[@"tag_name"]);
   NSString *page = release[@"html_url"];
   if (parts == nil || ![page isKindOfClass:NSString.class] ||
-      ![page hasPrefix:KartPadUpdateReleasePrefix]) return nil;
+      ![page hasPrefix:KartPadUpdateReleasePrefix] ||
+      !KartPadIsValidReleaseURL(page)) return nil;
   NSString *version = [release[@"tag_name"] stringByTrimmingCharactersInSet:
       NSCharacterSet.whitespaceAndNewlineCharacterSet];
   if ([version hasPrefix:@"v"]) version = [version substringFromIndex:1];
@@ -70,7 +104,8 @@ static const NSUInteger KartPadUpdateMaximumBytes = 512 * 1024;
   NSString *version = [defaults stringForKey:KartPadUpdateVersionKey];
   NSString *page = [defaults stringForKey:KartPadUpdatePageKey];
   NSString *installed = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
-  if (version == nil || page == nil || !KartPadReleaseIsNewer(version, installed)) return nil;
+  if (version == nil || page == nil || !KartPadIsValidReleaseURL(page) ||
+      !KartPadReleaseIsNewer(version, installed)) return nil;
   return @{@"version": version, @"page": page};
 }
 

@@ -13,16 +13,24 @@ internal object KartPadControllerMapping {
     private const val PREFERENCES = "kartpad_controller_mapping_v3"
     private const val PREVIOUS_PREFERENCES = "kartpad_controller_mapping_v2"
     private const val LEGACY_PREFERENCES = "kartpad_controller_mapping_v1"
+    private val keyNames = Array(defaults.size) { "game_$it" }
+
+    @Volatile private var cachedPrefsRef: java.lang.ref.WeakReference<Any>? = null
+    @Volatile private var cachedMapping: IntArray? = null
 
     fun load(context: Context): IntArray {
         val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
-        if (defaults.indices.none { preferences.contains("game_$it") }) {
+        val cached = cachedMapping
+        if (cached != null && cachedPrefsRef?.get() === preferences) {
+            return cached.copyOf()
+        }
+        if (defaults.indices.none { preferences.contains(keyNames[it]) }) {
             val previous = context.getSharedPreferences(PREVIOUS_PREFERENCES, Context.MODE_PRIVATE)
-            val hasPrevious = defaults.indices.any { previous.contains("game_$it") }
+            val hasPrevious = defaults.indices.any { previous.contains(keyNames[it]) }
             val legacy = if (hasPrevious) previous else
                 context.getSharedPreferences(LEGACY_PREFERENCES, Context.MODE_PRIVATE)
             val mapping = defaults.copyOf()
-            for (index in 0 until (if (hasPrevious) 7 else 5)) mapping[index] = legacy.getInt("game_$index", defaults[index])
+            for (index in 0 until (if (hasPrevious) 7 else 5)) mapping[index] = legacy.getInt(keyNames[index], defaults[index])
             if (mapping.toSet() != defaults.toSet()) {
                 defaults.copyInto(mapping)
             }
@@ -30,9 +38,12 @@ internal object KartPadControllerMapping {
             return mapping
         }
         val mapping = IntArray(defaults.size) { index ->
-            preferences.getInt("game_$index", defaults[index])
+            preferences.getInt(keyNames[index], defaults[index])
         }
-        return if (isValid(mapping)) mapping else defaults.copyOf()
+        val resolved = if (isValid(mapping)) mapping else defaults.copyOf()
+        cachedPrefsRef = java.lang.ref.WeakReference(preferences)
+        cachedMapping = resolved.copyOf()
+        return resolved
     }
 
     fun assign(context: Context, game: Int, physical: Int, keepOtherAssignments: Boolean = false): IntArray {
@@ -54,9 +65,12 @@ internal object KartPadControllerMapping {
 
     private fun save(context: Context, mapping: IntArray) {
         if (!isValid(mapping)) return
-        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().apply {
-            mapping.forEachIndexed { index, physical -> putInt("game_$index", physical) }
+        val preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+        preferences.edit().apply {
+            mapping.forEachIndexed { index, physical -> putInt(keyNames[index], physical) }
         }.apply()
+        cachedPrefsRef = java.lang.ref.WeakReference(preferences)
+        cachedMapping = mapping.copyOf()
     }
 
     private fun isValid(mapping: IntArray): Boolean =

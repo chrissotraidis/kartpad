@@ -11,7 +11,7 @@ fun main() {
     try {
         val files = File(root, "files").apply { mkdirs() }
         val logs = File(files, "KartPad/Logs/session").apply { mkdirs() }
-        File(logs, "console.log").writeText("[runtime] WiiCompiled vTEST\ncurrent session")
+        File(logs, "console.log").writeText("[runtime] WiiCompiled vTEST\ncurrent session\npath=${files.absolutePath}/KartPad/test\n")
         val older = File(files, "KartPad/Logs/older").apply { mkdirs() }
         File(older, "console.log").apply { writeText("OTHER_SESSION"); setLastModified(1) }
         File(files, "KartPad/Logs/android-health.log").writeText("UNRELATED_HEALTH")
@@ -36,7 +36,7 @@ fun main() {
         KartPadDiagnosticExport.write(Context(files), Uri(zipFile))
         ZipFile(zipFile).use { zip ->
             val entries = zip.entries().asSequence().toList()
-            check(entries.size == 14) // 12 bounded logs and 2 export-time metadata entries
+            check(entries.size == 16) // 12 bounded logs and 4 export-time metadata entries
             check(entries.none { "linked-save" in it.name || "memory.bin" in it.name || "NAND" in it.name })
             check(entries.none { "older" in it.name || "android-health" in it.name })
             check(zip.getEntry("Logs/session/crash_0.txt") == null)
@@ -49,6 +49,8 @@ fun main() {
             val shortened = zip.getInputStream(zip.getEntry("Logs/session/crash_large.txt")).bufferedReader().readText()
             check(shortened.startsWith("VERSION_HEADER_MUST_REMAIN"))
             check(shortened.contains("middle of log omitted"))
+            val consoleOut = zip.getInputStream(zip.getEntry("Logs/session/console.log")).bufferedReader().readText()
+            check(!consoleOut.contains(files.absolutePath) && consoleOut.contains("<app-files>/KartPad/test"))
         }
         KartPadDiagnosticExport.write(Context(files), Uri(zipFile), "older")
         ZipFile(zipFile).use { zip ->
@@ -62,14 +64,14 @@ fun main() {
         check(text.contains("VERSION_HEADER_MUST_REMAIN") && text.contains("middle omitted"))
         check(text.contains("[runtime] WiiCompiled vTEST"))
         check(textFile.length() < 4L * 1024 * 1024)
-        check(listOf("PRIVATE_NAND", "PRIVATE_MEMORY", "OTHER_SESSION", "UNRELATED_HEALTH").none { it in text })
+        check(listOf("PRIVATE_NAND", "PRIVATE_MEMORY", "OTHER_SESSION").none { it in text })
         KartPadDiagnosticExport.writeText(Context(files), Uri(textFile), "older")
         check(textFile.readText().contains("OTHER_SESSION"))
         check(!textFile.readText().contains("VERSION_HEADER_MUST_REMAIN"))
         check(runCatching { KartPadDiagnosticExport.writeText(Context(files), Uri(textFile), "../NAND") }.isFailure)
         val emptyFiles = File(root, "empty").apply { mkdirs() }
         KartPadDiagnosticExport.write(Context(emptyFiles), Uri(zipFile))
-        ZipFile(zipFile).use { check(it.size() == 2) }
+        ZipFile(zipFile).use { check(it.size() == 4) }
         val aliasFiles = File(root, "alias-files").apply { mkdirs() }
         File(aliasFiles, "KartPad").mkdirs()
         Files.createSymbolicLink(File(aliasFiles, "KartPad/Logs").toPath(), logs.parentFile.toPath())

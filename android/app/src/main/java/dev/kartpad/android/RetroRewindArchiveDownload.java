@@ -248,7 +248,7 @@ final class RetroRewindArchiveDownload {
                 try (InputStream input = new BufferedInputStream(connection.getInputStream())) {
                     Error error = transferResuming(input, partial,
                             expectedBytes, expectedSha256, transferOffset,
-                            cancellation, progress);
+                            cancellation, progress, declaredBytes == expectedResponseBytes);
                     return result(error, false);
                 }
             } catch (IOException exception) {
@@ -291,6 +291,19 @@ final class RetroRewindArchiveDownload {
             long resumeOffset,
             Cancellation cancellation,
             Progress progress) {
+        return transferResuming(input, partial, expectedBytes, expectedSha256,
+                resumeOffset, cancellation, progress, false);
+    }
+
+    static Error transferResuming(
+            InputStream input,
+            Path partial,
+            long expectedBytes,
+            String expectedSha256,
+            long resumeOffset,
+            Cancellation cancellation,
+            Progress progress,
+            boolean declaredLengthMatched) {
         byte[] expectedDigest = decodeSha256(expectedSha256);
         if (expectedBytes < 0 || expectedDigest == null || cancellation == null ||
                 progress == null || resumeOffset < 0 || resumeOffset > expectedBytes) {
@@ -382,7 +395,11 @@ final class RetroRewindArchiveDownload {
         }
 
         if (total != expectedBytes) {
-            return Error.SIZE_MISMATCH;
+            // When Content-Length already matched expectedResponseBytes, an early EOF is a
+            // truncated mid-stream connection drop — preserve the partial for Range resume.
+            return (declaredLengthMatched && total < expectedBytes)
+                    ? Error.NETWORK_FAILURE
+                    : Error.SIZE_MISMATCH;
         }
         return MessageDigest.isEqual(digest.digest(), expectedDigest)
                 ? Error.NONE : Error.HASH_MISMATCH;

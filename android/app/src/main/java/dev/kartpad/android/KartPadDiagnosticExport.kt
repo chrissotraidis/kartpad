@@ -13,6 +13,37 @@ internal object KartPadDiagnosticExport {
     private const val MAX_FILES = 12
     private const val HEADER_BYTES = 16 * 1024
     private const val DRAW_SELF_CHECK = "KartPad draw self-check:"
+    private val ANDROID_APP_DATA_PATH = Regex("""/data/(?:user/\d+|data)/[^\s/'"()]+""")
+
+    /** Replaces app-private filesystem paths with stable placeholders in exported text logs. */
+    internal fun redactPaths(context: Context, text: String): String {
+        if (text.isEmpty()) return text
+        var redacted = text
+        fun replaceDir(dir: File?, placeholder: String) {
+            if (dir == null) return
+            val absolute = runCatching { dir.absolutePath }.getOrNull()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+            val canonical = runCatching { dir.canonicalPath }.getOrNull()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+            if (absolute != null && absolute in redacted) {
+                redacted = redacted.replace(absolute, placeholder)
+            }
+            if (canonical != null && canonical != absolute && canonical in redacted) {
+                redacted = redacted.replace(canonical, placeholder)
+            }
+        }
+        replaceDir(context.filesDir, "<app-files>")
+        val cacheDir = runCatching {
+            context.javaClass.getMethod("getCacheDir").invoke(context) as? File
+        }.getOrNull()
+        replaceDir(cacheDir, "<app-cache>")
+        val dataDir = runCatching {
+            context.javaClass.getMethod("getDataDir").invoke(context) as? File
+        }.getOrNull()
+        replaceDir(dataDir, "<app-data>")
+        if ("/data/" in redacted) {
+            redacted = ANDROID_APP_DATA_PATH.replace(redacted, "<app-data>")
+        }
+        return redacted
+    }
 
     data class Session(val id: String, val modified: Long, val profile: String?) {
         val profileLabel: String get() = when (profile) {
@@ -62,7 +93,7 @@ internal object KartPadDiagnosticExport {
 
     // Root journal can contain several processes/sessions; never silently label
     // it as the selected session. Only a bounded tail of this allowlisted file.
-    private fun healthEvidence(root: File): ByteArray = runCatching {
+    private fun healthEvidence(context: Context, root: File): ByteArray = runCatching {
         val file = File(root, "android-health.log")
         if (!file.isFile || file.absoluteFile != file.canonicalFile)
             return@runCatching "Health journal unavailable.\n".toByteArray()
@@ -80,18 +111,18 @@ internal object KartPadDiagnosticExport {
                 if (n <= 0) break
                 read += n
             }
-            val bytes = data.copyOf(read)
-            "Health history: match pid/unix_ms to the selected session; older entries may lack them. Earlier bytes omitted=$omitted; concurrent reset=${read < count}; first line may be partial.\n".toByteArray() + bytes
+            val text = redactPaths(context, String(data, 0, read, Charsets.UTF_8))
+            ("Health history: match pid/unix_ms to the selected session; older entries may lack them. Earlier bytes omitted=$omitted; concurrent reset=${read < count}; first line may be partial.\n" + text).toByteArray(Charsets.UTF_8)
         }
     }.getOrElse { "Health journal unavailable; session and OS evidence retained.\n".toByteArray() }
 
     /** The session's last draw self-check line, shown first because a long console's middle is cut. */
-    private fun drawSelfCheck(directory: File?): String = runCatching {
+    private fun drawSelfCheck(context: Context, directory: File?): String = runCatching {
         val console = directory?.let { File(it, "console.log") }
         if (console == null || !console.isFile || console.absoluteFile != console.canonicalFile) return@runCatching null
         var last: String? = null
         console.useLines { lines -> lines.forEach { if (it.contains(DRAW_SELF_CHECK)) last = it.substringAfter(DRAW_SELF_CHECK).trim() } }
-        last
+        last?.let { redactPaths(context, it) }
     }.getOrNull() ?: "not run in this session"
 
     /** Selected runtime session plus labelled OS/health history; never saves or identity files. */
@@ -115,16 +146,16 @@ internal object KartPadDiagnosticExport {
                 appendLine("Export-time device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}; API ${android.os.Build.VERSION.SDK_INT}")
                 appendLine("Selected session: ${session?.id ?: "no runtime session"}; console last written (Unix ms): ${session?.modified ?: "unavailable"}")
                 appendLine("Selected session profile: ${session?.profileLabel ?: "unavailable"}")
-                appendLine("Draw self-check: ${drawSelfCheck(directory)}")
+                appendLine("Draw self-check: ${drawSelfCheck(context, directory)}")
                 appendLine("Older session version must be read from its console header; otherwise unknown.")
                 appendLine("OS exit history below may cover other sessions; match timestamp and recorded build/profile. Session text is capped at 256 KiB per file.")
             }.toByteArray())
             out.write("\n--- process-exits.json (recent OS history, not automatic session attribution) ---\n".toByteArray())
-            out.write(KartPadExitDiagnostics.snapshot(context).toByteArray())
+            out.write(redactPaths(context, KartPadExitDiagnostics.snapshot(context)).toByteArray(Charsets.UTF_8))
             out.write("\n--- Native crash frames (recent OS history; match timestamp) ---\n".toByteArray())
-            out.write(KartPadExitTraces.summary(context).toByteArray())
+            out.write(redactPaths(context, KartPadExitTraces.summary(context)).toByteArray(Charsets.UTF_8))
             out.write("\n--- Recent health history (not automatic session attribution) ---\n".toByteArray())
-            out.write(healthEvidence(root))
+            out.write(healthEvidence(context, root))
             for (file in files) {
                 out.write("\n--- ${file.name} ---\n".toByteArray())
                 RandomAccessFile(file, "r").use { input ->
@@ -133,17 +164,16 @@ internal object KartPadDiagnosticExport {
                     if (size <= cap) {
                         val bytes = ByteArray(size.toInt())
                         input.readFully(bytes)
-                        out.write(bytes)
+                        out.write(redactPaths(context, String(bytes, Charsets.UTF_8)).toByteArray(Charsets.UTF_8))
                     } else {
                         val header = ByteArray(16 * 1024)
                         input.readFully(header)
-                        out.write(header)
-                        val marker = "\n[KartPad: middle omitted; recent tail follows]\n".toByteArray()
-                        out.write(marker)
-                        val tail = ByteArray(cap - header.size - marker.size)
+                        val marker = "\n[KartPad: middle omitted; recent tail follows]\n"
+                        val tail = ByteArray(cap - header.size - marker.length)
                         input.seek(size - tail.size)
                         input.readFully(tail)
-                        out.write(tail)
+                        val combined = String(header, Charsets.UTF_8) + marker + String(tail, Charsets.UTF_8)
+                        out.write(redactPaths(context, combined).toByteArray(Charsets.UTF_8))
                     }
                 }
             }
@@ -175,7 +205,7 @@ internal object KartPadDiagnosticExport {
                 appendLine("The selected console.log header is retained. If it has no version, the session runtime version is unknown.")
                 appendLine("Selected game session: ${session?.id ?: "none available"}")
                 appendLine("Selected session profile: ${session?.profileLabel ?: "unavailable"}")
-                appendLine("Draw self-check: ${drawSelfCheck(directory)}")
+                appendLine("Draw self-check: ${drawSelfCheck(context, directory)}")
                 appendLine("Session console last-written time (Unix ms): ${session?.modified ?: "unavailable"}")
                 appendLine("Read Logs/${session?.id ?: "<no session>"}/console.log and any crash text from the same folder.")
                 appendLine("Runtime logs are from this session. OS-exits separately contains up to three recent app ANR/native-crash traces and their timestamps, when Android retains them.")
@@ -188,33 +218,40 @@ internal object KartPadDiagnosticExport {
             zip.write(KartPadReportContext.snapshot(context, null).toString(2).toByteArray())
             zip.closeEntry()
             zip.putNextEntry(ZipEntry("process-exits.json"))
-            zip.write(KartPadExitDiagnostics.snapshot(context).toByteArray())
+            zip.write(redactPaths(context, KartPadExitDiagnostics.snapshot(context)).toByteArray(Charsets.UTF_8))
             zip.closeEntry()
             KartPadExitTraces.write(context, zip)
             zip.putNextEntry(ZipEntry("health-history.txt"))
-            zip.write(healthEvidence(root))
+            zip.write(healthEvidence(context, root))
             zip.closeEntry()
-            val buffer = ByteArray(32 * 1024)
             for (file in files) {
                 zip.putNextEntry(ZipEntry("Logs/" + file.relativeTo(root).invariantSeparatorsPath))
                 RandomAccessFile(file, "r").use { input ->
+                    val readUpTo = { maxLen: Int ->
+                        val out = java.io.ByteArrayOutputStream(maxLen)
+                        val chunk = ByteArray(minOf(maxLen, 16 * 1024))
+                        var remaining = maxLen
+                        while (remaining > 0) {
+                            val read = input.read(chunk, 0, minOf(chunk.size, remaining))
+                            if (read <= 0) break
+                            out.write(chunk, 0, read)
+                            remaining -= read
+                        }
+                        out.toByteArray()
+                    }
                     val size = input.length()
-                    var remaining = size
-                    if (size > MAX_FILE_BYTES) {
-                        val header = ByteArray(16 * 1024)
-                        input.readFully(header)
-                        zip.write(header)
-                        val marker = "\n\n[KartPad export: middle of log omitted; recent tail follows]\n\n".toByteArray()
-                        zip.write(marker)
-                        remaining = MAX_FILE_BYTES - header.size - marker.size
-                        input.seek(size - remaining)
+                    val text = if (size <= MAX_FILE_BYTES) {
+                        String(readUpTo(size.toInt()), Charsets.UTF_8)
+                    } else {
+                        val header = readUpTo(16 * 1024)
+                        val marker = "\n\n[KartPad export: middle of log omitted; recent tail follows]\n\n"
+                        val tailSize = (MAX_FILE_BYTES - header.size - marker.length).toInt().coerceAtLeast(0)
+                        val seekPos = (size - tailSize).coerceAtLeast(0L)
+                        input.seek(seekPos)
+                        val tail = readUpTo(tailSize)
+                        String(header, Charsets.UTF_8) + marker + String(tail, Charsets.UTF_8)
                     }
-                    while (remaining > 0) {
-                        val count = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                        if (count < 0) break
-                        zip.write(buffer, 0, count)
-                        remaining -= count
-                    }
+                    zip.write(redactPaths(context, text).toByteArray(Charsets.UTF_8))
                 }
                 zip.closeEntry()
             }

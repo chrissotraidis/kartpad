@@ -12,9 +12,17 @@ if [[ ! -x "${java_home}/bin/javac" || ! -x "${java_home}/bin/java" ]]; then
   exit 1
 fi
 
-mkdir -p "${classes}"
+mkdir -p "${classes}" "${classes}/stubs/dev/kartpad/android"
 find "${classes}" -type f -delete
+cat > "${classes}/stubs/dev/kartpad/android/KartPadNativeRuntime.java" <<'JAVA'
+package dev.kartpad.android;
+
+final class KartPadNativeRuntime {
+  static void ensureLoaded() {}
+}
+JAVA
 "${java_home}/bin/javac" -Werror -Xlint:all -d "${classes}" \
+  "${classes}/stubs/dev/kartpad/android/KartPadNativeRuntime.java" \
   "${repo_root}/android/app/src/main/java/dev/kartpad/android/RetroRewindRelease.java" \
   "${repo_root}/android/app/src/main/java/dev/kartpad/android/RetroRewindArchiveDownload.java" \
   "${repo_root}/android/app/src/main/java/dev/kartpad/android/RetroRewindArchiveExtractor.java" \

@@ -51,6 +51,8 @@ object KartPadNativeRuntime {
 
     fun label(filesDir: File): String = labels[engines.indexOf(engine(filesDir))]
 
+    fun activeLabel(filesDir: File): String = labels[engines.indexOf(activeEngine(filesDir))]
+
     /** Takes effect the next time the game runtime starts. */
     fun setEngine(filesDir: File, engine: String) {
         require(engine in engines)
@@ -74,15 +76,23 @@ object KartPadNativeRuntime {
         (Build.VERSION.SDK_INT >= 31 && Build.SOC_MANUFACTURER.equals("QTI", ignoreCase = true)) ||
             Build.HARDWARE.lowercase().startsWith("qcom")
 
-    /** The library SDL loads for this process, recorded so later loads reuse it. */
-    fun libraryFor(context: Context): String {
-        loadedLibrary?.let { return it }
-        var engine = engine(context.filesDir)
+    /** The engine currently latched for this process, or the saved choice if not yet latched. */
+    fun activeEngine(filesDir: File): String =
+        loadedLibrary?.let { if (it == "main_wiicompiled") WIICOMPILED else CLASSIC } ?: engine(filesDir)
+
+    /**
+     * Resolves and latches the runtime engine for this game process once, applying the
+     * beta crash-loop fallback before shader precompile and 120 FPS startup setup run.
+     */
+    @Synchronized
+    fun resolveEngineForLaunch(filesDir: File): String {
+        loadedLibrary?.let { return if (it == "main_wiicompiled") WIICOMPILED else CLASSIC }
+        var engine = engine(filesDir)
         if (engine == WIICOMPILED) {
-            val starts = startsFile(context.filesDir)
+            val starts = startsFile(filesDir)
             val failed = runCatching { starts.readText().trim().toInt() }.getOrDefault(0)
             if (failed >= FAILED_STARTS_BEFORE_CLASSIC) {
-                runCatching { setEngine(context.filesDir, CLASSIC) }
+                runCatching { setEngine(filesDir, CLASSIC) }
                 engine = CLASSIC
                 fellBackToClassic = true
             } else {
@@ -90,9 +100,15 @@ object KartPadNativeRuntime {
                 runCatching { starts.parentFile?.mkdirs(); starts.writeText((failed + 1).toString()) }
             }
         }
-        val library = if (engine == WIICOMPILED) "main_wiicompiled" else "main"
-        loadedLibrary = library
-        return library
+        loadedLibrary = if (engine == WIICOMPILED) "main_wiicompiled" else "main"
+        return engine
+    }
+
+    /** The library SDL loads for this process, recorded so later loads reuse it. */
+    @Synchronized
+    fun libraryFor(context: Context): String {
+        val engine = resolveEngineForLaunch(context.filesDir)
+        return if (engine == WIICOMPILED) "main_wiicompiled" else "main"
     }
 
     /** The game ran for a while or the player restarted it: this start did not fail. */
@@ -105,6 +121,7 @@ object KartPadNativeRuntime {
 
     /** For code that needs the runtime's JNI functions outside the game Activity. */
     @JvmStatic
+    @Synchronized
     fun ensureLoaded() {
         val library = loadedLibrary ?: run {
             val configured = System.getenv("KARTPAD_ANDROID_FILES_DIR")
