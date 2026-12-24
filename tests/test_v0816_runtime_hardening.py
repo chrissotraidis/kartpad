@@ -63,6 +63,7 @@ class V0816RuntimeHardeningTests(unittest.TestCase):
             driver.write_text(
                 '#include "kartpad/android/runtime_settings.hpp"\n'
                 "#include <cassert>\n"
+                "namespace kartpad::android { bool PeekDisplaySettings(DisplaySettings* settings) noexcept; }\n"
                 "int main() {\n"
                 "  kartpad::android::DisplaySettings s{};\n"
                 "  assert(!kartpad::android::PeekDisplaySettings(&s));\n"

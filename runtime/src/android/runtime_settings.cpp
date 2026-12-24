@@ -30,6 +30,8 @@ bool ConsumeDisplaySettings(DisplaySettings* settings) noexcept {
   return true;
 }
 
+// Forward-declared in android runtime sc.cpp/main.cpp rather than runtime_settings.hpp
+// so adding a non-consuming startup read preserves the existing pack interface fingerprint.
 bool PeekDisplaySettings(DisplaySettings* settings) noexcept {
   if (settings == nullptr) return false;
   const std::lock_guard lock(g_mutex);
