@@ -45,6 +45,7 @@ open class KartPadChooserActivity : Activity() {
     private var gameDataReady = false
     private var pendingProfile: String? = null
     private var exportSession: String? = null
+    private var exportDiagnosticsPending = false
     private lateinit var preferredLaunch: KartPadPreferredLaunch
     private var darkMode = true
     private lateinit var preferenceButton: Button
@@ -607,7 +608,10 @@ open class KartPadChooserActivity : Activity() {
         column.addView(divider(), LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(10) })
         column.addView(retro, layout(dp(10)))
         column.addView(divider(), LinearLayout.LayoutParams(-1, dp(1)).apply { bottomMargin = dp(10) })
-        progress = ProgressBar(this).apply { isIndeterminate = true }
+        progress = ProgressBar(this).apply {
+            isIndeterminate = true
+            visibility = View.GONE
+        }
         column.addView(progress, LinearLayout.LayoutParams(dp(24), dp(24)).apply { gravity = Gravity.CENTER_HORIZONTAL })
         status = label("Checking game data…", 13f, true).apply {
             id = R.id.kartpad_mode_status
@@ -772,6 +776,7 @@ open class KartPadChooserActivity : Activity() {
                         if (sessions.isEmpty()) {
                             // Early startup failures still have OS exit history, even without console.log.
                             exportSession = null
+                            exportDiagnosticsPending = true
                             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                 addCategory(Intent.CATEGORY_OPENABLE)
                                 type = "application/zip"
@@ -781,6 +786,7 @@ open class KartPadChooserActivity : Activity() {
                         else AlertDialog.Builder(this@KartPadChooserActivity).setTitle("Choose the game session")
                             .setItems(sessions.map { "${it.profileLabel}\nLast written: ${java.util.Date(it.modified)}" }.toTypedArray()) { _, index ->
                                 exportSession = sessions[index].id
+                                exportDiagnosticsPending = true
                                 startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                                     addCategory(Intent.CATEGORY_OPENABLE)
                                     type = "application/zip"
@@ -948,7 +954,12 @@ open class KartPadChooserActivity : Activity() {
         }
         if (requestCode != REQUEST_DIAGNOSTICS || resultCode != RESULT_OK) return
         val destination = data?.data ?: return
-        val session = exportSession ?: run { showStatus("Choose the game session again before exporting."); return }
+        if (!exportDiagnosticsPending && exportSession == null) {
+            showStatus("Choose the game session again before exporting.")
+            return
+        }
+        val session = exportSession
+        exportDiagnosticsPending = false
         showStatus("Exporting private diagnostics…")
         validator.execute {
             val succeeded = runCatching {

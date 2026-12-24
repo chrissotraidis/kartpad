@@ -276,10 +276,24 @@ std::int32_t AndroidMbedTlsSession::Write(const std::uint8_t* data,
   if (!impl_->ssl_ready || data == nullptr || size == 0) {
     return Code(AndroidTlsResult::kClosed);
   }
-  const int result = mbedtls_ssl_write(
-      &impl_->ssl, data, std::min<std::size_t>(size, INT_MAX));
-  impl_->last_native_error = result;
-  return impl_->Classify(result, true);
+  const std::size_t target = std::min<std::size_t>(size, INT_MAX);
+  std::size_t total_written = 0;
+  while (total_written < target) {
+    const int result = mbedtls_ssl_write(
+        &impl_->ssl, data + total_written, target - total_written);
+    impl_->last_native_error = result;
+    if (result > 0) {
+      total_written += static_cast<std::size_t>(result);
+      continue;
+    }
+    if (total_written > 0 &&
+        (result == MBEDTLS_ERR_SSL_WANT_WRITE ||
+         result == MBEDTLS_ERR_SSL_WANT_READ)) {
+      return static_cast<std::int32_t>(total_written);
+    }
+    return impl_->Classify(result, true);
+  }
+  return static_cast<std::int32_t>(total_written);
 }
 
 int AndroidMbedTlsSession::LastNativeError() const {

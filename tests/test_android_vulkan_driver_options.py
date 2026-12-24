@@ -101,6 +101,7 @@ open class Activity : Context() {
                 "AndroidViewStubs.kt": '''package android.view
 class Display {
  data class Mode(val modeId: Int, val physicalWidth: Int, val physicalHeight: Int, val refreshRate: Float)
+ var displayId: Int = 0
  var mode: Mode? = null
  var supportedModes: Array<Mode> = emptyArray()
 }
@@ -114,7 +115,11 @@ class WindowManager {
 class Window {
  var attributes: WindowManager.LayoutParams = WindowManager.LayoutParams()
  var lastSustainedPerformance: Boolean? = null
- fun setSustainedPerformanceMode(enable: Boolean) { lastSustainedPerformance = enable }
+ var throwOnSustained: Boolean = false
+ fun setSustainedPerformanceMode(enable: Boolean) {
+  if (throwOnSustained) throw UnsupportedOperationException("no power hal")
+  lastSustainedPerformance = enable
+ }
 }
 ''',
             }

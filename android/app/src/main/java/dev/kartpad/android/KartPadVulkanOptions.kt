@@ -180,8 +180,10 @@ internal object KartPadVulkanOptions {
                 if (f.isFile && f.delete()) deleted += 1
             }
         }
-        val marker = File(filesDir, "KartPad/precompile_batches.active")
-        if (marker.isFile && marker.delete()) deleted += 1
+        val cacheMarker = File(dir, "precompile_batches.active")
+        if (cacheMarker.isFile && cacheMarker.delete()) deleted += 1
+        val legacyMarker = File(filesDir, "KartPad/precompile_batches.active")
+        if (legacyMarker.isFile && legacyMarker.delete()) deleted += 1
         return deleted
     }
 

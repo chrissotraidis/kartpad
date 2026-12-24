@@ -60,10 +60,6 @@ internal object KartPadRetroRewindMods {
         "thp" to "thp",
         "effect" to "Effect",
         "demo" to "Demo",
-        "font" to "Font",
-        "layout" to "Layout",
-        "model" to "Model",
-        "msg" to "Msg",
         "patches" to "patches",
     )
     private val CHARACTER_SUBDIR_MAP = mapOf(

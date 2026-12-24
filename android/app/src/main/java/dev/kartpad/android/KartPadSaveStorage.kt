@@ -51,6 +51,7 @@ internal object KartPadSaveStorage {
     }
 
     fun writePending(filesDir: File, data: ByteArray, profile: String = "original") {
+        require(!hasPendingProfileTransfer(filesDir)) { "Restart to apply the pending profile transfer first." }
         require(!hasPendingGhost(filesDir) && !hasPendingRetroGhost(filesDir)) { "Apply or cancel the pending ghost import first." }
         require(!KartPadIdentityStorage.hasPending(filesDir)) { "Apply pending identity edits before restoring a save." }
         require(!hasPending(filesDir, profile)) { "Restart to apply this profile's pending restore first." }

@@ -78,6 +78,52 @@ fun main() {
     assertEq(false, fakeWindow2.lastSustainedPerformance, "disabling sustainedPerformance clears hint")
     assertEq("system sustained=off", KartPadDisplayRefresh.reportState(), "restored summary")
 
+    // Foldable fold/unfold without Activity recreation: same Window, new physical display reusing modeId=1 (#637).
+    val coverDisplay = android.view.Display().apply {
+        displayId = 0
+        mode = android.view.Display.Mode(1, 1080, 1272, 165f)
+        supportedModes = arrayOf(
+            android.view.Display.Mode(1, 1080, 1272, 60f),
+            android.view.Display.Mode(2, 1080, 1272, 165f),
+        )
+    }
+    val innerDisplay = android.view.Display().apply {
+        displayId = 1
+        mode = android.view.Display.Mode(1, 1224, 2912, 165f)
+        supportedModes = arrayOf(
+            android.view.Display.Mode(1, 1224, 2912, 60f),
+            android.view.Display.Mode(2, 1224, 2912, 120f),
+        )
+    }
+    val foldableWindow = android.view.Window()
+    var activeFoldableDisplay = coverDisplay
+    val foldableActivity = object : android.app.Activity() {
+        override val window: android.view.Window = foldableWindow
+        override val display: android.view.Display get() = activeFoldableDisplay
+    }
+    KartPadDisplayRefresh.resetForTest()
+    KartPadDisplayRefresh.apply(foldableActivity, matchDisplayRefresh = true, activeFrameInterpolationFps = 0, sustainedPerformance = false)
+    assertEq(1, foldableWindow.attributes.preferredDisplayModeId, "cover screen locks modeId=1")
+    assertNear(60f, foldableWindow.attributes.preferredRefreshRate, "cover screen refreshRate")
+    // Simulate unfolding without Activity recreation: modeId=1 on inner display must still re-apply.
+    foldableWindow.attributes.preferredRefreshRate = 999f
+    activeFoldableDisplay = innerDisplay
+    KartPadDisplayRefresh.apply(foldableActivity, matchDisplayRefresh = true, activeFrameInterpolationFps = 0, sustainedPerformance = false)
+    assertEq(1, foldableWindow.attributes.preferredDisplayModeId, "inner screen re-applies modeId=1")
+    assertNear(60f, foldableWindow.attributes.preferredRefreshRate, "inner screen overwrote stale refreshRate despite same modeId")
+
+    // Sustained Performance unsupported failure stays reported across subsequent apply() calls.
+    val unsupportedWindow = android.view.Window().apply { throwOnSustained = true }
+    val unsupportedActivity = object : android.app.Activity() {
+        override val window: android.view.Window = unsupportedWindow
+        override val display: android.view.Display = fakeDisplay
+    }
+    KartPadDisplayRefresh.resetForTest()
+    KartPadDisplayRefresh.apply(unsupportedActivity, matchDisplayRefresh = false, activeFrameInterpolationFps = 0, sustainedPerformance = true)
+    assertEq("system sustained=unsupported", KartPadDisplayRefresh.reportState(), "first unsupported call")
+    KartPadDisplayRefresh.apply(unsupportedActivity, matchDisplayRefresh = false, activeFrameInterpolationFps = 0, sustainedPerformance = true)
+    assertEq("system sustained=unsupported", KartPadDisplayRefresh.reportState(), "subsequent call preserves unsupported state")
+
     // 2. KartPadThermalScaler: hysteresis, non-destructive scaling, and disable reset.
     KartPadThermalScaler.resetForTest()
     assertNear(2.0f, KartPadThermalScaler.effectiveScale(2.0f), "disabled preserves user scale")
@@ -155,7 +201,8 @@ fun main() {
         File(kpCache, "dawn_cache.db").writeBytes(ByteArray(2048))
         File(kpCache, "dawn_cache.db-wal").writeBytes(ByteArray(1024))
         File(kpCache, "pipeline_cache.db").writeBytes(ByteArray(4096))
-        val activeMarker = File(filesDir, "KartPad/precompile_batches.active").apply { writeText("active") }
+        val activeMarker = File(kpCache, "precompile_batches.active").apply { writeText("active") }
+        val legacyMarker = File(filesDir, "KartPad/precompile_batches.active").apply { writeText("legacy") }
 
         val stats = KartPadVulkanOptions.inspectCaches(cacheDir)
         assertEq(3072L, stats.vulkanBytes, "vulkanBytes")
@@ -165,10 +212,13 @@ fun main() {
         val clearedVulkan = KartPadVulkanOptions.clearVulkanDriverCache(cacheDir)
         assertEq(2, clearedVulkan, "cleared 2 dawn files")
         assertEq(true, File(kpCache, "pipeline_cache.db").isFile, "pipeline_cache.db preserved")
-        assertEq(true, activeMarker.isFile, "marker preserved")
+        assertEq(true, activeMarker.isFile, "cache marker preserved")
+        assertEq(true, legacyMarker.isFile, "legacy marker preserved")
 
         val clearedAll = KartPadVulkanOptions.clearAllShaderCaches(cacheDir, filesDir)
-        assertEq(2, clearedAll, "cleared pipeline_cache.db + active marker")
+        assertEq(3, clearedAll, "cleared pipeline_cache.db + cache marker + legacy marker")
+        assertEq(false, activeMarker.exists(), "cache precompile marker removed")
+        assertEq(false, legacyMarker.exists(), "legacy precompile marker removed")
         assertEq(0L, KartPadVulkanOptions.inspectCaches(cacheDir).totalBytes, "all caches cleared")
     } finally {
         root.deleteRecursively()

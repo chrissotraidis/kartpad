@@ -223,6 +223,9 @@ static NSString *const kKartPadDsuInvertedKey = @"KartPadDsuInverted";
   if (_running.exchange(true, std::memory_order_acq_rel)) {
     return;
   }
+  if (_worker.joinable()) {
+    _worker.join();
+  }
   const std::string host = self.serverHost.UTF8String ?: "127.0.0.1";
   const uint16_t port = static_cast<uint16_t>(self.serverPort);
   const uint8_t slot = static_cast<uint8_t>(self.padSlot);
@@ -301,7 +304,7 @@ static NSString *const kKartPadDsuInvertedKey = @"KartPadDsuInverted";
   if (sample.brake) state.buttons |= kartpad::mobile::kClassicButtonB;
   if (sample.drift) state.buttons |= kartpad::mobile::kClassicButtonR;
   if (sample.item) state.buttons |= kartpad::mobile::kClassicButtonL;
-  if (sample.lookBack) state.buttons |= kartpad::mobile::kClassicButtonZl;
+  if (sample.lookBack) state.buttons |= kartpad::mobile::kClassicButtonZr;
   if (sample.pause) state.buttons |= kartpad::mobile::kClassicButtonPlus;
   if (trick) state.buttons |= kartpad::mobile::kClassicButtonUp;
   // Let a physical stick take priority if actively deflected; otherwise apply DSU tilt.

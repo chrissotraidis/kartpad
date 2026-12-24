@@ -56,6 +56,49 @@ internal object KartPadGpuDriverSettings {
     private fun hooksDir(context: Context) = File(driversDir(context), "hooks")
     private fun startsFile(context: Context) = File(driversDir(context), "starts")
     private fun statusFile(context: Context) = File(driversDir(context), "last-status")
+    private fun selectedFile(context: Context) = File(driversDir(context), "selected-driver")
+    private fun runsNowNoticeFile(context: Context) = File(driversDir(context), "runs-now-notice-shown")
+
+    private const val SELECTED_NONE_SENTINEL = "__system__"
+
+    // Cross-process-safe read: :launcher and the game process do not share SharedPreferences caches.
+    private fun readSelectedFolder(context: Context): String? {
+        val file = selectedFile(context)
+        if (file.isFile) {
+            val value = runCatching { file.readText().trim() }.getOrNull().orEmpty()
+            return value.takeIf { it.isNotEmpty() && it != SELECTED_NONE_SENTINEL }
+        }
+        val legacy = preferences(context).getString("driver", null)
+        if (legacy != null) {
+            runCatching { writeSelectedFolder(context, legacy) }
+        }
+        return legacy
+    }
+
+    private fun writeSelectedFolder(context: Context, folderName: String?) {
+        val file = selectedFile(context)
+        file.parentFile?.mkdirs()
+        KartPadAtomicFile.write(file, (folderName ?: SELECTED_NONE_SENTINEL).toByteArray(Charsets.UTF_8))
+        val edit = preferences(context).edit()
+        if (folderName == null) edit.remove("driver") else edit.putString("driver", folderName)
+        edit.commit()
+    }
+
+    private fun isRunsNowNoticeShown(context: Context): Boolean {
+        if (runsNowNoticeFile(context).isFile) return true
+        val legacy = preferences(context).getBoolean(RUNS_NOW_NOTICE, false)
+        if (legacy) {
+            runCatching { markRunsNowNoticeShown(context) }
+        }
+        return legacy
+    }
+
+    private fun markRunsNowNoticeShown(context: Context) {
+        val file = runsNowNoticeFile(context)
+        file.parentFile?.mkdirs()
+        runCatching { KartPadAtomicFile.write(file, "1".toByteArray(Charsets.UTF_8)) }
+        preferences(context).edit().putBoolean(RUNS_NOW_NOTICE, true).commit()
+    }
 
     private fun installed(context: Context): List<Driver> =
         driversDir(context)
@@ -76,7 +119,7 @@ internal object KartPadGpuDriverSettings {
         }.getOrNull()
 
     private fun selected(context: Context): Driver? =
-        preferences(context).getString("driver", null)
+        readSelectedFolder(context)
             ?.let { folder -> installed(context).firstOrNull { it.dir.name == folder } }
 
     /** For problem reports: the chosen driver's name, or null for the phone's own driver. */
@@ -138,7 +181,7 @@ internal object KartPadGpuDriverSettings {
         val starts = startsFile(context)
         val failed = runCatching { starts.readText().trim().toInt() }.getOrDefault(0)
         if (failed >= FAILED_STARTS_BEFORE_SYSTEM) {
-            preferences(context).edit().remove("driver").commit()
+            runCatching { writeSelectedFolder(context, null) }
             starts.delete()
             fellBackToSystem = true
             return
@@ -172,10 +215,9 @@ internal object KartPadGpuDriverSettings {
      * the notice is shown, so the launcher doesn't start a game underneath it.
      */
     fun showRunsNowNotice(activity: Activity): Boolean {
-        val preferences = preferences(activity)
-        if (preferences.getBoolean(RUNS_NOW_NOTICE, false)) return false
+        if (isRunsNowNoticeShown(activity)) return false
         val driver = selected(activity)
-        preferences.edit().putBoolean(RUNS_NOW_NOTICE, true).apply()
+        markRunsNowNoticeShown(activity)
         if (driver == null) return false
         AlertDialog.Builder(activity)
             .setTitle("Your GPU driver now runs")
@@ -200,11 +242,9 @@ internal object KartPadGpuDriverSettings {
             if (driver != null) refreshHookLibraries(context)
             startsFile(context).delete()
             statusFile(context).delete()
-            val edit = preferences(context).edit()
-            if (driver == null) edit.remove("driver") else edit.putString("driver", driver.dir.name)
+            writeSelectedFolder(context, driver?.dir?.name)
             // Chosen now, so the player knows it runs.
-            edit.putBoolean(RUNS_NOW_NOTICE, true)
-            check(edit.commit())
+            markRunsNowNoticeShown(context)
             // Dawn's saved Vulkan pipeline data belongs to the previous driver. Drivers should
             // reject another driver's data, but old Adreno drivers are the ones this is for.
             // The engine's own list of shaders (pipeline_cache.db) is driver-independent and stays.
@@ -219,7 +259,7 @@ internal object KartPadGpuDriverSettings {
         require(folderName.isNotBlank() && folderName != "hooks" && !folderName.contains('/'))
         val target = File(driversDir(context), folderName)
         if (!target.exists()) return@runCatching false
-        val wasSelected = preferences(context).getString("driver", null) == folderName
+        val wasSelected = readSelectedFolder(context) == folderName
         if (wasSelected) {
             check(select(context, null))
         }
@@ -356,8 +396,8 @@ internal object KartPadGpuDriverSettings {
         Thread {
             val result = runCatching { fetchDownloads(source, gpu) }
             activity.runOnUiThread {
-                waiting.dismiss()
-                if (activity.isFinishing) return@runOnUiThread
+                runCatching { waiting.dismiss() }
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 val downloads = result.getOrNull()
                 if (downloads.isNullOrEmpty()) {
                     AlertDialog.Builder(activity).setTitle("No Drivers Found")
@@ -410,8 +450,8 @@ internal object KartPadGpuDriverSettings {
         Thread {
             val result = runCatching { httpGet(item.url).use { install(activity, it) } }
             activity.runOnUiThread {
-                waiting.dismiss()
-                if (activity.isFinishing) return@runOnUiThread
+                runCatching { waiting.dismiss() }
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 val installedDriver = result.getOrNull()
                 if (installedDriver == null) {
                     val error = result.exceptionOrNull()?.let { it.message ?: it.toString() } ?: "Unknown error."
@@ -471,7 +511,7 @@ internal object KartPadGpuDriverSettings {
                 input.use { install(activity, it) }
             }
             activity.runOnUiThread {
-                if (activity.isFinishing) return@runOnUiThread
+                if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
                 val installedDriver = result.getOrNull()
                 if (installedDriver == null) {
                     val error = result.exceptionOrNull()?.let { it.message ?: it.toString() } ?: "Unknown error."

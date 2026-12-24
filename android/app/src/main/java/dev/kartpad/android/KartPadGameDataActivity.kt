@@ -158,10 +158,11 @@ class KartPadGameDataActivity : Activity() {
         worker.execute {
             runCatching {
                 KartPadGameDataStorage.importExtractedTree(contentResolver, tree, filesDir) { message ->
-                    runOnUiThread { status.text = message }
+                    runOnUiThread { if (!isFinishing && !isDestroyed) status.text = message }
                 }
             }.onSuccess { result ->
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     changed = true
                     setResult(RESULT_OK)
                     setWorking(false, "Game data is installed and checked (${result.files} items).")
@@ -174,6 +175,7 @@ class KartPadGameDataActivity : Activity() {
                 }
             }.onFailure { error ->
                 runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
                     setWorking(false, safeError(error, "The selected folder could not be imported."))
                     AlertDialog.Builder(this)
                         .setTitle("Game Data Import Failed")
@@ -190,12 +192,12 @@ class KartPadGameDataActivity : Activity() {
         worker.execute {
             runCatching {
                 KartPadGameDataStorage.importDiscImage(contentResolver, image, filesDir) { message ->
-                    runOnUiThread { status.text = message }
+                    runOnUiThread { if (!isFinishing && !isDestroyed) status.text = message }
                 }
             }.onSuccess { result ->
-                runOnUiThread { showImportSuccess(result) }
+                runOnUiThread { if (!isFinishing && !isDestroyed) showImportSuccess(result) }
             }.onFailure { error ->
-                runOnUiThread { showImportFailure(error) }
+                runOnUiThread { if (!isFinishing && !isDestroyed) showImportFailure(error) }
             }
         }
     }
@@ -205,12 +207,12 @@ class KartPadGameDataActivity : Activity() {
         worker.execute {
             runCatching {
                 KartPadGameDataStorage.importZip(contentResolver, zip, filesDir) { message ->
-                    runOnUiThread { status.text = message }
+                    runOnUiThread { if (!isFinishing && !isDestroyed) status.text = message }
                 }
             }.onSuccess { result ->
-                runOnUiThread { showImportSuccess(result) }
+                runOnUiThread { if (!isFinishing && !isDestroyed) showImportSuccess(result) }
             }.onFailure { error ->
-                runOnUiThread { showImportFailure(error) }
+                runOnUiThread { if (!isFinishing && !isDestroyed) showImportFailure(error) }
             }
         }
     }

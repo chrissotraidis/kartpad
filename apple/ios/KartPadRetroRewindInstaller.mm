@@ -462,7 +462,8 @@ static BOOL KartPadDownloadRetroUpdate(NSString *destination,
       completionHandler:^(NSURL *temporary, NSURLResponse *response, NSError *failure) {
     downloadError = failure;
     if (downloadError == nil && (temporary == nil ||
-        ![response.URL isEqual:url] || ![response isKindOfClass:NSHTTPURLResponse.class] ||
+        ![response isKindOfClass:NSHTTPURLResponse.class] ||
+        ![response.URL.scheme.lowercaseString isEqualToString:@"https"] ||
         ((NSHTTPURLResponse *)response).statusCode != 200)) {
       downloadError = KartPadRetroRewindError(35, @"The official update download failed.");
     }
@@ -2035,10 +2036,6 @@ static NSDictionary<NSString *, NSString *> *KartPadModDiscDirs() {
     @"thp" : @"thp",
     @"effect" : @"Effect",
     @"demo" : @"Demo",
-    @"font" : @"Font",
-    @"layout" : @"Layout",
-    @"model" : @"Model",
-    @"msg" : @"Msg",
     @"patches" : @"patches",
   };
 }
@@ -2408,7 +2405,9 @@ static BOOL KartPadRewriteOverlayRootsInConfig(BOOL includeMods, NSError **error
 
     BOOL (^writeAsset)(NSArray<NSString *> *, NSData *, NSError **) =
         ^BOOL(NSArray<NSString *> *rawParts, NSData *data, NSError **writeErr) {
-      if (data == nil || data.length == 0 || data.length > kKartPadMaxModFileBytes) {
+      NSString *leafLower = rawParts.lastObject.lowercaseString ?: @"";
+      BOOL isSilentMarker = [leafLower hasSuffix:@".silent"];
+      if (data == nil || (!isSilentMarker && data.length == 0) || data.length > kKartPadMaxModFileBytes) {
         skippedFiles += 1;
         return YES;
       }

@@ -27,14 +27,30 @@ internal class RetroRewindInstallWorker(
 ) : CoroutineWorker(appContext, parameters) {
     override suspend fun getForegroundInfo(): ForegroundInfo = foregroundInfo("Preparing installation…")
 
+    private suspend fun setForegroundSafely(info: ForegroundInfo) {
+        try {
+            setForeground(info)
+        } catch (error: IllegalStateException) {
+            // Android 12+ throws ForegroundServiceStartNotAllowedException (subclass of
+            // IllegalStateException) when WorkManager retries while the app is backgrounded.
+            // Continue the install cleanly without foreground promotion instead of crashing.
+            Log.w("RetroRewindInstall", "Foreground service promotion unavailable: ${error.message}")
+        }
+    }
+
+    private fun setForegroundAsyncSafely(info: ForegroundInfo) {
+        runCatching { setForegroundAsync(info) }
+    }
+
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val token = inputData.getString(RetroRewindInstallWork.KEY_TOKEN)
             ?: return@withContext failure("missing-token")
-        // Extraction loads libmain.so in this process, which the game may reuse. Export the same
-        // directories KartPadActivity does first, so the runtime never caches paths without them.
+        // Extraction loads the runtime JNI library in this process, which the game may reuse.
+        // Export the same directories KartPadActivity does first, so the runtime never caches
+        // paths without them and resolves the configured graphics engine.
         Os.setenv("KARTPAD_ANDROID_FILES_DIR", applicationContext.filesDir.absolutePath, true)
         Os.setenv("KARTPAD_ANDROID_CACHE_DIR", applicationContext.cacheDir.absolutePath, true)
-        setForeground(foregroundInfo("Preparing installation…"))
+        setForegroundSafely(foregroundInfo("Preparing installation…"))
         if (inputData.getBoolean(RetroRewindInstallWork.KEY_DEBUG_FIXTURE, false)) {
             if (!BuildConfig.DEBUG || BuildConfig.GAME_RUNTIME) {
                 return@withContext failure("fixture-disabled")
@@ -47,7 +63,7 @@ internal class RetroRewindInstallWorker(
             return@withContext failure("recovery")
         }
 
-        setForeground(foregroundInfo("Checking Retro Rewind version…"))
+        setForegroundSafely(foregroundInfo("Checking Retro Rewind version…"))
         setPhase("version", 0, 0)
         val version = RetroRewindVersionCheck.checkRelease { isStopped }
         if (!version.isReady) {
@@ -72,7 +88,7 @@ internal class RetroRewindInstallWorker(
             return@withContext failure("space-${space.error.name.lowercase()}")
         }
 
-        setForeground(foregroundInfo("Downloading Retro Rewind…"))
+        setForegroundSafely(foregroundInfo("Downloading Retro Rewind…"))
         setPhase("download", 0, RetroRewindRelease.ARCHIVE_BYTES)
         var lastDownloadPercent = -1L
         val download = RetroRewindArchiveDownload.downloadRelease(
@@ -83,7 +99,7 @@ internal class RetroRewindInstallWorker(
                 if (percent != lastDownloadPercent) {
                     lastDownloadPercent = percent
                     setProgressAsync(progressData("download", completed, total))
-                    setForegroundAsync(
+                    setForegroundAsyncSafely(
                         foregroundInfo("Downloading Retro Rewind…", completed, total),
                     )
                 }
@@ -98,7 +114,7 @@ internal class RetroRewindInstallWorker(
             RetroRewindInstallWorkPolicy.Action.CONTINUE -> Unit
         }
 
-        setForeground(foregroundInfo("Installing Retro Rewind…"))
+        setForegroundSafely(foregroundInfo("Installing Retro Rewind…"))
         setPhase("extract", 0, 0)
         var lastExtractPercent = -1L
         val install = RetroRewindInstallPipeline.install(
@@ -111,7 +127,7 @@ internal class RetroRewindInstallWorker(
                 if (percent != lastExtractPercent) {
                     lastExtractPercent = percent
                     setProgressAsync(progressData("extract", completed, total))
-                    setForegroundAsync(
+                    setForegroundAsyncSafely(
                         foregroundInfo("Installing Retro Rewind…", completed, total),
                     )
                 }

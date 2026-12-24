@@ -106,7 +106,14 @@ object KartPadNativeRuntime {
     /** For code that needs the runtime's JNI functions outside the game Activity. */
     @JvmStatic
     fun ensureLoaded() {
-        val library = loadedLibrary ?: "main".also { loadedLibrary = it }
+        val library = loadedLibrary ?: run {
+            val configured = System.getenv("KARTPAD_ANDROID_FILES_DIR")
+                ?.takeIf { it.isNotBlank() }
+                ?.let { engine(File(it)) }
+            val chosen = if (configured == WIICOMPILED) "main_wiicompiled" else "main"
+            loadedLibrary = chosen
+            chosen
+        }
         System.loadLibrary(library)
     }
 }

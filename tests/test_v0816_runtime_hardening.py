@@ -157,6 +157,110 @@ class V0816RuntimeHardeningTests(unittest.TestCase):
             subprocess.run([compiler, "-std=c++20", "-Wall", "-Wextra", "-Werror", str(driver), "-o", str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
 
+    def test_deep_pass_runtime_and_beta_hardening_contracts(self) -> None:
+        # 1. Android AudioBackend: lock-free OnAndroidLifecycleEvent (no AB-BA deadlock).
+        android_audio = (ROOT / "vendor/runtimes/android/runtime/src/audio_backend.cpp").read_text()
+        self.assertIn("std::try_to_lock", android_audio)
+        self.assertIn("m_pendingForegroundResume.store(true", android_audio)
+        self.assertIn("m_pendingBackgroundSuspend.store(true", android_audio)
+
+        # 2. Apple runtimes: transient audio push failure must not permanently disable Wii AI DMA (#633).
+        for rt in ("ios", "macos", "tvos"):
+            audio_cpp = (ROOT / f"vendor/runtimes/{rt}/runtime/src/hle/audio/audio.cpp").read_text()
+            self.assertIn("(void)AudioBackend::Instance().PushWiiAiSamplesBE16(src, bytes);", audio_cpp, rt)
+            self.assertIn("(void)AudioBackend::Instance().PushSamplesLE16(samples.data(), samples.size());", audio_cpp, rt)
+
+        # 3. Android Beta engine (aurora-wiicompiled): bounded shader cache, mobile prewarm cap, compat limits.
+        beta_shader = (ROOT / "vendor/runtimes/android/aurora-wiicompiled/lib/gx/shader.cpp").read_text()
+        self.assertIn("kShaderModuleCacheLimit = 32", beta_shader)
+        self.assertIn("void clear_completed_shader_modules()", beta_shader)
+        beta_cache = (ROOT / "vendor/runtimes/android/aurora-wiicompiled/lib/gfx/pipeline_cache.cpp").read_text()
+        self.assertIn("gx::clear_completed_shader_modules();", beta_cache)
+        self.assertIn("setpriority(PRIO_PROCESS, 0, isBackground ? 10 : 0);", beta_cache)
+        self.assertIn("known.resize(prewarmBudget);", beta_cache)
+        beta_compat = (ROOT / "vendor/runtimes/android/aurora-wiicompiled/lib/kartpad_compat.cpp").read_text()
+        self.assertIn("aurora::gx::clear_completed_shader_modules();", beta_compat)
+        beta_gpu = (ROOT / "vendor/runtimes/android/aurora-wiicompiled/lib/webgpu/gpu.cpp").read_text()
+        self.assertIn("supportedLimits.nextInChain = &supportedCompatLimits;", beta_gpu)
+
+        # 4. All four runtimes: startup SIGPIPE ignore, EPIPE->SO_ECONNRESET, nonblocking SO_CONNECT peer info,
+        #    SO_AI_* flag translation, alarm SDA1/cycle guard, aurora-main exception guard, dynamic_aspect guard.
+        for rt in ("android", "ios", "macos", "tvos"):
+            main_cpp = (ROOT / f"vendor/runtimes/{rt}/runtime/src/main.cpp").read_text()
+            self.assertIn("std::signal(SIGPIPE, SIG_IGN);", main_cpp, rt)
+            net_core = (ROOT / f"vendor/runtimes/{rt}/runtime/src/hle/net/network_core.cpp").read_text()
+            self.assertIn("case EPIPE:\n        return -SO_ECONNRESET;", net_core, rt)
+            net_sock = (ROOT / f"vendor/runtimes/{rt}/runtime/src/hle/net/network_socket.cpp").read_text()
+            self.assertIn("result == -SO_EINPROGRESS || result == -SO_EISCONN", net_sock, rt)
+            net_def = (ROOT / f"vendor/runtimes/{rt}/runtime/src/hle/net/network_deferred.cpp").read_text()
+            self.assertIn("AI_NUMERICSERV", net_def, rt)
+            alarm_cpp = (ROOT / f"vendor/runtimes/{rt}/runtime/src/hle/os/os_alarm.cpp").read_text()
+            self.assertIn("Unlink alarm first if already queued", alarm_cpp, rt)
+            pipe_cpp = (ROOT / f"vendor/runtimes/{rt}/aurora-main/lib/gx/pipeline.cpp").read_text()
+            self.assertIn("struct CompileFinishGuard", pipe_cpp, rt)
+            aspect_cpp = (ROOT / f"vendor/runtimes/{rt}/runtime/src/dynamic_aspect.cpp").read_text()
+            self.assertIn("systemManager <= UINT32_MAX - kSystemManagerIsWideOffset", aspect_cpp, rt)
+
+        # 5. iOS/tvOS settings_overlay waits for frame worker before RefreshHostSettings; iOS window handles background.
+        for rt in ("ios", "tvos"):
+            ov = (ROOT / f"vendor/runtimes/{rt}/runtime/src/settings_overlay.cpp").read_text()
+            self.assertLess(ov.index("aurora_wait_for_frame_worker();"), ov.index("RefreshHostSettings();"), rt)
+        ios_win = (ROOT / "vendor/runtimes/ios/aurora-main/lib/window.cpp").read_text()
+        self.assertIn("case SDL_EVENT_WILL_ENTER_BACKGROUND:", ios_win)
+
+        # 6. macOS P2-4 Wii Remote ordering & Android/iOS short-tap carry.
+        mac_kpad = (ROOT / "vendor/runtimes/macos/runtime/src/hle/input/kpad.cpp").read_text()
+        unified_fn = mac_kpad[mac_kpad.index("KPAD__GetUnifiedWpadStatus_HLE"):]
+        self.assertLess(unified_fn.index("WiiRemoteInput::IsRemoteChannel(chan)"),
+                        unified_fn.index("g_keyboardConnected[chan]"))
+        self.assertIn("g_androidUnifiedCarryButtons",
+                      (ROOT / "vendor/runtimes/android/runtime/src/hle/input/kpad.cpp").read_text())
+        self.assertIn("g_iosUnifiedCarryButtons",
+                      (ROOT / "vendor/runtimes/ios/runtime/src/hle/input/kpad.cpp").read_text())
+
+    def test_deep_pass_android_and_apple_app_hardening_contracts(self) -> None:
+        # Android fixes
+        exit_diag = (ROOT / "android/app/src/main/java/dev/kartpad/android/KartPadExitDiagnostics.kt").read_text()
+        self.assertIn("private var previousRunCrashedResult: Boolean? = null", exit_diag)
+        native_rt = (ROOT / "android/app/src/main/java/dev/kartpad/android/KartPadNativeRuntime.kt").read_text()
+        self.assertIn('System.getenv("KARTPAD_ANDROID_FILES_DIR")', native_rt)
+        rr_worker = (ROOT / "android/app/src/main/java/dev/kartpad/android/RetroRewindInstallWorker.kt").read_text()
+        self.assertIn("private suspend fun setForegroundSafely", rr_worker)
+        gpu_drv = (ROOT / "android/app/src/main/java/dev/kartpad/android/KartPadGpuDriverSettings.kt").read_text()
+        self.assertIn("private fun selectedFile(context: Context)", gpu_drv)
+        rr_mods = (ROOT / "android/app/src/main/java/dev/kartpad/android/KartPadRetroRewindMods.kt").read_text()
+        self.assertNotIn('"model" to "Model"', rr_mods)
+        overlay = (ROOT / "android/app/src/main/java/dev/kartpad/android/KartPadOverlayView.kt").read_text()
+        self.assertIn('KartPadTouchSettings.setControlSize(context, if (identifier == "R") "L" else identifier, value)', overlay)
+        save_storage = (ROOT / "android/app/src/main/java/dev/kartpad/android/KartPadSaveStorage.kt").read_text()
+        self.assertIn("require(!hasPendingProfileTransfer(filesDir))", save_storage)
+        activity = (ROOT / "android/app/src/main/java/dev/kartpad/android/KartPadActivity.kt").read_text()
+        self.assertIn("super.onConfigurationChanged(newConfig)\n        applyDisplayRefreshMode()", activity)
+        launcher = (ROOT / "android/app/src/main/java/dev/kartpad/android/KartPadLaunchActivity.kt").read_text()
+        self.assertIn("private var exportDiagnosticsPending = false", launcher)
+
+        # Apple fixes
+        mac_ctrl = (ROOT / "apple/macos/KartPadControllers.inc.mm").read_text()
+        self.assertIn("[item.representedObject isKindOfClass:NSNumber.class]", mac_ctrl)
+        dsu = (ROOT / "apple/mobile/KartPadDsuController.inc.mm").read_text()
+        self.assertIn("if (_worker.joinable())", dsu)
+        self.assertIn("if (sample.lookBack) state.buttons |= kartpad::mobile::kClassicButtonZr;", dsu)
+        rr_ios = (ROOT / "apple/ios/KartPadRetroRewindInstaller.mm").read_text()
+        self.assertIn("BOOL isSilentMarker = [leafLower hasSuffix:@\".silent\"];", rr_ios)
+        self.assertNotIn('@"model" : @"Model"', rr_ios)
+        mii_mgr = (ROOT / "apple/shared/KartPadMiiManager.mm").read_text()
+        self.assertIn("EnsureSupportRootExists", mii_mgr)
+        self.assertIn("matchedSet.count == 0", mii_mgr)
+        mac_shell = (ROOT / "apple/macos/KartPadMacShell.mm").read_text()
+        self.assertIn("event.keyCode == 43", mac_shell)
+        self.assertIn('runtime.displayMode == "exclusive"', mac_shell)
+        mac_wii = (ROOT / "apple/macos/KartPadWiimotePairing.mm").read_text()
+        self.assertIn("_bluetoothDevice = nil;", mac_wii)
+        self.assertIn("respondsToSelector:@selector(pairPeer:forType:withKey:)", mac_wii)
+        ios_host = (ROOT / "apple/ios/KartPadRuntimeOverlayHost.mm").read_text()
+        self.assertIn("- (void)presentDocumentPicker:(UIDocumentPickerViewController *)picker", ios_host)
+        self.assertIn("BOOL conflicting = KartPadHasPendingMiiChanges();", ios_host)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -893,7 +893,7 @@ class KartPadOverlayView(context: Context) : View(context) {
 
     fun setSelectedControlSize(value: Float) {
         val identifier = selectedControlId ?: return
-        KartPadTouchSettings.setControlSize(context, identifier, value)
+        KartPadTouchSettings.setControlSize(context, if (identifier == "R") "L" else identifier, value)
         notifyEditSelection()
         requestLayout()
         invalidate()
@@ -1196,7 +1196,7 @@ class KartPadOverlayView(context: Context) : View(context) {
         val identifier = selectedControlId
         onEditSelectionChanged?.invoke(
             identifier,
-            identifier?.let { KartPadTouchSettings.controlSize(context, it) } ?: 1f,
+            identifier?.let { KartPadTouchSettings.controlSize(context, if (it == "R") "L" else it) } ?: 1f,
             identifier?.let { KartPadTouchSettings.isHidden(context, it) } ?: false,
         )
     }

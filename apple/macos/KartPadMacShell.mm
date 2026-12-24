@@ -455,7 +455,7 @@ static NSString *DiagnosticsReport() {
       std::clamp(runtime.audioVolume.value_or(1.0f), 0.0f, 1.0f) * 100.0f);
   NSString *displayMode = @"windowed";
   if (runtime.displayMode == "borderless") displayMode = @"borderless";
-  if (runtime.displayMode == "fullscreen") displayMode = @"fullscreen";
+  if (runtime.displayMode == "exclusive" || runtime.displayMode == "fullscreen") displayMode = @"exclusive";
   return [NSString stringWithFormat:
       @"KartPad diagnostics\n"
        "schema=3\n"
@@ -1437,7 +1437,7 @@ static void InstallSettingsShortcutMonitor() {
       handler:^NSEvent *(NSEvent *event) {
         const NSEventModifierFlags modifiers = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
         const bool functionKey = event.keyCode == 109;
-        const bool commandComma = event.keyCode == 47 && (modifiers & NSEventModifierFlagCommand) &&
+        const bool commandComma = event.keyCode == 43 && (modifiers & NSEventModifierFlagCommand) &&
             !(modifiers & (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift));
         if ((functionKey && !(modifiers & (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand))) ||
             commandComma) {

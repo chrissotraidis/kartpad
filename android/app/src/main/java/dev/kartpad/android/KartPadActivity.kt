@@ -189,7 +189,11 @@ class KartPadActivity : SDLActivity() {
             KartPadTextureReplacements.recoverInterruptedImport(filesDir)
             configureRuntimeProfile()
             KartPadRetroRewindMods.syncForLaunch(filesDir, runtimeProfile)
-            shaderPrecompilePlan = KartPadShaderPrecompile.prepareForLaunch(this, runtimeProfile)
+            shaderPrecompilePlan = if (!identityStartupChecked) {
+                KartPadShaderPrecompile.prepareForLaunch(this, runtimeProfile)
+            } else {
+                null
+            }
             if (!identityStartupChecked) {
                 KartPadPrivateServerSettings.configureLaunch(this)
                 KartPadCountrySetting.configureLaunch(this)
@@ -657,6 +661,7 @@ class KartPadActivity : SDLActivity() {
         kartPadMenu?.dismiss()
         if (::kartPadOverlay.isInitialized) kartPadOverlay.clearTouchInput()
         super.onConfigurationChanged(newConfig)
+        applyDisplayRefreshMode()
         if (::menuButton.isInitialized) menuButton.requestApplyInsets()
     }
 
@@ -2511,7 +2516,8 @@ class KartPadActivity : SDLActivity() {
                 }
             }
             runOnUiThread {
-                progress.dismiss()
+                runCatching { progress.dismiss() }
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess { showTextureImportSuccess(it.addedTextures, it.addedMips, it.skipped, null) }
                     .onFailure { showTextureImportFailure(it) }
             }
@@ -2551,7 +2557,8 @@ class KartPadActivity : SDLActivity() {
                 }
             }
             runOnUiThread {
-                progress.dismiss()
+                runCatching { progress.dismiss() }
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (addedTextures == 0 && addedMips == 0) {
                     showTextureImportFailure(failure ?: IllegalArgumentException("No valid HD texture replacements were found."))
                 } else {
@@ -2624,7 +2631,8 @@ class KartPadActivity : SDLActivity() {
                     .onFailure { if (failure == null) failure = it.message }
             }
             runOnUiThread {
-                progress.dismiss()
+                runCatching { progress.dismiss() }
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 val skippedNote = if (skipped == 0) "" else
                     " Skipped $skipped ${if (skipped == 1) "file" else "files"} that aren't .brstm music with a simple name."
                 if (added == 0) {
@@ -2792,7 +2800,8 @@ class KartPadActivity : SDLActivity() {
                 }
             }
             runOnUiThread {
-                progress.dismiss()
+                runCatching { progress.dismiss() }
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 result.onSuccess { imported ->
                     val skippedNote = if (imported.skipped > 0) {
                         " Skipped ${imported.skipped} non-asset ${if (imported.skipped == 1) "file" else "files"}."
@@ -2843,7 +2852,8 @@ class KartPadActivity : SDLActivity() {
                 }
             }
             runOnUiThread {
-                progress.dismiss()
+                runCatching { progress.dismiss() }
+                if (isFinishing || isDestroyed) return@runOnUiThread
                 if (addedMods == 0) {
                     showParityBoundary("Mod Not Added", safeRetroModError(failure ?: IllegalArgumentException("No supported Retro Rewind asset overrides were found.")))
                 } else {
@@ -2933,7 +2943,10 @@ class KartPadActivity : SDLActivity() {
         content.addView(Button(this).apply {
             text = "Restore Save Backup…"
             contentDescription = "Restore $title save backup"
-            isEnabled = !pending && !KartPadRatingStorage.hasPending(filesDir) && !KartPadFriendStorage.hasPending(filesDir)
+            isEnabled = !pending &&
+                !KartPadSaveStorage.hasPendingProfileTransfer(filesDir) &&
+                !KartPadRatingStorage.hasPending(filesDir) &&
+                !KartPadFriendStorage.hasPending(filesDir)
             setOnClickListener {
                 AlertDialog.Builder(this@KartPadActivity)
                     .setTitle("Restore $title?")
@@ -3448,8 +3461,11 @@ class KartPadActivity : SDLActivity() {
             else -> "Unknown"
         }
         val speedPreset = KartPadTouchSettings.speedPreset(this)?.label ?: KartPadSpeedPreset.CUSTOM_LABEL
+        val activeEngine = if (KartPadNativeRuntime.runningBeta()) "WiiCompiled 0.9 (Beta)" else "Classic"
+        val configuredEngine = KartPadNativeRuntime.label(filesDir)
+        val engineSummary = if (configuredEngine == activeEngine) activeEngine else "$activeEngine (next restart: $configuredEngine)"
         val performance = buildString {
-            appendLine("Graphics engine: ${KartPadNativeRuntime.label(filesDir)}")
+            appendLine("Graphics engine: $engineSummary")
             appendLine("GPU driver: ${KartPadGpuDriverSettings.reportState(this@KartPadActivity)}")
             appendLine("Speed preset: $speedPreset (30 FPS Races=${KartPadTouchSettings.thirtyFpsRaces(this@KartPadActivity)}, Simpler Karts=${KartPadTouchSettings.simplerComputerKarts(this@KartPadActivity)}, 120 FPS=${KartPadTouchSettings.activeFrameInterpolationFps(this@KartPadActivity)})")
             appendLine("Configured render resolution: ${KartPadTouchSettings.resolutionScale(this@KartPadActivity)}x")

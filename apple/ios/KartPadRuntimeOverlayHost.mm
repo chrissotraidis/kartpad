@@ -224,6 +224,7 @@ static BOOL KartPadActive120FpsRacesEnabled() {
 - (void)handleWillResignActive:(NSNotification *)notification {
   (void)notification;
   [NSUserDefaults.standardUserDefaults setBool:NO forKey:kKartPadFrameInterpolationArmedKey];
+  [NSUserDefaults.standardUserDefaults synchronize];
   [self setActive120Hz:NO];
 }
 - (void)handleDidBecomeActive:(NSNotification *)notification {
@@ -241,7 +242,15 @@ static BOOL KartPadActive120FpsRacesEnabled() {
       return;
     }
     if (self.displayLink != nil) return;
-    CADisplayLink *link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
+    UIScreen *targetScreen = UIScreen.mainScreen;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+      if (scene.activationState == UISceneActivationStateForegroundActive &&
+          [scene isKindOfClass:UIWindowScene.class]) {
+        targetScreen = ((UIWindowScene *)scene).screen ?: targetScreen;
+        break;
+      }
+    }
+    CADisplayLink *link = [targetScreen displayLinkWithTarget:self selector:@selector(tick:)];
     if (@available(iOS 15.0, *)) {
       link.preferredFrameRateRange = CAFrameRateRangeMake(80.0f, 120.0f, 120.0f);
     } else {
@@ -282,8 +291,10 @@ static void KartPadReconcile120FpsStartupGuard() {
   }
   if (KartPadActive120FpsRacesEnabled()) {
     [defaults setBool:YES forKey:kKartPadFrameInterpolationArmedKey];
+    [defaults synchronize];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
       [NSUserDefaults.standardUserDefaults setBool:NO forKey:kKartPadFrameInterpolationArmedKey];
+      [NSUserDefaults.standardUserDefaults synchronize];
     });
   }
 }
@@ -4039,12 +4050,16 @@ static void KartPadApplySoundLevels(BOOL persist) {
             presentViewController:alert animated:YES completion:nil];
       });
     };
-    if ([presenter isKindOfClass:UIAlertController.class]) {
+    if ([presenter isKindOfClass:UIAlertController.class] ||
+        [presenter isKindOfClass:UIDocumentPickerViewController.class]) {
       if (presenter.isBeingDismissed && presenter.transitionCoordinator) {
         [presenter.transitionCoordinator animateAlongsideTransition:nil
             completion:^(id<UIViewControllerTransitionCoordinatorContext> context) { present(); }];
-      } else {
+      } else if ([presenter isKindOfClass:UIAlertController.class]) {
         [presenter dismissViewControllerAnimated:YES completion:present];
+      } else {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), present);
       }
     } else {
       present();
@@ -4932,6 +4947,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
     NSNumber *size=nil;[url getResourceValue:&size forKey:NSURLFileSizeKey error:&error];
     NSData *data=size.unsignedLongLongValue==0x2bc000?[NSData dataWithContentsOfURL:url options:0 error:&error]:nil;
     BOOL staged=data&&KartPadStageSaveRestore(profile,data,&error);
+    [NSFileManager.defaultManager removeItemAtURL:url error:nil];
     BOOL isRetro=[profile isEqualToString:@"retro_rewind"]||[profile isEqualToString:@"retro_rewind_separate"];
     NSString *okMsg=isRetro
         ? @"Quit and reopen KartPad to apply the restore. The current save and any previous local RRFriend.pul will be backed up first.\n\nAfter restarting, check your VR and friends offline first. If your VR shows 5000, import your PC RRRating.pul before racing online so 5000 VR is not reported to Retro WFC."
@@ -5004,8 +5020,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
   }
 }
 
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-  (void)controller;
+- (void)clearDocumentPickerFlags {
   _choosingMiiImport = NO;
   _choosingGhostImport = NO;
   _retroGhostSelection = nil;
@@ -5018,6 +5033,44 @@ static void KartPadApplySoundLevels(BOOL persist) {
   _choosingRetroFriendImport = NO;
   _saveImportProfile = nil;
   _retroRatingImportProfile = nil;
+}
+
+- (void)presentDocumentPicker:(UIDocumentPickerViewController *)picker
+                  prepareFlags:(void (^)(void))prepareFlags {
+  void (^runOnMain)(void) = ^{
+    UIViewController *presenter = KartPadVisibleViewController(self->_window);
+    if (presenter == nil) return;
+    void (^present)(void) = ^{
+      UIViewController *target = KartPadVisibleViewController(self->_window);
+      if (target == nil) return;
+      [self clearDocumentPickerFlags];
+      if (prepareFlags) prepareFlags();
+      [target presentViewController:picker animated:YES completion:nil];
+    };
+    if ([presenter isKindOfClass:UIAlertController.class]) {
+      void (^deferred)(void) = ^{
+        dispatch_async(dispatch_get_main_queue(), present);
+      };
+      if (presenter.isBeingDismissed && presenter.transitionCoordinator) {
+        [presenter.transitionCoordinator animateAlongsideTransition:nil
+            completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+              (void)context;
+              deferred();
+            }];
+      } else {
+        [presenter dismissViewControllerAnimated:YES completion:deferred];
+      }
+    } else {
+      present();
+    }
+  };
+  if (NSThread.isMainThread) runOnMain();
+  else dispatch_async(dispatch_get_main_queue(), runOnMain);
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+  (void)controller;
+  [self clearDocumentPickerFlags];
 }
 
 - (void)gameOverlayRequestsGameDataChange:(SunPadGameOverlay *)overlay {
@@ -5086,11 +5139,12 @@ static void KartPadApplySoundLevels(BOOL persist) {
 }
 
 - (void)presentGhostPicker:(UIDocumentPickerViewController *)picker importing:(BOOL)importing {
-  UIViewController *controller=KartPadVisibleViewController(_window);
-  if(!controller)return;
-  _choosingGhostImport=importing;
-  if(importing)picker.delegate=self;
-  [controller presentViewController:picker animated:YES completion:nil];
+  NSDictionary *savedRetroSelection = _retroGhostSelection;
+  if (importing) picker.delegate = self;
+  [self presentDocumentPicker:picker prepareFlags:^{
+    self->_choosingGhostImport = importing;
+    self->_retroGhostSelection = savedRetroSelection;
+  }];
 }
 
 - (void)showGhostManager {
@@ -5445,14 +5499,13 @@ static void KartPadApplySoundLevels(BOOL persist) {
       (void)selected;
       KartPadRuntimeOverlayHost *strongSelf = weakSelf;
       if (!strongSelf) return;
-      UIViewController *presenter = KartPadVisibleViewController(strongSelf->_window);
-      if (presenter == nil) return;
-      strongSelf->_choosingProfileImport = YES;
       UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
           initForOpeningContentTypes:@[UTTypeZIP, UTTypeData] asCopy:YES];
       picker.delegate = strongSelf;
       picker.allowsMultipleSelection = NO;
-      [presenter presentViewController:picker animated:YES completion:nil];
+      [strongSelf presentDocumentPicker:picker prepareFlags:^{
+        strongSelf->_choosingProfileImport = YES;
+      }];
     }]];
     [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
     [weakSelf presentOverlayAlert:confirm];
@@ -5480,7 +5533,7 @@ static void KartPadApplySoundLevels(BOOL persist) {
   __weak KartPadRuntimeOverlayHost *weakSelf = self;
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
     NSError *error = nil;
-    BOOL conflicting = KartPadHasPendingSaveRestore() || KartPadHasPendingRetroGhost();
+    BOOL conflicting = KartPadHasPendingMiiChanges();
     NSDictionary *summary = [KartPadRetroRewindInstaller stageFullProfileImportFromURL:url
                                                                  hasConflictingPending:conflicting
                                                                                  error:&error];
@@ -5535,14 +5588,13 @@ static void KartPadApplySoundLevels(BOOL persist) {
     (void)action;
     KartPadRuntimeOverlayHost *strongSelf = weakSelf;
     if (!strongSelf) return;
-    UIViewController *presenter = KartPadVisibleViewController(strongSelf->_window);
-    if (presenter == nil) return;
-    strongSelf->_choosingRetroModFolderImport = YES;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
         initForOpeningContentTypes:@[UTTypeFolder] asCopy:NO];
     picker.delegate = strongSelf;
     picker.allowsMultipleSelection = NO;
-    [presenter presentViewController:picker animated:YES completion:nil];
+    [strongSelf presentDocumentPicker:picker prepareFlags:^{
+      strongSelf->_choosingRetroModFolderImport = YES;
+    }];
   }]];
   [sheet addAction:[UIAlertAction actionWithTitle:@"Add Mod ZIP or Asset Files…"
                                             style:UIAlertActionStyleDefault
@@ -5550,14 +5602,13 @@ static void KartPadApplySoundLevels(BOOL persist) {
     (void)action;
     KartPadRuntimeOverlayHost *strongSelf = weakSelf;
     if (!strongSelf) return;
-    UIViewController *presenter = KartPadVisibleViewController(strongSelf->_window);
-    if (presenter == nil) return;
-    strongSelf->_choosingRetroModImport = YES;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
         initForOpeningContentTypes:@[UTTypeZIP, UTTypeData] asCopy:YES];
     picker.delegate = strongSelf;
     picker.allowsMultipleSelection = YES;
-    [presenter presentViewController:picker animated:YES completion:nil];
+    [strongSelf presentDocumentPicker:picker prepareFlags:^{
+      strongSelf->_choosingRetroModImport = YES;
+    }];
   }]];
   for (NSDictionary *mod in mods) {
     NSString *modId = mod[@"id"];
@@ -5680,10 +5731,11 @@ static void KartPadApplySoundLevels(BOOL persist) {
   __weak KartPadRuntimeOverlayHost *weakSelf=self;
   [confirm addAction:[UIAlertAction actionWithTitle:@"Choose RRRating.pul…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
     KartPadRuntimeOverlayHost *strongSelf=weakSelf; if(!strongSelf)return;
-    strongSelf->_retroRatingImportProfile=profile;
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
     picker.delegate=strongSelf;
-    [strongSelf presentGhostPicker:picker importing:NO];
+    [strongSelf presentDocumentPicker:picker prepareFlags:^{
+      strongSelf->_retroRatingImportProfile = profile;
+    }];
   }]];
   [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[self presentOverlayAlert:confirm];
 }
@@ -5692,10 +5744,11 @@ static void KartPadApplySoundLevels(BOOL persist) {
   __weak KartPadRuntimeOverlayHost *weakSelf=self;
   [confirm addAction:[UIAlertAction actionWithTitle:@"Choose RRFriend.pul…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action){
     KartPadRuntimeOverlayHost *strongSelf=weakSelf; if(!strongSelf)return;
-    strongSelf->_choosingRetroFriendImport=YES;
     UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
     picker.delegate=strongSelf;
-    [strongSelf presentGhostPicker:picker importing:NO];
+    [strongSelf presentDocumentPicker:picker prepareFlags:^{
+      strongSelf->_choosingRetroFriendImport = YES;
+    }];
   }]];
   [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[self presentOverlayAlert:confirm];
 }
@@ -5706,10 +5759,11 @@ static void KartPadApplySoundLevels(BOOL persist) {
   [confirm addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];[self presentOverlayAlert:confirm];
 }
 - (void)chooseSaveRestore:(NSString *)profile {
-  _saveImportProfile=profile;
   UIDocumentPickerViewController *picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
   picker.delegate=self;
-  [self presentGhostPicker:picker importing:NO];
+  [self presentDocumentPicker:picker prepareFlags:^{
+    self->_saveImportProfile = profile;
+  }];
 }
 
 - (void)showGhostActionsForLicense:(NSUInteger)license {

@@ -204,6 +204,7 @@ void InputReport(void *context, IOReturn result, void *sender,
   [_inquiry stop];
   _inquiry = nil;
   _pair = nil;
+  _bluetoothDevice = nil;
   _inputReceived = NO;
   _handedOff = NO;
   SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_WII, "0");
@@ -372,15 +373,24 @@ void InputReport(void *context, IOReturn result, void *sender,
 - (void)devicePairingPINCodeRequest:(id)sender {
   IOBluetoothDevicePair *pair = (IOBluetoothDevicePair *)sender;
   IOBluetoothDevice *device = pair.device;
+  NSString *hostAddress = IOBluetoothHostController.defaultController.addressAsString;
+  if (device == nil || hostAddress.length == 0) {
+    return;
+  }
   BluetoothDeviceAddress address{};
-  IOBluetoothNSStringToDeviceAddress(
-      IOBluetoothHostController.defaultController.addressAsString, &address);
+  if (IOBluetoothNSStringToDeviceAddress(hostAddress, &address) != kIOReturnSuccess) {
+    return;
+  }
   uint8_t reversed[6]{};
   for (int index = 0; index < 6; ++index) reversed[index] = address.data[5 - index];
   uint64_t key = 0;
   memcpy(&key, reversed, sizeof(reversed));
-  [[IOBluetoothCoreBluetoothCoordinator sharedInstance]
-      pairPeer:device.classicPeer forType:pair.currentPairingType withKey:@(key)];
+  id coordinator = [IOBluetoothCoreBluetoothCoordinator sharedInstance];
+  if ([device respondsToSelector:@selector(classicPeer)] &&
+      [pair respondsToSelector:@selector(currentPairingType)] &&
+      [coordinator respondsToSelector:@selector(pairPeer:forType:withKey:)]) {
+    [coordinator pairPeer:device.classicPeer forType:pair.currentPairingType withKey:@(key)];
+  }
 }
 
 - (void)devicePairingFinished:(id)sender error:(IOReturn)error {
