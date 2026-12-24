@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#include <signal.h>
 
 #import "KartPadShellViewController.h"
 #import "SunPadDiagnostics.h"
@@ -94,6 +95,7 @@ static void KartPadRequestLandscapeGeometry(UIWindow *window) {
 @end
 
 int main(int argc, char *argv[]) {
+    signal(SIGPIPE, SIG_IGN);
     @autoreleasepool {
         return UIApplicationMain(argc, argv, nil,
                                  NSStringFromClass(KartPadAppDelegate.class));
