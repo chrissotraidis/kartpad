@@ -161,8 +161,8 @@ class V0816RuntimeHardeningTests(unittest.TestCase):
         # 1. Android AudioBackend: lock-free OnAndroidLifecycleEvent (no AB-BA deadlock).
         android_audio = (ROOT / "vendor/runtimes/android/runtime/src/audio_backend.cpp").read_text()
         self.assertIn("std::try_to_lock", android_audio)
-        self.assertIn("m_pendingForegroundResume.store(true", android_audio)
-        self.assertIn("m_pendingBackgroundSuspend.store(true", android_audio)
+        self.assertIn("g_pendingForegroundResume.store(true", android_audio)
+        self.assertIn("g_pendingBackgroundSuspend.store(true", android_audio)
 
         # 2. Apple runtimes: transient audio push failure must not permanently disable Wii AI DMA (#633).
         for rt in ("ios", "macos", "tvos"):
