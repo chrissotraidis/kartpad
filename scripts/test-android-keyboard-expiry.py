@@ -16,6 +16,8 @@ prelude = r'''
 #include <atomic>
 #include <cassert>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 using SDL_Scancode = unsigned;
 constexpr unsigned SDL_SCANCODE_COUNT = 512;
 std::array<std::atomic<uint64_t>, SDL_SCANCODE_COUNT> g_syntheticExpiryNs{};
