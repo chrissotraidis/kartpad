@@ -411,11 +411,14 @@ public class ReleaseVersionCheck {
         beta_si = (ROOT / "vendor/runtimes/android/aurora-wiicompiled/lib/gx/shader_info.cpp").read_text()
         self.assertIn("g_gxState.preparedLightsDirty", beta_si)
 
-        # 3. Apple port_reserved/assign_free_ports parity + main-menu audio resume + download task guard
-        for platform in ("ios", "macos", "tvos"):
+        # 3. Mobile/tvOS port_reserved/assign_free_ports parity + macOS explicit None-port contract + audio resume + download task guard
+        for platform in ("android", "ios", "tvos"):
             inp = (ROOT / "vendor/runtimes" / platform / "aurora-main/lib/input.cpp").read_text()
             self.assertIn("bool port_reserved(uint32_t port)", inp)
             self.assertIn("void assign_free_ports()", inp)
+        mac_inp = (ROOT / "vendor/runtimes/macos/aurora-main/lib/input.cpp").read_text()
+        self.assertIn("g_portPreferences[0].state == PortPreferenceState::Controller && !portClaimed[0]", mac_inp)
+        self.assertIn("kPortPreferencesNewestReadable = 4", mac_inp)
         overlay = (ROOT / "apple/ios/KartPadRuntimeOverlayHost.mm").read_text()
         self.assertIn("if (task != self.retroDownloadTask) return;", overlay)
         self.assertIn("if (downloadTask != self.retroDownloadTask || self.retroProgressAlert == nil) return;", overlay)
