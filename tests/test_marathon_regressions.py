@@ -755,7 +755,8 @@ public class ReleaseVersionCheck {
 
         beta_tex = (ROOT / "vendor/runtimes/android/aurora-wiicompiled/lib/gx/texture.cpp").read_text()
         self.assertIn("s_slotTouchedFrame.fill(0);", beta_tex)
-        self.assertIn("copyIt->second.lastUsedFrame = s_frameCount;", beta_tex)
+        # A copy such as a Mii face is drawn once and has no copy in game memory, so it must never expire.
+        self.assertNotIn("g_gxState.copyTextures.erase(it", beta_tex)
 
         beta_regs = (ROOT / "vendor/runtimes/android/aurora-wiicompiled/lib/gx/regs.cpp").read_text()
         self.assertIn("texture::invalidate_bindings();", beta_regs)
