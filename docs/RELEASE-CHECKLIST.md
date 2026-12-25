@@ -214,6 +214,11 @@ reaches players that a release check could have caught.
   `Match Display Refresh Rate` are now opt-in, and `scripts/build-game-pack.sh` supports
   `KARTPAD_ANDROID_REQUIRE_PGO=1` (and warns on unprofiled Android packs). See
   [decision-android-power-display-defaults.md](decision-android-power-display-defaults.md).
+- **Beta lost Mii faces after ten seconds (0.8.16 candidate).** A new clean-up
+  dropped pictures the game draws once and reuses later. The earlier candidate's
+  races looked right, and a test even required the faulty line. The update check
+  caught it only because the title screen was left open for a while. For check 4,
+  wait 15 seconds on a screen that shows Miis, on both engines.
 - **Drivers chosen in 0.8.6–0.8.8 switched on by themselves (0.8.9).** The fix
   that made custom drivers load also made every driver players had chosen in
   earlier versions run for the first time, the moment they updated. On a
