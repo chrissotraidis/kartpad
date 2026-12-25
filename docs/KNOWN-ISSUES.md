@@ -296,8 +296,8 @@ A second screen on dual-screen Android devices
 not released. The optional touch control that holds the item button shipped in
 0.8.5 ([#473](https://github.com/chrissotraidis/kartpad/issues/473)).
 
-Retro Rewind ghost import/export ([#295](https://github.com/chrissotraidis/kartpad/issues/295)), older iOS and macOS versions ([#300](https://github.com/chrissotraidis/kartpad/issues/300)),
+Older iOS and macOS versions ([#300](https://github.com/chrissotraidis/kartpad/issues/300)),
 AirPlay and external displays ([#100](https://github.com/chrissotraidis/kartpad/issues/100)), DSU controller apps ([#91](https://github.com/chrissotraidis/kartpad/issues/91)) and
 Wiimmfi ([#90](https://github.com/chrissotraidis/kartpad/issues/90)). They're open, with no release planned yet.
-Original Mario Kart Wii ghost export works from **Game Data & Saves**; only the
-Retro Rewind comparison-ghost transfer is still unfinished.
+Time Trial ghosts can be moved for both games: on Android, iPhone and iPad from 0.8.14,
+and on Mac from 0.8.16 ([#295](https://github.com/chrissotraidis/kartpad/issues/295)).
