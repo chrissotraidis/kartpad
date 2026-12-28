@@ -105,7 +105,7 @@
     ],
     "expectedGeneratedFunctions": 29637,
     "expectedBaseFunctions": 29063,
-    "expectedRetroFunctions": 4094
+    "expectedRetroFunctions": 4100
   },
   "retroRewind": {
     "version": "6.14.3",
@@ -129,8 +129,8 @@
     },
     "payload": {
       "url": "http://nas.play.rwfc.net/payload?g=RMCPD00",
-      "bytes": 28992,
-      "sha256": "099097a0f85a97c348123d91438438b24b112362f1fb23c94df6a343c5366471"
+      "bytes": 30720,
+      "sha256": "d4fdce2d21c76ce7e21173d1db679b97f13a712e8f5fa326f3d2078cfb41f058"
     }
   }
 }

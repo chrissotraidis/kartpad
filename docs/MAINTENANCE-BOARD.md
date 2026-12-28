@@ -1,5 +1,11 @@
 # Maintenance work and test board
 
+## 28 December · 0.8.17 (build 283) candidate (RWFC payload hotfix, `#642`)
+
+- **Trigger:** Retro Rewind's 27 December server maintenance enabled `wfc-server@375aa992` (requiring the GPCM login ticket `wwfc_lt` on QR2 heartbeats) and published a new signed `RMCPD00` payload (`30,720` bytes, SHA-256 `d4fdce2d21c76ce7e21173d1db679b97f13a712e8f5fa326f3d2078cfb41f058`). KartPad 0.8.16 still embedded the old `28,992`-byte payload (`099097a0…`), causing missing VR/BR in the Room Browser, stalled leaderboard updates, account-flag risk (`#642`, Discord `#kartpad` / `#rwfc-announcements`), and fresh PadMint build failures.
+- **Scope:** pin and re-translate the signed `30,720`-byte payload (`4,094` -> `4,100` mod functions), regenerate `RetroRewindRelease.java`, add daily live payload-drift detection to `scripts/check-retro-rewind-version.py` + `.github/workflows/retro-rewind-version-watch.yml` and `--refresh-payload` to `scripts/update-retro-rewind-profile.py`, and keep all four runtimes and translator unchanged from 0.8.16 to minimize risk during the 2× VR event.
+- **Field reports since 0.8.16:** `#566` confirmed 1.5 h at 2× resolution plugged in with zero drops; Discord `#kartpad` (rWolfk, 25 Dec) confirmed strong performance recovery on Retroid Pocket 5 (`#638`); `#643` requested manual Retro Rewind `.zip` import for `ConfigRT.pul` forks (triaged separately; not part of the urgent payload hotfix).
+
 ## 24 December · 0.8.16 (build 282) released (Latest)
 
 Published on 24 December from `265d6fa1` ([#640](https://github.com/chrissotraidis/kartpad/pull/640)) as a pre-release, so the link worked while the eight-course check waited for a quiet Mac, and made **Latest** on 25 December at Chris's request once it passed. All 6 public release files were downloaded anonymously and matched `SHA256SUMS`.

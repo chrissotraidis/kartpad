@@ -5,7 +5,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/chrissotraidis/kartpad/releases/latest"><img alt="Release 0.8.16" src="https://img.shields.io/badge/release-0.8.16-FF9F0A"></a>
+  <a href="https://github.com/chrissotraidis/kartpad/releases/latest"><img alt="Release 0.8.17" src="https://img.shields.io/badge/release-0.8.17-FF9F0A"></a>
   <img alt="Android 9+ ARM64" src="https://img.shields.io/badge/Android-9%2B%20ARM64-3DDC84?logo=android">
   <img alt="iOS and iPadOS 16+" src="https://img.shields.io/badge/iOS%20%2F%20iPadOS-16%2B-0A84FF?logo=apple">
   <img alt="macOS 14+ on Apple Silicon" src="https://img.shields.io/badge/macOS-14%2B%20Apple%20Silicon-0A84FF?logo=apple">
@@ -80,7 +80,7 @@ extracted folder instead.
 
 ### Android
 
-1. Install `KartPad-v0.8.16-android.apk`. It updates an older KartPad and keeps your
+1. Install `KartPad-v0.8.17-android.apk`. It updates an older KartPad and keeps your
    saves, so don't uninstall first.
 2. Copy your game data folder to the phone. All of its roughly 2,000 files must
    arrive, so use a USB cable, or zip the folder and extract it with
@@ -136,14 +136,16 @@ downloads are covered in the [full FAQ](docs/FAQ.md#which-file-is-which).
 
 ## Current status
 
-**KartPad 0.8.16** (build 282), released 24 December, is a speed and stability
-release. It fixes the Android slowdowns reported after 0.8.14 and 0.8.15
-(`#638`, `#637`, `#566`), a texture-cache bug in Classic graphics on every
-platform, crashes when an online server drops the connection, stretching when
-you switch between 4:3 and 16:9 or Fill Screen (`#625`), and audio after
-returning to the game (`#633`). It also adds Retro Rewind ghost import and
-export on Mac (`#295`). Retro Rewind stays on **6.14.3**
-([release notes](docs/releases/v0.8.16.md)).
+**KartPad 0.8.17** (build 283) updates KartPad's pinned Retro-WFC network payload
+(30,720 bytes) following Retro Rewind's 27 December server maintenance so QR2
+heartbeats include the GPCM login ticket (`wwfc_lt`), restoring Room Browser
+VR/BR reporting, leaderboard updates, and fresh PadMint builds (`#642`). Retro
+Rewind stays on **6.14.3** ([release notes](docs/releases/v0.8.17.md)).
+The previous release, **KartPad 0.8.16** (build 282, 24 December), fixed the
+Android slowdowns reported after 0.8.14 and 0.8.15 (`#638`, `#637`, `#566`), a
+Classic texture-cache bug on every platform, online disconnect crashes, live
+aspect-ratio switching (`#625`), and post-resume audio (`#633`), and added Mac
+Retro Rewind ghost import/export (`#295`).
 It was tested on Android 16 emulators (fresh install, `0.8.15 -> 0.8.16`
 in-place update, Original and Retro Rewind races on both graphics engines), an
 iPad Simulator, and fresh PadMint builds for Android, iPhone/iPad and Mac. The
@@ -206,7 +208,8 @@ blocking the direct player-to-player connections the game uses
 <details>
 <summary><strong>Does KartPad support Retro Rewind, and what if it updates?</strong></summary>
 
-Yes. **KartPad 0.8.16 uses Retro Rewind 6.14.3**, the same as 0.8.15 (0.8.14 used 6.14.0). Retro Rewind updates often change the mod's game code, which KartPad
+Yes. **KartPad 0.8.17 uses Retro Rewind 6.14.3** with the updated 27 December
+Retro-WFC payload (0.8.15 and 0.8.16 also used 6.14.3, with the earlier payload). Retro Rewind updates often change the mod's game code, which KartPad
 compiles into the app, so a new Retro Rewind needs a new KartPad build.
 **Update KartPad first, then install the Retro Rewind version it supports.**
 On Mac, use the [Mac Retro Rewind guide](docs/INSTALL_MACOS.md#retro-rewind).

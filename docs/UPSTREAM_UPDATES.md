@@ -28,8 +28,12 @@ forking an upstream tree into KartPad.
 Advance one upstream at a time on a dedicated branch.
 
 1. Run `python3 scripts/check-retro-rewind-version.py`. The daily GitHub Actions
-   watcher runs the same check and opens one deduplicated compatibility issue
-   when the official feed advances beyond KartPad's pinned profile.
+   watcher runs the same check against both `RetroRewindVersion.txt` and the
+   live Retro-WFC payload (`http://nas.play.rwfc.net/payload?g=RMCPD00`), and
+   opens one deduplicated compatibility issue whenever either the official feed
+   advances or the signed payload changes beyond KartPad's pinned profile.
+   For a payload-only change, run `python3 scripts/update-retro-rewind-profile.py --refresh-payload`
+   (which verifies the header and production RSA signature before updating the pin).
 2. Run `python3 scripts/update-retro-rewind-profile.py --latest`. The helper
    reads the official installation manifest and reuses or downloads its full
    archive in ignored private storage. If the version feed requires one newer
