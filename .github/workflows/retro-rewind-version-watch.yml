@@ -30,10 +30,17 @@ jobs:
             exit "$status"
           fi
           echo "update_required=$(jq -r .updateRequired "$RUNNER_TEMP/retro-rewind.json")" >> "$GITHUB_OUTPUT"
+          echo "version_update_required=$(jq -r .versionUpdateRequired "$RUNNER_TEMP/retro-rewind.json")" >> "$GITHUB_OUTPUT"
           echo "pinned=$(jq -r .pinned "$RUNNER_TEMP/retro-rewind.json")" >> "$GITHUB_OUTPUT"
           echo "current=$(jq -r .current "$RUNNER_TEMP/retro-rewind.json")" >> "$GITHUB_OUTPUT"
-      - name: Open one actionable compatibility issue
-        if: steps.version.outputs.update_required == 'true'
+          echo "payload_update_required=$(jq -r .payloadUpdateRequired "$RUNNER_TEMP/retro-rewind.json")" >> "$GITHUB_OUTPUT"
+          echo "payload_pinned_bytes=$(jq -r .payloadPinnedBytes "$RUNNER_TEMP/retro-rewind.json")" >> "$GITHUB_OUTPUT"
+          echo "payload_pinned_sha256=$(jq -r .payloadPinnedSha256 "$RUNNER_TEMP/retro-rewind.json")" >> "$GITHUB_OUTPUT"
+          echo "payload_current_bytes=$(jq -r .payloadCurrentBytes "$RUNNER_TEMP/retro-rewind.json")" >> "$GITHUB_OUTPUT"
+          echo "payload_current_sha256=$(jq -r .payloadCurrentSha256 "$RUNNER_TEMP/retro-rewind.json")" >> "$GITHUB_OUTPUT"
+          echo "payload_signature_valid=$(jq -r .payloadSignatureValid "$RUNNER_TEMP/retro-rewind.json")" >> "$GITHUB_OUTPUT"
+      - name: Open one actionable compatibility issue for a new Retro Rewind version
+        if: steps.version.outputs.version_update_required == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PINNED: ${{ steps.version.outputs.pinned }}
@@ -52,6 +59,36 @@ jobs:
             "The daily watcher detected Retro Rewind ${CURRENT}; KartPad currently pins ${PINNED}." \
             "" \
             "Run \`python3 scripts/update-retro-rewind-profile.py --latest\`, review whether \`Code.pul\` changed, then follow \`docs/UPSTREAM_UPDATES.md\`. A changed \`Code.pul\` requires a new ahead-of-time KartPad build; do not weaken the executable or archive hash checks." \
+            "" \
+            "This issue was opened automatically by the Retro Rewind version watcher." > "$body"
+          gh issue create --title "$title" --body-file "$body"
+      - name: Open one actionable compatibility issue for a changed RWFC payload
+        if: steps.version.outputs.payload_update_required == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PINNED_BYTES: ${{ steps.version.outputs.payload_pinned_bytes }}
+          PINNED_SHA: ${{ steps.version.outputs.payload_pinned_sha256 }}
+          CURRENT_BYTES: ${{ steps.version.outputs.payload_current_bytes }}
+          CURRENT_SHA: ${{ steps.version.outputs.payload_current_sha256 }}
+          SIG_VALID: ${{ steps.version.outputs.payload_signature_valid }}
+        shell: bash
+        run: |
+          short_sha="${CURRENT_SHA:0:12}"
+          title="Retro-WFC payload update (${short_sha})"
+          existing="$(gh issue list --state open --limit 100 --json number,title \
+            --jq ".[] | select(.title == \"${title}\") | .number" | head -1)"
+          if [[ -n "$existing" ]]; then
+            echo "Issue #${existing} already tracks payload ${short_sha}."
+            exit 0
+          fi
+          body="$RUNNER_TEMP/retro-rewind-payload-issue.md"
+          printf '%s\n' \
+            "The daily watcher detected a changed Retro-WFC payload at \`http://nas.play.rwfc.net/payload?g=RMCPD00\`." \
+            "" \
+            "- Pinned: ${PINNED_BYTES} bytes (\`${PINNED_SHA}\`)" \
+            "- Live: ${CURRENT_BYTES} bytes (\`${CURRENT_SHA}\`), production RSA signature valid: \`${SIG_VALID}\`" \
+            "" \
+            "A changed RWFC payload breaks fresh PadMint builds and leaves existing KartPad builds on the old ahead-of-time translated payload. Review the payload diff, run \`python3 scripts/update-retro-rewind-profile.py --refresh-payload\`, regenerate the Android release contract and translated Retro Rewind graph, and follow \`docs/UPSTREAM_UPDATES.md#payload-only-changes-and-current-review\`. Do not weaken the payload hash or RSA signature checks." \
             "" \
             "This issue was opened automatically by the Retro Rewind version watcher." > "$body"
           gh issue create --title "$title" --body-file "$body"

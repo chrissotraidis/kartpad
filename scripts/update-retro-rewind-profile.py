@@ -8,6 +8,8 @@ import hashlib
 import json
 import os
 import re
+import sys
+import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
@@ -18,6 +20,40 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_PROFILE = ROOT / "builder/profiles/mkwii-rmcp01-rev0.json"
 VERSION_PATTERN = re.compile(r"^[0-9]+(?:\.[0-9]+){1,3}$")
 VERSION_FEED = "https://update.rwfc.net/RetroRewind/RetroRewindVersion.txt"
+ALLOWED_PAYLOAD_HOSTS = {"nas.play.rwfc.net", "rwfc.net"}
+
+
+def refresh_payload_pin(profile_path: Path, payload_file: Path | None = None) -> tuple[int, str]:
+    builder_root = str(ROOT / "builder")
+    if builder_root not in sys.path:
+        sys.path.insert(0, builder_root)
+    from kartpad_builder.retro_rewind import validate_rwfc_payload
+
+    profile = json.loads(profile_path.read_text())
+    payload_cfg = profile["retroRewind"]["payload"]
+    url = payload_cfg["url"]
+    if payload_file is not None:
+        data = payload_file.read_bytes()
+    else:
+        parsed = urllib.parse.urlparse(url)
+        if parsed.scheme not in ("http", "https") or parsed.netloc not in ALLOWED_PAYLOAD_HOSTS:
+            raise ValueError(f"RWFC payload URL uses unexpected host: {url!r}")
+        request = urllib.request.Request(url, headers={"User-Agent": "KartPad-Retro-Rewind-Updater/1"})
+        with urllib.request.urlopen(request, timeout=30) as response:
+            data = response.read()
+    digest = hashlib.sha256(data).hexdigest()
+    candidate_cfg = {"url": url, "bytes": len(data), "sha256": digest}
+    with tempfile.NamedTemporaryFile(delete=False) as tmp:
+        tmp.write(data)
+        tmp_path = Path(tmp.name)
+    try:
+        validate_rwfc_payload(tmp_path, candidate_cfg)
+    finally:
+        tmp_path.unlink(missing_ok=True)
+    payload_cfg["bytes"] = len(data)
+    payload_cfg["sha256"] = digest
+    profile_path.write_text(json.dumps(profile, indent=2) + "\n")
+    return len(data), digest
 
 
 def member_digest(bundle: zipfile.ZipFile, name: str) -> tuple[int, str]:
@@ -95,11 +131,33 @@ def main() -> int:
     parser.add_argument("--update-archive", type=Path)
     parser.add_argument("--update-url")
     parser.add_argument(
+        "--refresh-payload",
+        action="store_true",
+        help="validate and pin the current signed Retro-WFC payload without changing the pack version",
+    )
+    parser.add_argument(
+        "--payload-file",
+        type=Path,
+        help="with --refresh-payload, read the candidate payload from this local file instead of downloading",
+    )
+    parser.add_argument(
         "--accept-pack-version",
         help="with --latest, accept this reviewed version.txt value inside the "
         "official full pack when Retro Rewind did not bump it for the feed version",
     )
     args = parser.parse_args()
+
+    if args.refresh_payload:
+        if any((args.latest, args.archive, args.archive_url, args.update_archive, args.update_url, args.accept_pack_version)):
+            parser.error("--refresh-payload cannot be combined with archive or --latest flags")
+        try:
+            payload_bytes, payload_hash = refresh_payload_pin(args.profile, args.payload_file)
+        except Exception as exc:
+            parser.error(f"payload refresh failed: {exc}")
+        print(f"Pinned RWFC payload {payload_bytes} {payload_hash}")
+        return 0
+    if args.payload_file is not None:
+        parser.error("--payload-file requires --refresh-payload")
 
     expected_version = None
     pack_version = None

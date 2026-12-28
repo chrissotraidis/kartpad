@@ -17,12 +17,12 @@ final class RetroRewindRelease {
     static final String XML_PATH = "xml/RetroRewind6.xml";
     static final String XML_SHA256 = "37854144165bb7bb5b2a10204295be9900b5a13813b2b72ea06c97b635f0bf0e";
     static final String PAYLOAD_URL = "http://nas.play.rwfc.net/payload?g=RMCPD00";
-    static final String PAYLOAD_SHA256 = "099097a0f85a97c348123d91438438b24b112362f1fb23c94df6a343c5366471";
+    static final String PAYLOAD_SHA256 = "d4fdce2d21c76ce7e21173d1db679b97f13a712e8f5fa326f3d2078cfb41f058";
     static final long ARCHIVE_BYTES = 2056832123L;
     static final long UPDATE_BYTES = 0L;
     static final long UPDATE_MAXIMUM_EXPANDED_BYTES = 0L;
     static final long MAXIMUM_EXPANDED_BYTES = 2326227869L;
     static final long CODE_PUL_BYTES = 1935568L;
     static final long XML_BYTES = 14384L;
-    static final long PAYLOAD_BYTES = 28992L;
+    static final long PAYLOAD_BYTES = 30720L;
 }
