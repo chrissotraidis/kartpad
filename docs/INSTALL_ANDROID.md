@@ -65,9 +65,10 @@ are missing, KartPad tells you which ones, and you copy the folder again.
    **Use this folder** and **Allow**.
 3. When it says **Game Data Imported**, tap **Done**, then **Play Game**.
 
-For **Retro Rewind**, tap **Set Up Game** on its card. KartPad 0.8.14 downloads the official Retro Rewind 6.14.0 full pack (about
-2.06 GB). Version 0.8.13 was built for 6.13.5. Updating the pack preserves
-your Retro Rewind saves and ghosts.
+For **Retro Rewind**, tap **Set Up Game** on its card. KartPad 0.8.15 through
+0.8.17 download the official Retro Rewind 6.14.3 full pack (about 2.1 GB);
+0.8.17 also compiles the updated 27 December Retro-WFC payload for online VR/BR
+reporting. Updating the pack preserves your Retro Rewind saves and ghosts.
 
 ## Invisible characters on Snapdragon phones
 

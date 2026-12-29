@@ -219,6 +219,19 @@ reaches players that a release check could have caught.
   races looked right, and a test even required the faulty line. The update check
   caught it only because the title screen was left open for a while. For check 4,
   wait 15 seconds on a screen that shows Miis, on both engines.
+- **Dirty or stale `build_provenance` in candidate binaries (0.8.17 candidate).**
+  Building release artifacts from a working tree with uncommitted edits or before
+  committing embeds `source_dirty: true` and the previous commit's SHA in both
+  the APK and IPA. Build candidate and final release APK/IPA from a clean
+  detached git worktree at the exact commit, and verify `source_dirty: false`
+  and exact `source_revision` in both artifacts.
+- **Retro-WFC payload rotated without a Retro Rewind version bump (0.8.17, #642).**
+  Retro WFC deployed a new signed payload (`28,992 -> 30,720` bytes, adding
+  `wwfc_lt` on QR2 heartbeats) while Retro Rewind remained on `6.14.3`, breaking
+  Room Browser VR/BR reporting and fresh PadMint builds even though login still
+  succeeded. `scripts/check-retro-rewind-version.py` now verifies live payload
+  size, SHA-256 and RSA signature daily, and check 4 verifies live Room Browser
+  `ev`/`eb` values rather than login alone.
 - **Drivers chosen in 0.8.6–0.8.8 switched on by themselves (0.8.9).** The fix
   that made custom drivers load also made every driver players had chosen in
   earlier versions run for the first time, the moment they updated. On a
