@@ -103,7 +103,7 @@ On Mac, **KartPad → Settings… → Speed & Graphics** exposes the same **Spee
 
 ## GPU Driver (Android, Snapdragon)
 
-From 0.8.12, **⋯ → Speed & Graphics → Recommended for This Phone** names the phone's GPU (and, on Snapdragon, Qualcomm's driver build) and says what to use. On Qualcomm's **512.762** driver behind missing or white characters on Adreno 6xx/7xx it recommends Turnip, and **Get a Driver…** opens GPU Driver. From 0.8.13, on that driver KartPad also shows this advice once, a few seconds after the game first starts, unless a custom driver is already chosen. On `main` for the next release after 0.8.14:
+From 0.8.12, **⋯ → Speed & Graphics → Recommended for This Phone** names the phone's GPU (and, on Snapdragon, Qualcomm's driver build) and says what to use. On Qualcomm's **512.762** driver behind missing or white characters on Adreno 6xx/7xx it recommends Turnip, and **Get a Driver…** opens GPU Driver. From 0.8.13, on that driver KartPad also shows this advice once, a few seconds after the game first starts, unless a custom driver is already chosen. From 0.8.15:
 
 - The one-time startup prompt covers Qualcomm **512.762 and newer** (`build >= 762`) on Adreno 6xx/7xx, and **Recommended for This Phone** appends *Turnip recommended* on those builds and always keeps **Get a Driver…** available on every Adreno 6xx/7xx phone so players whose characters disappear on an unrecognised or newer driver aren't hit with a dead end.
 - **Adreno 710 / 720** devices (such as Snapdragon 7 Gen 3 / Honor 400) get explicit guidance naming both **Mr. Purple's Turnip (T30)** and **Turnip and Qualcomm (K11MCH1)**, with K11MCH1 promoted second in **Download a Driver…** and its `a710`/`a720` Turnip assets badged.

@@ -146,12 +146,14 @@ Android slowdowns reported after 0.8.14 and 0.8.15 (`#638`, `#637`, `#566`), a
 Classic texture-cache bug on every platform, online disconnect crashes, live
 aspect-ratio switching (`#625`), and post-resume audio (`#633`), and added Mac
 Retro Rewind ghost import/export (`#295`).
-It was tested on Android 16 emulators (fresh install, `0.8.15 -> 0.8.16`
-in-place update, Original and Retro Rewind races on both graphics engines), an
-iPad Simulator, and fresh PadMint builds for Android, iPhone/iPad and Mac. The
-slowdown fixes on a real Retroid Pocket 5 and Razr Ultra 2025, 120 Hz screens,
-Turnip drivers on a real Snapdragon, USB-C controller audio, and a complete
-two-player Retro WFC finish remain to be confirmed in the field.
+0.8.17 was tested on Android 16 emulators (fresh install, `0.8.16 -> 0.8.17`
+in-place update, live Retro WFC Worldwide VS Room Browser VR/BR verification,
+eight-course memory loop, and Original and Retro Rewind races on both graphics
+engines), and fresh PadMint builds for Android, iPhone/iPad and Mac before and
+after publishing. The slowdown fixes on a real Retroid Pocket 5 and Razr Ultra
+2025, 120 Hz screens, Turnip drivers on a real Snapdragon, USB-C controller
+audio, and a complete two-player Retro WFC finish remain to be confirmed in the
+field.
 
 Android Original gameplay with a Razer Kishi was accepted on a Pixel 9 Pro XL,
 where Retro WFC login and worldwide lobby entry also worked. The iPad release

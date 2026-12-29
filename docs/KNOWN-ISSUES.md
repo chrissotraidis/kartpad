@@ -1,6 +1,6 @@
 # KartPad known issues
 
-Current for **KartPad 0.8.14** (15 December 2026). Each item links its GitHub
+Current for **KartPad 0.8.17** (28 December 2026). Each item links its GitHub
 issue, where updates appear first. If your problem isn't here, see the
 [reporting guide](REPORTING.md). The September evidence register is kept in
 the [archive](archive/known-issues-through-2026-09.md).
@@ -228,6 +228,16 @@ the [archive](archive/known-issues-through-2026-09.md).
   Xbox, PlayStation and Switch Pro controllers assigned to Player 1 were
   ignored because the keyboard was also active for Player 1. From 0.8.0 the
   keyboard and the controller both work.
+- **iPadOS 27 Windowed Apps on an external display: controller input stops when
+  the mouse pointer moves back to the iPad screen.** Confirmed from a player
+  diagnostic log (`0.8.16`, iPadOS 27.2.1, Xbox Wireless Controller) that
+  KartPad stays at 60 FPS with zero controller-disconnect or resign-active
+  events; iPadOS stops routing `GCController` events to the external window when
+  pointer focus leaves it and ignores `GCController.shouldMonitorBackgroundEvents`
+  on iPadOS. Workaround: keep the pointer on the external display or use Display
+  Mirroring. A dedicated external-display output scene (`UISceneAccessory.externalNonInteractive`)
+  is tracked alongside [#100](https://github.com/chrissotraidis/kartpad/issues/100).
+  [#644](https://github.com/chrissotraidis/kartpad/issues/644)
 - **Mac Wii Remote.** A Classic Controller Pro has input lag and no D-pad
   ([#306](https://github.com/chrissotraidis/kartpad/issues/306)). On 0.8.1, a
   Wii Remote Plus (`RVL-CNT-01-TR`) did not connect, and an original remote
@@ -247,11 +257,14 @@ the [archive](archive/known-issues-through-2026-09.md).
 - **Retro Rewind online says "Invalid pack version! Please update or reinstall
   your pack to log in. Error Code: 22010".** Retro WFC accepts only the current
   Retro Rewind, and KartPad compiles Retro Rewind's game code into the app, so
-  every platform needs a matching build. KartPad 0.8.13 uses 6.13.5. The
-  0.8.14 candidate includes 6.14.0. On Android, update the app in place, then
-  install the pack from its card. On Apple devices, build the matching version
-  with PadMint. See the [0.8.14 candidate checks](releases/v0.8.14.md) for the
-  status of live online play.
+  every platform needs a matching build. KartPad 0.8.17 uses Retro Rewind 6.14.3
+  with the updated 27 December Retro-WFC payload (fixing missing Room Browser
+  VR/BR and stalled leaderboard updates after Retro Rewind's maintenance;
+  [#642](https://github.com/chrissotraidis/kartpad/issues/642)). On Android,
+  update the app in place, then install the pack from its card. On Apple
+  devices, build the matching version with PadMint. See the
+  [0.8.17 release checks](releases/v0.8.17.md) for the status of live online
+  play.
 - **Finding a room fails on mobile data** (error 86420) while Wi-Fi works. Many
   carriers block the direct player-to-player connections the game uses; use
   Wi-Fi or a VPN. [#405](https://github.com/chrissotraidis/kartpad/issues/405)
@@ -263,7 +276,7 @@ the [archive](archive/known-issues-through-2026-09.md).
   connection is accepted; from KartPad 0.8.16, Apple builds also survive
   mid-send TCP resets cleanly instead of exiting on `SIGPIPE`.
 - **An online race can drop with "You were disconnected from the other players."** The 0.8.14 candidate signs in to Retro WFC with Retro Rewind 6.14.0. Two Mac worldwide races disconnected before results. All three private Mac–iPad Simulator races disconnected. The iPad showed 83337 with the Mac hosting at 30 FPS and with the iPad hosting at 60 FPS. Both clients could reconnect. In a follow-up race the Mac login connection disappeared before the iPad showed 83337. The same code appeared when the Mac quit before racing. The controlled runs matched the game’s roughly 30-second timeout for unchanged controller input. An actively steered two-player race through results remains unverified. [Disconnect investigation](ONLINE.md#what-error-83337-establishes).
-- **Moving an online identity or rating** between devices: raw `rksys.dat` save restore alone does not carry console identity or Miis. For the next build after 0.8.13, **Game Data & Saves → Transfer Full Profile…** on Android, iPhone, and iPad exports/imports console identity (`setting.txt`), Miis, saves, Retro ratings, and country together as one validated private `.zip` between KartPad installs (still awaiting player confirmation on physical devices; importing a third-party Dolphin/Wheel Witch NAND directly remains separate).
+- **Moving an online identity or rating** between devices: raw `rksys.dat` save restore alone does not carry console identity or Miis. From 0.8.14, **Game Data & Saves → Transfer Full Profile…** on Android, iPhone, and iPad exports/imports console identity (`setting.txt`), Miis, saves, Retro ratings, and country together as one validated private `.zip` between KartPad installs (and from 0.8.15, standalone **Restore Retro Ratings…** / **Restore Retro Friends…** also imports `RRRating.pul` / `RRFriend.pul` from PC / Wheel Wizard; [#634](https://github.com/chrissotraidis/kartpad/issues/634)).
   [#234](https://github.com/chrissotraidis/kartpad/issues/234) More in [online status](ONLINE.md).
 
 ## Confirmations

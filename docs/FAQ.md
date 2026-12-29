@@ -96,8 +96,9 @@ Use KartPad for app/platform problems or when the cause is unclear.
 [Frequently asked questions](#frequently-asked-questions) · [Controls](MULTIPLAYER.md) · [Save transfer and troubleshooting](SUPPORT.md)
 
 - Choose **Mario Kart Wii** or **Retro Rewind** when KartPad opens. Retro
-  Rewind content installs separately. KartPad 0.8.14 uses 6.14.0 and
-  0.8.13 uses 6.13.5. Follow your platform's setup guide above.
+  Rewind content installs separately. KartPad 0.8.17 uses Retro Rewind 6.14.3
+  with the updated 27 December Retro-WFC payload. Follow your platform's setup
+  guide above.
 - Touch controls, motion steering and controllers are available on mobile;
   Mac also supports keyboard input. Touch layouts can be moved, resized and
   hidden. See [controls and multiplayer](MULTIPLAYER.md).
@@ -305,8 +306,10 @@ Android targets ARM64/Vulkan on Android 9+. Device-specific graphics corruption,
 <details>
 <summary>Does online multiplayer work?</summary>
 
-KartPad 0.8.14 includes the game code for the 6.14.0 update. See
-[its check results](releases/v0.8.14.md) for online testing on this version.
+KartPad 0.8.17 includes Retro Rewind 6.14.3 and the updated 27 December
+Retro-WFC payload so Room Browser VR/BR and leaderboard reporting work after
+Retro Rewind's maintenance (`#642`). See [its check results](releases/v0.8.17.md)
+for online testing on this version.
 Earlier, KartPad 0.8.0 signed in with Retro Rewind 6.13.1 on a Pixel 9
 Pro XL. On the Android emulator, 0.7.15 signed in, joined a worldwide room and
 raced against other players; the room disconnected twice during a race, and
@@ -324,7 +327,8 @@ VPN ([#405](https://github.com/chrissotraidis/kartpad/issues/405)).
 <details>
 <summary>Does KartPad support Retro Rewind, and what if it updates?</summary>
 
-Yes. KartPad 0.8.14 uses **Retro Rewind 6.14.0**. Version 0.8.13 uses 6.13.5.
+Yes. KartPad 0.8.17 uses **Retro Rewind 6.14.3** with the updated 27 December
+Retro-WFC payload (0.8.15 and 0.8.16 also used 6.14.3, with the earlier payload).
 Retro Rewind updates often change the mod's game code (`Code.pul`), as well as
 its data. KartPad translates and compiles that code into native code when the
 app is built. When the mod's code changes, it needs a new KartPad build;
