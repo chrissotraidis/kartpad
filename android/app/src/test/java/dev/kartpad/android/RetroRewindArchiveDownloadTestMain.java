@@ -33,7 +33,31 @@ public final class RetroRewindArchiveDownloadTestMain {
             Files.write(releasePartial, new byte[321]);
             expect(RetroRewindArchiveDownload.reusableBytes(directory) == 321,
                     "safe partial bytes were not credited for preflight");
-            Files.delete(releasePartial);
+            Path archive = RetroRewindArchiveDownload.archivePath(directory);
+            Files.write(archive, new byte[]{42});
+            for (RetroRewindArchiveDownload.Error failure : new RetroRewindArchiveDownload.Error[]{
+                    RetroRewindArchiveDownload.Error.SIZE_MISMATCH,
+                    RetroRewindArchiveDownload.Error.HASH_MISMATCH,
+                    RetroRewindArchiveDownload.Error.CANCELLED}) {
+                byte[] bad = content.clone();
+                bad[0] ^= 1;
+                expectError(RetroRewindArchiveDownload.importArchive(
+                        new ByteArrayInputStream(bad), directory,
+                        failure == RetroRewindArchiveDownload.Error.SIZE_MISMATCH ? 1 : content.length,
+                        hash, () -> failure == RetroRewindArchiveDownload.Error.CANCELLED,
+                        (done, total) -> {}).error, failure);
+                expect(Files.size(releasePartial) == 321 && Files.size(archive) == 1,
+                        "a rejected ZIP replaced the cache or the resumable download");
+                expect(!Files.exists(directory.resolve(".RetroRewind-import.part")),
+                        "failed import left a temporary file");
+            }
+            expectError(RetroRewindArchiveDownload.importArchive(
+                    new ByteArrayInputStream(content), directory, content.length, hash,
+                    () -> false, (done, total) -> {}).error, RetroRewindArchiveDownload.Error.NONE);
+            expectError(RetroRewindArchiveDownload.verifyFile(archive, content.length, hash),
+                    RetroRewindArchiveDownload.Error.NONE);
+            expect(!Files.exists(releasePartial), "accepted ZIP left the old partial download");
+            Files.delete(archive);
 
             long[] progress = {0, 0};
             expectError(RetroRewindArchiveDownload.transfer(

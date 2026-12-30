@@ -70,6 +70,14 @@ For **Retro Rewind**, tap **Set Up Game** on its card. KartPad 0.8.15 through
 0.8.17 also compiles the updated 27 December Retro-WFC payload for online VR/BR
 reporting. Updating the pack preserves your Retro Rewind saves and ghosts.
 
+**Next release.** If you have the official full ZIP saved on your device,
+tap **Set Up Game → Choose full ZIP…**. You can also reach the installer
+through **Game Data & Saves → Manage Retro Rewind…**. Allow notifications
+for the background installer. No connection is needed for the local file.
+Keep about 4.4 GiB free in addition to the ZIP. A smaller update ZIP or a
+repacked copy will fail verification. You can choose another file without
+losing a partial download.
+
 ## Invisible characters on Snapdragon phones
 
 If character bodies are invisible during gameplay (often leaving only a floating face or eyes on Character Select, while tracks, karts, items and the trophy screen look normal), your game data and Retro Rewind install are fine. This is a Qualcomm stock Vulkan driver bug affecting Adreno 6xx and 7xx phones (confirmed on Qualcomm's 512.762 driver series and also reported on newer Snapdragon 7 Gen 3 / Adreno 720 phones such as the Honor 400).

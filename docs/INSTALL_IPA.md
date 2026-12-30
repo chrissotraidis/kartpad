@@ -97,6 +97,13 @@ For **Retro Rewind**, tap **Set Up Game** on its card. KartPad 0.8.15 through
 0.8.17 also compiles the updated 27 December Retro-WFC payload for online VR/BR
 reporting. Updating the pack preserves your Retro Rewind saves and ghosts.
 
+**Next release.** If you already have the official full ZIP in Files, tap
+**Set Up Game → Choose Full-Download ZIP…**. For a release like 6.14.3
+that needs no separate update, this option also appears when the version
+check cannot reach the server. Save the ZIP on the device before going
+offline. KartPad checks the file before installing it. An update-only ZIP
+or a repacked copy will fail verification.
+
 ### Using a disc image instead
 
 **Disc Image (Needs Wii Key) or Other Folder…** also reads an ISO or WBFS (convert RVZ

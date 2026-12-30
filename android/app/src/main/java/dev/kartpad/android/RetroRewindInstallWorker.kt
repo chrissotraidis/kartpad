@@ -69,54 +69,81 @@ internal class RetroRewindInstallWorker(
             }
             return@withContext runDebugFixture()
         }
+        val cache = applicationContext.cacheDir.toPath()
         try {
             RetroRewindInstallStorage.recover(applicationContext.filesDir)
+            // A document copy interrupted by process death cannot be resumed. Reclaim
+            // its space before preflight, keeping resumable network downloads separate.
+            Files.deleteIfExists(RetroRewindArchiveDownload.importPath(cache))
         } catch (_: Exception) {
             return@withContext failure("recovery")
         }
 
-        setForegroundSafely(foregroundInfo("Checking Retro Rewind version…"))
-        setPhase("version", 0, 0)
-        val version = RetroRewindVersionCheck.checkRelease { isStopped }
-        if (!version.isReady) {
-            return@withContext failure(
-                if (version.error == RetroRewindVersionCheck.Error.CANCELLED) {
-                    "cancelled"
-                } else {
-                    "version-${version.error.name.lowercase()}"
-                },
-            )
-        }
-        if (version.updateRequired) {
-            return@withContext failure("version-update-required", version.latestVersion)
+        val archiveUri = inputData.getString(RetroRewindInstallWork.KEY_ARCHIVE_URI)
+        if (archiveUri == null) {
+            setForegroundSafely(foregroundInfo("Checking Retro Rewind version…"))
+            setPhase("version", 0, 0)
+            val version = RetroRewindVersionCheck.checkRelease { isStopped }
+            if (!version.isReady) {
+                return@withContext failure(
+                    if (version.error == RetroRewindVersionCheck.Error.CANCELLED) {
+                        "cancelled"
+                    } else {
+                        "version-${version.error.name.lowercase()}"
+                    },
+                )
+            }
+            if (version.updateRequired) {
+                return@withContext failure("version-update-required", version.latestVersion)
+            }
+        } else if (RetroRewindRelease.UPDATE_BYTES != 0L) {
+            return@withContext failure("import-update-required")
         }
 
         setPhase("space", 0, 0)
         val space = RetroRewindSpaceProbe.check(
             applicationContext.filesDir,
             applicationContext.cacheDir,
+            importing = archiveUri != null,
         )
         if (!space.isReady) {
             return@withContext failure("space-${space.error.name.lowercase()}")
         }
 
-        setForegroundSafely(foregroundInfo("Downloading Retro Rewind…"))
-        setPhase("download", 0, RetroRewindRelease.ARCHIVE_BYTES + RetroRewindRelease.UPDATE_BYTES)
+        val phase = if (archiveUri == null) "download" else "import"
+        val label = if (archiveUri == null) "Downloading Retro Rewind…" else "Checking selected ZIP…"
+        setForegroundSafely(foregroundInfo(label))
+        setPhase(phase, 0, RetroRewindRelease.ARCHIVE_BYTES + RetroRewindRelease.UPDATE_BYTES)
         var lastDownloadPercent = -1L
-        val download = RetroRewindArchiveDownload.downloadRelease(
-            applicationContext.cacheDir.toPath(),
-            { isStopped },
-            { completed, total ->
-                val percent = if (total == 0L) 0L else completed * 100L / total
-                if (percent != lastDownloadPercent) {
-                    lastDownloadPercent = percent
-                    setProgressAsync(progressData("download", completed, total))
-                    setForegroundAsyncSafely(
-                        foregroundInfo("Downloading Retro Rewind…", completed, total),
+        val progress = RetroRewindArchiveDownload.Progress { completed, total ->
+            val percent = if (total == 0L) 0L else completed * 100L / total
+            if (percent != lastDownloadPercent) {
+                lastDownloadPercent = percent
+                setProgressAsync(progressData(phase, completed, total))
+                setForegroundAsyncSafely(foregroundInfo(label, completed, total))
+            }
+        }
+        val download = if (archiveUri == null) {
+            RetroRewindArchiveDownload.downloadRelease(cache, { isStopped }, progress)
+        } else {
+            val uri = android.net.Uri.parse(archiveUri)
+            if (uri.scheme != "content") return@withContext failure("import-unreadable")
+            val imported = try {
+                applicationContext.contentResolver.openInputStream(uri)?.use { input ->
+                    RetroRewindArchiveDownload.importArchive(
+                        input, cache, RetroRewindRelease.ARCHIVE_BYTES,
+                        RetroRewindRelease.ARCHIVE_SHA256, { isStopped }, progress,
                     )
-                }
-            },
-        )
+                } ?: return@withContext failure("import-unreadable")
+            } catch (_: java.io.IOException) {
+                return@withContext failure("import-unreadable")
+            } catch (_: SecurityException) {
+                return@withContext failure("import-unreadable")
+            }
+            // A bad or unreadable local document needs a new choice, never a network retry.
+            if (!imported.isReady) return@withContext failure("import-${imported.error.name.lowercase()}")
+            imported
+        }
         when (RetroRewindInstallWorkPolicy.afterDownload(download.error)) {
             RetroRewindInstallWorkPolicy.Action.RETRY -> return@withContext Result.retry()
             RetroRewindInstallWorkPolicy.Action.FAILURE ->
@@ -131,7 +158,7 @@ internal class RetroRewindInstallWorker(
         var lastExtractPercent = -1L
         val install = RetroRewindInstallPipeline.install(
             applicationContext.filesDir,
-            RetroRewindArchiveDownload.archivePath(applicationContext.cacheDir.toPath()),
+            RetroRewindArchiveDownload.archivePath(cache),
             token,
             { isStopped },
             { completed, total ->
@@ -159,9 +186,8 @@ internal class RetroRewindInstallWorker(
         }
 
         try {
-            val cachePath = applicationContext.cacheDir.toPath()
-            Files.deleteIfExists(RetroRewindArchiveDownload.archivePath(cachePath))
-            Files.deleteIfExists(RetroRewindArchiveDownload.updatePath(cachePath))
+            Files.deleteIfExists(RetroRewindArchiveDownload.archivePath(cache))
+            Files.deleteIfExists(RetroRewindArchiveDownload.updatePath(cache))
         } catch (_: Exception) {
             // A verified cache file is safe to reuse or remove on a later launch.
         }

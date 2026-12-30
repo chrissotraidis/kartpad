@@ -26,6 +26,7 @@ internal class RetroRewindInstallActivity : Activity() {
     private lateinit var detail: TextView
     private lateinit var progress: ProgressBar
     private lateinit var primary: Button
+    private lateinit var chooseZip: Button
     private lateinit var cancel: Button
     private lateinit var workLiveData: LiveData<List<WorkInfo>>
     private val validator = Executors.newSingleThreadExecutor()
@@ -66,9 +67,9 @@ internal class RetroRewindInstallActivity : Activity() {
         grantResults: IntArray,
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != NOTIFICATION_PERMISSION_REQUEST) return
+        if (requestCode != NOTIFICATION_PERMISSION_REQUEST && requestCode != ZIP_PERMISSION_REQUEST) return
         if (grantResults.singleOrNull() == PackageManager.PERMISSION_GRANTED) {
-            enqueueInstall()
+            startInstall(requestCode == ZIP_PERMISSION_REQUEST)
         } else {
             logState("notification-permission-required")
             renderRetry(
@@ -77,26 +78,52 @@ internal class RetroRewindInstallActivity : Activity() {
         }
     }
 
-    private fun requestNotificationPermissionOrInstall() {
+    private fun requestNotificationPermissionOrInstall(fromZip: Boolean = false) {
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
             requestPermissions(
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                NOTIFICATION_PERMISSION_REQUEST,
+                if (fromZip) ZIP_PERMISSION_REQUEST else NOTIFICATION_PERMISSION_REQUEST,
             )
             return
         }
-        enqueueInstall()
+        startInstall(fromZip)
     }
 
-    private fun enqueueInstall() {
-        if (BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_DEBUG_FIXTURE, false)) {
+    private fun startInstall(fromZip: Boolean) {
+        if (fromZip) {
+            val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "*/*"
+                putExtra(
+                    Intent.EXTRA_MIME_TYPES,
+                    arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"),
+                )
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            try {
+                startActivityForResult(picker, PICK_ARCHIVE)
+            } catch (_: android.content.ActivityNotFoundException) {
+                renderRetry("No file picker is available. Download the official pack instead.")
+            }
+        } else if (BuildConfig.DEBUG && intent.getBooleanExtra(EXTRA_DEBUG_FIXTURE, false)) {
             RetroRewindInstallWork.enqueueDebugFixture(this, steps = 120, delayMillis = 250)
         } else {
             RetroRewindInstallWork.enqueue(this)
         }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_ARCHIVE || resultCode != RESULT_OK) return
+        val uri = data?.data
+        if (uri == null || uri.scheme != "content") {
+            renderRetry("Choose a full ZIP from your device.")
+            return
+        }
+        RetroRewindInstallWork.enqueue(this, uri)
     }
 
     private fun buildContent(): View {
@@ -123,7 +150,7 @@ internal class RetroRewindInstallActivity : Activity() {
         column.addView(
             label(
                 "Optional community content for extra tracks, characters, and Retro WFC. " +
-                    "KartPad downloads the pinned official pack and verifies it before use.",
+                    "KartPad verifies the official pack before installing it.",
                 16f,
                 Color.rgb(220, 211, 218),
             ),
@@ -148,6 +175,13 @@ internal class RetroRewindInstallActivity : Activity() {
             contentDescription = text
         }
         column.addView(primary, matchFixed(dp(360), dp(56), dp(10)))
+        chooseZip = Button(this).apply {
+            text = "Choose full ZIP…"
+            minHeight = dp(56)
+            visibility = View.GONE
+            setOnClickListener { requestNotificationPermissionOrInstall(fromZip = true) }
+        }
+        column.addView(chooseZip, matchFixed(dp(360), LinearLayout.LayoutParams.WRAP_CONTENT, dp(10)))
         cancel = Button(this).apply {
             id = R.id.retro_rewind_install_cancel
             text = "Cancel installation"
@@ -185,6 +219,7 @@ internal class RetroRewindInstallActivity : Activity() {
         val phase = data.getString(RetroRewindInstallWork.KEY_PHASE).orEmpty()
         val completed = data.getLong(RetroRewindInstallWork.KEY_COMPLETED_BYTES, 0)
         val total = data.getLong(RetroRewindInstallWork.KEY_TOTAL_BYTES, 0)
+        chooseZip.visibility = View.GONE
         val active = !info.state.isFinished
         cancel.visibility = if (active) View.VISIBLE else View.GONE
         primary.visibility = if (active) View.GONE else View.VISIBLE
@@ -200,13 +235,13 @@ internal class RetroRewindInstallActivity : Activity() {
             }
             WorkInfo.State.CANCELLED -> {
                 logState("cancelled")
-                renderRetry("Installation cancelled. The partial download was kept for resume.")
+                renderRetry("Installation cancelled. You can try again.")
             }
             WorkInfo.State.FAILED -> {
                 logState("failed")
                 val error = data.getString(RetroRewindInstallWork.KEY_ERROR) ?: "unknown"
                 val latest = data.getString(RetroRewindInstallWork.KEY_LATEST_VERSION)
-                renderRetry(friendlyError(error, latest))
+                renderRetry(friendlyError(error, latest), allowZip = error != "version-update-required")
             }
         }
     }
@@ -227,6 +262,7 @@ internal class RetroRewindInstallActivity : Activity() {
     }
 
     private fun renderChecking() {
+        chooseZip.visibility = View.GONE
         status.text = "Checking installation…"
         detail.text = "Verifying the installed version and required files."
         progress.isIndeterminate = true
@@ -237,8 +273,8 @@ internal class RetroRewindInstallActivity : Activity() {
 
     private fun renderWaiting() {
         logState("waiting")
-        status.text = "Waiting to download…"
-        detail.text = "Connect to the internet to continue. You can leave this screen."
+        status.text = "Waiting to install…"
+        detail.text = "You can leave this screen. Downloads resume when connected."
         progress.isIndeterminate = true
         progress.visibility = View.VISIBLE
     }
@@ -248,6 +284,7 @@ internal class RetroRewindInstallActivity : Activity() {
         status.text = when (phase) {
             "version" -> "Checking Retro Rewind version…"
             "space" -> "Checking free space…"
+            "import" -> "Checking selected ZIP…"
             "extract" -> "Installing Retro Rewind…"
             else -> "Downloading Retro Rewind…"
         }
@@ -300,22 +337,25 @@ internal class RetroRewindInstallActivity : Activity() {
     private fun renderNotInstalled() {
         logState("not-installed")
         status.text = "Retro Rewind is not installed"
-        detail.text = "The download is about 1.92 GiB. Installation requires about 4.4 GiB free on shared app storage."
+        detail.text = "The official pack is ${formatBytes(RetroRewindRelease.ARCHIVE_BYTES)}. Allow about 4.4 GiB free to install it."
         progress.visibility = View.GONE
         primary.text = "Download official pack"
         primary.contentDescription = primary.text
         primary.setOnClickListener { requestNotificationPermissionOrInstall() }
+        if (RetroRewindRelease.UPDATE_BYTES == 0L) chooseZip.visibility = View.VISIBLE
         primary.visibility = View.VISIBLE
         cancel.visibility = View.GONE
     }
 
-    private fun renderRetry(message: String) {
+    private fun renderRetry(message: String, allowZip: Boolean = true) {
         status.text = "Retro Rewind needs attention"
         detail.text = message
         progress.visibility = View.GONE
-        primary.text = "Retry installation"
+        primary.text = "Retry download"
         primary.contentDescription = primary.text
         primary.setOnClickListener { requestNotificationPermissionOrInstall() }
+        primary.visibility = View.VISIBLE
+        chooseZip.visibility = if (RetroRewindRelease.UPDATE_BYTES == 0L && allowZip) View.VISIBLE else View.GONE
     }
 
     private fun friendlyError(error: String, latestVersion: String?): String = when {
@@ -323,6 +363,10 @@ internal class RetroRewindInstallActivity : Activity() {
             "Retro Rewind ${latestVersion ?: "a newer release"} requires a newer KartPad build before installation or online play."
         error.startsWith("version-") ->
             "KartPad could not verify the current official Retro Rewind version. Try again before installing."
+        error == "import-size_mismatch" || error == "import-hash_mismatch" ->
+            "Choose the unmodified official full ZIP for Retro Rewind ${RetroRewindRelease.VERSION}. An update ZIP will not work."
+        error == "import-storage_failure" -> "KartPad could not save the ZIP. Check free space and try again."
+        error.startsWith("import-") -> "KartPad could not read the ZIP. Save it on this device and choose it again."
         error.startsWith("space-") -> "Not enough safe app storage is available for this installation."
         error.startsWith("download-network_failure") -> "The download could not reach the official server."
         error.startsWith("download-") -> "The official download failed its pinned integrity or protocol checks."
@@ -350,6 +394,8 @@ internal class RetroRewindInstallActivity : Activity() {
     companion object {
         private const val LOG_TAG = "KartPadInstaller"
         private const val NOTIFICATION_PERMISSION_REQUEST = 0x4b50
+        private const val ZIP_PERMISSION_REQUEST = 0x4b51
+        private const val PICK_ARCHIVE = 0x4b52
         private const val EXTRA_DEBUG_FIXTURE = "dev.kartpad.android.TEST_RETRO_REWIND_INSTALLER_UI"
     }
 }

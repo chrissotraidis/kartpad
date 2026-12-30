@@ -13,6 +13,7 @@ typedef void (^KartPadRetroRewindInstallProgress)(NSString *status,
 + (NSURL *)officialVersionManifestURL;
 + (NSURL *)officialArchiveURL;
 + (uint64_t)officialArchiveBytes;
++ (BOOL)requiresUpdateDownload;
 + (NSString *)installedRootPath;
 + (nullable NSString *)installedVersion;
 + (BOOL)isInstalled;

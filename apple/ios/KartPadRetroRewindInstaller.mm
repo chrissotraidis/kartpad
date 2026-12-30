@@ -716,6 +716,10 @@ static BOOL KartPadDownloadRetroUpdate(NSString *destination,
   return KARTPAD_RR_ARCHIVE_BYTES;
 }
 
++ (BOOL)requiresUpdateDownload {
+  return KARTPAD_RR_UPDATE_BYTES > 0;
+}
+
 + (NSString *)installedRootPath {
   return [[[KartPadRetroRewindSupportRoot()
       stringByAppendingPathComponent:@"RetroRewind"]

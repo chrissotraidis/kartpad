@@ -81,6 +81,32 @@ final class RetroRewindArchiveDownload {
                 (done, ignored) -> progress.onProgress(RetroRewindRelease.ARCHIVE_BYTES + done, total));
     }
 
+    static Path importPath(Path cacheDirectory) {
+        return cacheDirectory.resolve(".RetroRewind-import.part");
+    }
+
+    // Keep a resumable download intact until the selected document passes both checks.
+    static Result importArchive(InputStream input, Path cacheDirectory,
+            long expectedBytes, String expectedSha256, Cancellation cancellation, Progress progress) {
+        if (!isRealDirectory(cacheDirectory)) return result(Error.INVALID_CACHE, false);
+        Path incoming = importPath(cacheDirectory);
+        try {
+            Files.deleteIfExists(incoming);
+            Files.createFile(incoming);
+            Error error = transfer(input, incoming, expectedBytes, expectedSha256, cancellation, progress);
+            if (error != Error.NONE) return result(error, false);
+            if (cancellation.isCancelled()) return result(Error.CANCELLED, false);
+            Files.move(incoming, archivePath(cacheDirectory), StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
+            deletePartial(partialPath(cacheDirectory));
+            return result(Error.NONE, false);
+        } catch (IOException exception) {
+            return result(Error.STORAGE_FAILURE, false);
+        } finally {
+            deletePartial(incoming);
+        }
+    }
+
     private static Result downloadArchive(Path cacheDirectory, Path archive, Path partial,
             String url, long expectedBytes, String expectedSha256,
             Cancellation cancellation, Progress progress) {

@@ -1687,6 +1687,19 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
   [self.root presentViewController:alert animated:YES completion:nil];
 }
 
+- (UIAlertAction *)chooseRetroArchiveAction {
+  return [UIAlertAction actionWithTitle:@"Choose Full-Download ZIP…"
+                                    style:UIAlertActionStyleDefault
+                                  handler:^(UIAlertAction *action) {
+    (void)action;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(0.35 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+      [self chooseRetroRewindArchive];
+    });
+  }];
+}
+
 - (void)showRetroVersionCheckFailure:(NSString *)detail
                       installedValid:(BOOL)installedValid {
   UIAlertController *alert = [UIAlertController
@@ -1711,6 +1724,11 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
       self.retroVersionChecked = YES;
       [self completeSelectedMode];
     }]];
+  } else if (!KartPadRetroRewindInstaller.requiresUpdateDownload) {
+    alert.message = [NSString stringWithFormat:
+        @"%@\n\nYou can install the official Retro Rewind %@ full ZIP offline.",
+        detail, KartPadRetroRewindInstaller.requiredVersion];
+    [alert addAction:[self chooseRetroArchiveAction]];
   }
   [alert addAction:[UIAlertAction actionWithTitle:@"Back"
                                              style:UIAlertActionStyleCancel
@@ -1880,6 +1898,9 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
           }];
           return;
         }
+        // A local install can follow a failed manifest request. The installer
+        // checked this build's exact archive and pack before activating it.
+        strongSelf.retroVersionChecked = YES;
         [strongSelf completeSelectedMode];
       }];
     });
@@ -1936,6 +1957,14 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
 }
 
 - (void)showRetroRewindOptions {
+  if (!self.retroVersionChecked) {
+    [self showRetroVersionCheckFailure:@"The official version could not be checked."
+                        installedValid:NO];
+    return;
+  }
+  NSString *instructions = KartPadRetroRewindInstaller.requiresUpdateDownload
+      ? @"Choose the official base ZIP or download it here. The required update downloads automatically."
+      : @"Download the official pack or choose its full ZIP from Files. KartPad checks the ZIP before installing it.";
   const double gib = (double)KartPadRetroRewindInstaller.officialArchiveBytes /
                      (1024.0 * 1024.0 * 1024.0);
   UIAlertController *options = [UIAlertController
@@ -1943,8 +1972,8 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
           @"Retro Rewind %@ Required",
           KartPadRetroRewindInstaller.requiredVersion]
                        message:[NSString stringWithFormat:
-          @"Retro Rewind is optional community content used for its extra tracks, characters, and Retro WFC online play. This KartPad build requires the matching official %.2f GiB base download plus a small update. The update downloads automatically, including when you choose a ZIP.",
-          gib]
+          @"Retro Rewind adds extra tracks, characters and Retro WFC online play.\n\n%@ (%.2f GiB)",
+          instructions, gib]
                 preferredStyle:UIAlertControllerStyleAlert];
   [options addAction:[UIAlertAction actionWithTitle:@"Download Official Pack"
                                                style:UIAlertActionStyleDefault
@@ -1956,16 +1985,7 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
       [self startOfficialRetroRewindDownload];
     });
   }]];
-  [options addAction:[UIAlertAction actionWithTitle:@"Choose Full-Download ZIP…"
-                                               style:UIAlertActionStyleDefault
-                                             handler:^(UIAlertAction *action) {
-    (void)action;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                                 (int64_t)(0.35 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-      [self chooseRetroRewindArchive];
-    });
-  }]];
+  [options addAction:[self chooseRetroArchiveAction]];
   [options addAction:[UIAlertAction actionWithTitle:@"Back"
                                                style:UIAlertActionStyleCancel
                                              handler:nil]];

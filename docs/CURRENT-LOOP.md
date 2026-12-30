@@ -3,7 +3,7 @@
 **Android speed:** the [DriftDroid parity loop](DRIFTDROID-PARITY-LOOP.md) (from 23 November) decides what
 performance work comes next.
 
-**Now** — [0.8.17 (build 283)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.17) from `96af8ce0` ([#645](https://github.com/chrissotraidis/kartpad/pull/645)) is **Latest** (published 28 December at Chris's request, with all 6 public files downloaded anonymously and matching `SHA256SUMS`, plus post-publish PadMint checks for `ios`, `macos`, and `android`): pins and translates the updated 27 December signed Retro-WFC payload (`30,720` bytes, `d4fdce2d…`, adding `wwfc_lt` login tickets to QR2 heartbeats so Room Browser VR/BR reporting, leaderboard updates and fresh PadMint builds work again; `#642` closed) and extends the daily watcher to catch payload-only drift. Retro Rewind stays on `6.14.3` and all four runtimes are unchanged from `0.8.16`. See [v0.8.17 notes](releases/v0.8.17.md) and [maintenance board](MAINTENANCE-BOARD.md). Next queued feature/triage items: `#643` (test the text overrides below in game and assess manual import of the official `RetroRewind.zip`) and `#644`/`#100` (iPadOS 27 Windowed Apps external-display controller focus via `UISceneAccessory.externalNonInteractive`), while continuing to watch field reports on Razr Ultra 2025 (`#637`), Retroid Pocket 5 (`#638`), USB-C controller audio, 120 Hz screens, Turnip on Snapdragon, and online disconnects.
+**Now** — [0.8.17 (build 283)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.17) from `96af8ce0` ([#645](https://github.com/chrissotraidis/kartpad/pull/645)) is **Latest** (published 28 December at Chris's request, with all 6 public files downloaded anonymously and matching `SHA256SUMS`, plus post-publish PadMint checks for `ios`, `macos`, and `android`): pins and translates the updated 27 December signed Retro-WFC payload (`30,720` bytes, `d4fdce2d…`, adding `wwfc_lt` login tickets to QR2 heartbeats so Room Browser VR/BR reporting, leaderboard updates and fresh PadMint builds work again; `#642` closed) and extends the daily watcher to catch payload-only drift. Retro Rewind stays on `6.14.3` and all four runtimes are unchanged from `0.8.16`. See [v0.8.17 notes](releases/v0.8.17.md) and [maintenance board](MAINTENANCE-BOARD.md). Next queued feature/triage items: `#643` (repeat the track-name check on Android with the game runtime) and `#644`/`#100` (iPadOS 27 Windowed Apps external-display controller focus via `UISceneAccessory.externalNonInteractive`), while continuing to watch field reports on Razr Ultra 2025 (`#637`), Retroid Pocket 5 (`#638`), USB-C controller audio, 120 Hz screens, Turnip on Snapdragon, and online disconnects.
 
 **Queued for the next release (30 December).** The iOS chooser keeps KartPad
 on one line and groups its header controls when space is tight. Checked the
@@ -27,10 +27,26 @@ compressed ZIP with edits to all three 6.14.3 configs produced the expected
 `/Binaries` mappings in the runtime parser. A changed track CRC rejected the
 next ZIP and preserved the previous mappings.
 
-Before release, import an edited track name through the picker on each mobile
-platform, restart Retro Rewind, check the name in course selection, disable the
-mod and restart to confirm the original name returns. Manual installation of
-the official full pack and changes to course tables remain outside this change.
+**Manual Retro Rewind install (30 December, #643, queued).** Android now
+offers **Choose full ZIP…** from setup and Manage Retro Rewind. iPhone/iPad
+already had a picker, but a failed version check could block it. A self-contained
+pack can now be selected offline. Both paths require the official full ZIP for
+this build and validate the installed files. An update-only ZIP is rejected.
+The regular download still checks the version feed.
+
+On the Android emulator (isolated debug installer) and iPhone 17e simulator
+(private 0.8.16 runtime with the new app code and a deliberately unreachable
+version feed), selected the update-only ZIP, saw the error, then chose the
+matching 6.14.3 full ZIP and installed it. Both recognized it after relaunch.
+On iPhone, imported a three-config text mod through Files, restarted, and saw
+the test prefix on all four first-cup courses. Disabled mods and restarted.
+All four original names returned and the first 100cc race loaded on SNES Mario
+Circuit 1. The Android archive tests cover cancellation, size and hash failures,
+retaining the cached ZIP and partial download, and successful replacement.
+
+Before release, repeat the mod enable and disable check on Android with the
+game runtime and run the full release checklist on the final builds. Changes
+to course tables remain unsupported.
 
 **Next week:** make the Mac menus match Android, iPhone and iPad ([to-do](TODO.md#next-week-mac-menus-match-android-iphone-and-ipad)). 0.8.13 left the Mac unchanged.
 
