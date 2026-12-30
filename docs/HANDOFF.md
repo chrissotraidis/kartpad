@@ -5,8 +5,8 @@
 
 **Start with the [current goal loop](CURRENT-LOOP.md)** for what to work on
 next, then [STATUS.md](STATUS.md) for the released state and
-[RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md#ready-to-play-release-from-079)
-for how a ready-to-play release is built.
+[RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) for Android distribution and the
+Apple builds made through PadMint.
 
 **Performance work (#339, slow phones):** start at the
 [performance handoff](ANDROID-PERFORMANCE-HANDOFF.md). It holds the current

@@ -6,6 +6,21 @@ not a claim that the current builds support every output path. Apple report
 [#100](https://github.com/chrissotraidis/kartpad/issues/100) describes a visible
 chooser followed by black video with audio continuing.
 
+## Controller focus
+
+[0.8.14](releases/v0.8.14.md) shipped scene filtering and iPad orientation
+handling. The earlier orientation branch is historical. In [#644](https://github.com/chrissotraidis/kartpad/issues/644),
+moving the pointer from the external display to the iPad stopped controller
+input while rendering continued at 60 FPS. The controller stayed assigned.
+Track black video or missing output separately under [#100](https://github.com/chrissotraidis/kartpad/issues/100).
+
+On a physical iPad with a controller, run the same race in Windowed Apps and
+with Display Mirroring. Steer while moving the pointer between screens and
+back. Record the OS and build, display mode, controller assignment and
+whether input stops or recovers. A pass requires continuous steering with
+the game visible. Test disconnect and reconnect before accepting a fix.
+Keep the pointer on the game display or use mirroring as a workaround.
+
 ## First delivery target
 
 Keep the running game visible through system mirroring. Start with wired

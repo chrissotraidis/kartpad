@@ -1,5 +1,34 @@
 # Maintenance work and test board
 
+## Open issues
+
+**30 December 2026.** All 30 [open reports](https://github.com/chrissotraidis/kartpad/issues?q=is%3Aissue+is%3Aopen)
+are grouped below by what remains to check. The queued changes cover
+#643 and the iOS launcher layout. See the [release handoff](CURRENT-LOOP.md) before preparing a candidate.
+The [priority file](maintenance-priorities.json) controls maintenance order.
+Only entries matching an open issue are active. Earlier dated notes record
+what was known then.
+
+| Reports | Status or test environment | Next check |
+| --- | --- | --- |
+| [#643](https://github.com/chrissotraidis/kartpad/issues/643) | Queued locally | Repeat the course-name and restore check in the Android game runtime. Both ZIP pickers and iPhone gameplay passed. |
+| [#644](https://github.com/chrissotraidis/kartpad/issues/644), [#100](https://github.com/chrissotraidis/kartpad/issues/100) | Physical iPad and external display | Compare controller input as the pointer moves between screens in Windowed Apps and mirroring. Test video output separately. |
+| [#339](https://github.com/chrissotraidis/kartpad/issues/339), [#554](https://github.com/chrissotraidis/kartpad/issues/554), [#566](https://github.com/chrissotraidis/kartpad/issues/566), [#576](https://github.com/chrissotraidis/kartpad/issues/576), [#637](https://github.com/chrissotraidis/kartpad/issues/637), [#638](https://github.com/chrissotraidis/kartpad/issues/638) | Sustained Android speed | Compare like-for-like runs after 0.8.16. Preserve the positive S25 and Retroid reports. Check the Razr and touch-idle slowdown separately. |
+| [#301](https://github.com/chrissotraidis/kartpad/issues/301) | Moto G85 character rendering | Check whether riders are visible with stock Vulkan and with a compatible Turnip driver. Startup alone does not establish correct rendering. |
+| [#304](https://github.com/chrissotraidis/kartpad/issues/304), [#609](https://github.com/chrissotraidis/kartpad/issues/609) | PowerVR and Mali startup | Retest the 0.8.14 compatibility path on each GPU. Keep results separate. |
+| [#614](https://github.com/chrissotraidis/kartpad/issues/614) | Shader preparation shipped in 0.8.14 | Compare first launch and first race with precompilation on and off on the same phone. |
+| [#632](https://github.com/chrissotraidis/kartpad/issues/632) | 120 FPS persistence fix shipped in 0.8.15 | Verify a clean cold restart on Android Beta and Apple ProMotion. Distinguish crash recovery from lost settings. |
+| [#633](https://github.com/chrissotraidis/kartpad/issues/633) | Audio recovery shipped in 0.8.15 | Background and resume a race with USB-C controller audio. Compare with the phone speaker. |
+| [#131](https://github.com/chrissotraidis/kartpad/issues/131) | Cup crash fix shipped in 0.8.13 | Confirm a non-English Retro cup reaches the awards and returns to the menu. |
+| [#537](https://github.com/chrissotraidis/kartpad/issues/537) | Retro WFC disconnects | Check two players from lobby through a race, results and return to the room. The 0.8.17 login fix is separate. |
+| [#127](https://github.com/chrissotraidis/kartpad/issues/127) | Mac split screen | Recheck two-player rider positions on both halves during a race. |
+| [#476](https://github.com/chrissotraidis/kartpad/issues/476) | Mac Wii Remote extensions | Check the Nunchuk and Classic Controller after connecting each to the remote. |
+| [#91](https://github.com/chrissotraidis/kartpad/issues/91) | Experimental Apple DSU shipped in 0.8.14 | Check tilt, shake, buttons and reconnect on the requested hardware. |
+| [#295](https://github.com/chrissotraidis/kartpad/issues/295) | Comparison ghosts shipped | Check a matching track, variant and mode after restart. Preserve existing ghost records. |
+| [#234](https://github.com/chrissotraidis/kartpad/issues/234), [#634](https://github.com/chrissotraidis/kartpad/issues/634) | Profile transfer shipped in 0.8.14 and expanded in 0.8.15 | Verify an offline cold restore across Android and iOS, including identity, Miis, ratings, friends and backups. |
+| [#617](https://github.com/chrissotraidis/kartpad/issues/617) | Character slot support shipped in 0.8.15 | Check a new numbered character slot in a race and disable the pack to restore defaults. |
+| [#90](https://github.com/chrissotraidis/kartpad/issues/90), [#203](https://github.com/chrissotraidis/kartpad/issues/203), [#300](https://github.com/chrissotraidis/kartpad/issues/300), [#449](https://github.com/chrissotraidis/kartpad/issues/449), [#531](https://github.com/chrissotraidis/kartpad/issues/531), [#534](https://github.com/chrissotraidis/kartpad/issues/534) | Deferred requests | Keep Original Wiimmfi, broader region and identity requests, older Apple systems, LAN, Android WBFS export and Item Fever separate. |
+
 ## 28 December · 0.8.17 (build 283) released (Latest) — RWFC payload hotfix (`#642`)
 
 Published as **Latest** on 28 December from `96af8ce0` ([#645](https://github.com/chrissotraidis/kartpad/pull/645)) at Chris's request; `#642` closed. Final merge-commit artifacts were rebuilt from a clean detached worktree (`source_dirty: false`, `source_revision: 96af8ce0…`), double-signed byte-identically, PadMint-audited, re-verified on Check 3 (in-place update to SNES Mario Circuit 1 race), uploaded, and all 6 public release files were downloaded anonymously and verified against `SHA256SUMS`, followed by post-publish PadMint player checks (`ios`, `macos`, `android`).

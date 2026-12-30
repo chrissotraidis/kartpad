@@ -1,21 +1,11 @@
 # KartPad status
 
-## Next release preparation: 29 October 2026
+**As of 30 December 2026**, the public release is **0.8.17 (283)**.
+The launcher layout, text-only mods and offline ZIP changes are unreleased.
+See the [release handoff](CURRENT-LOOP.md) for checks still to run and the
+[maintenance board](MAINTENANCE-BOARD.md#open-issues) for active reports.
 
-The four Classic runtime correction PRs are merged. The integrated source at
-`c3829dfc` passed full Android/iOS builds and clean Mac/iOS PadMint player builds.
-The parent [#536](https://github.com/chrissotraidis/kartpad/pull/536) adds mobile
-bloom control, import/build error handling and Mac controller diagnostics.
-The [31-issue disposition](ISSUE-TRIAGE-2026-10-29.md) records the exact scope.
-The Mac exports now use the current red-K icon. Fresh/update Android and
-Original/Retro Classic/Beta race checks passed; the isolated Mac reached both
-game modes. The [longer memory comparison](artifacts/2026-10-29/integrated-android.md)
-reproduced about 233 MiB retained after different courses and reclaimed by
-restart. Missing characters and phone slowdown remain unresolved; local tests
-do not establish a fix on affected devices.
-0.8.7 was published on 1 November from this work.
-
-## Current status: 28 December 2026
+## Published releases
 
 **[0.8.17 (build 283)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.17)** (current published Latest), released on 28 December from `96af8ce0` ([#645](https://github.com/chrissotraidis/kartpad/pull/645)), is an urgent online Retro Rewind hotfix (`#642`). Following Retro Rewind's 27 December server maintenance, RWFC deployed a new production-signed `RMCPD00` payload (`30,720` bytes, `d4fdce2d…`) attaching the GPCM login ticket (`wwfc_lt`) to QR2 heartbeats (`wfc-patcher-wii@e8f5bc37`, `wfc-server@375aa992`). Without it, Room Browser VR/BR disappears, leaderboard updates stall, accounts risk auto-flagging, and fresh PadMint builds fail the payload pin. 0.8.17 pins and translates the new payload (`4,100` mod functions; Retro Rewind stays on `6.14.3`; all four runtimes and translator pins unchanged from 0.8.16) and adds daily payload-drift detection to `scripts/check-retro-rewind-version.py` and the version-watch workflow. Verified with live Retro WFC Room Browser VR/BR reporting, fresh/update Android checks (including Check 3 re-run on the final `96af8ce0` APK), eight-course memory (`+8.8 MiB` round 2 -> 8, flat live textures), 460 repo tests, PadMint audits, anonymous download checks against `SHA256SUMS`, and all three PadMint player checks (`ios`, `macos`, `android`) before and after publishing. See [release notes](releases/v0.8.17.md).
 
@@ -23,11 +13,11 @@ do not establish a fix on affected devices.
 
 **[0.8.15 (build 281)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.15)**, released on 18 December from `ef152f28` ([#635](https://github.com/chrissotraidis/kartpad/pull/635)), updates Retro Rewind to **6.14.3** (including the updated 30 FPS Races hook `0x81840B8C` across Android, iPhone/iPad, and Mac), fixes 120 FPS cold-relaunch persistence on iPhone/iPad and Android (`#632`), fixes Android audio dropouts after backgrounding/resuming (`#633`) and adds startup sound-level persistence (`#628` parity), wires physical controller right-stick input into Classic Controller for Retro Rewind practice mode across Android, iPhone/iPad, and Apple TV (`#630`), fixes Retro Rewind custom character slot mods (`byname/` -> `/patches` with `create="true"`, `Character/`/`Patches/`/`strm/` paths, and `.silent`/suffixed voice files, `#617`), upgrades Retro Rewind 6.14 `RRRating.pul` (v2 + legacy v1 migration) and `RRFriend.pul` (59,520 bytes) support across **Transfer Full Profile…** and standalone **Manage Saves…** on Android and iPhone/iPad (`#634`/`#234`), and ships the Snapdragon invisible-characters Turnip discoverability pass (Qualcomm `512.762+`, Adreno 710/720 `K11MCH1` promotion, start-screen **Help → GPU Driver**). All 6 published release files verified anonymously against `SHA256SUMS`. See [release notes](releases/v0.8.15.md).
 
-**[0.8.14 (build 280)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.14)**, released (Latest) on 13 December (published as a prerelease and promoted to Latest the same day at Chris's request), adds Retro Rewind 6.14.0 and repins all four `chrissotraidis/wiicompiled` runtimes (Vulkan Compatibility fallback and `SURFACE_LOST` recovery on Android `#304`/`#609`, Tint shader RAM release, DriftDroid P2 interrupt-flag carry, lower-priority `ShaderWorker` + 1,000-pipeline Vulkan prewarm checkpoints, `GXLoadTexObj` bind-only fast path, 4,096-slot display-list front cache + prefetch, and Mac 30 FPS/Simpler Karts hooks), adds Android **Vulkan & Driver Options**, **Heat Warning**, **Check This Phone's Speed**, `GameManager.setGameState`/`Surface.setFrameRate`, upgraded Adreno **GPU Driver** picker, cross-platform **HD Textures**, **Retro Rewind Mods**, **Transfer Full Profile…**, iOS **120 FPS Races (Experimental)** + **Shader Cache…** + application-scene filtering, Mac **Speed & Graphics** + **Ghosts (.rkg)…** + **Save Backup & Restore…**, and experimental Apple TV/iOS **DSU Motion Controller** (`#91`). See [release notes](releases/v0.8.14.md).
+**[0.8.14 (build 280)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.14)**, released on 13 December (published as a prerelease and promoted to Latest the same day at Chris's request), adds Retro Rewind 6.14.0 and repins all four `chrissotraidis/wiicompiled` runtimes (Vulkan Compatibility fallback and `SURFACE_LOST` recovery on Android `#304`/`#609`, Tint shader RAM release, DriftDroid P2 interrupt-flag carry, lower-priority `ShaderWorker` + 1,000-pipeline Vulkan prewarm checkpoints, `GXLoadTexObj` bind-only fast path, 4,096-slot display-list front cache + prefetch, and Mac 30 FPS/Simpler Karts hooks), adds Android **Vulkan & Driver Options**, **Heat Warning**, **Check This Phone's Speed**, `GameManager.setGameState`/`Surface.setFrameRate`, upgraded Adreno **GPU Driver** picker, cross-platform **HD Textures**, **Retro Rewind Mods**, **Transfer Full Profile…**, iOS **120 FPS Races (Experimental)** + **Shader Cache…** + application-scene filtering, Mac **Speed & Graphics** + **Ghosts (.rkg)…** + **Save Backup & Restore…**, and experimental Apple TV/iOS **DSU Motion Controller** (`#91`). See [release notes](releases/v0.8.14.md).
 
 **0.8.13 (build 279), released, 28 November:** Retro Rewind no longer crashes after a Grand Prix in languages other than English (#131, #493; Retro Rewind's XML leaves out the language award archives, the runtimes now map them); **⋯ → Speed & Graphics** (renamed from Graphics & Performance, before Display) opens with **Speed**: Smoothest, Balanced, Best Quality, on Android and iPhone/iPad; Android offers Smoothest once after a slow race (#599) and Turnip once on the 512.762 driver (#597), lists Mr. Purple's Turnip (#594), names the engines as Vulkan (#576) and shows 120 FPS Races only on Beta (#596); native menu-movie decoding on every runtime (#584, #595); #554 touch and CPU-clock diagnostics (#579). Tested on the Android emulator, a Pixel 9 Pro XL (update in place, Speed presets, Retro Rewind) and fresh PadMint builds for all three targets, before and after publishing. Not checked: a slow phone, a Snapdragon phone on the 512.762 driver, the iPhone/iPad Simulator, Retro Rewind languages other than Spanish. The Mac menus are unchanged. See [release notes](releases/v0.8.13.md); follow-up in [after 0.8.13](POST-0.8.13-LOOP.md).
 
-**0.8.12 (build 278), released, 20 November:** Android **Recommended for This Phone** names the GPU and Qualcomm driver build and recommends Turnip on the 512.762 driver behind missing characters (#587); experimental Android **120 FPS Races**, off by default, exclusive with 30 FPS Races, switched off after a crash and logged in diagnostics (#581); custom drivers skip the Qualcomm-only fixes (#577); iPhone/iPad controller mapping stays open between changes (#575, #586); Mac start-up black-frame and memory fixes (#580). Tested on the Android emulator (updates over 0.8.11 and over unpublished build 277, fresh install), fresh PadMint builds for all three targets, and a Pixel 9 Pro XL: in-place update kept data, 120 FPS held on the Beta engine but stuttered below 60 on Classic. Not checked: a Snapdragon phone on the 512.762 driver, an iPad with a controller, a multi-cup Mac memory run. Published as a prerelease, then made Latest the same day at Chris's request. See [release notes](releases/v0.8.12.md). Next: [helping slow Android phones](TODO.md#next-build-help-slow-android-phones-without-new-hardware).
+**0.8.12 (build 278), released, 20 November:** Android **Recommended for This Phone** names the GPU and Qualcomm driver build and recommends Turnip on the 512.762 driver behind missing characters (#587); experimental Android **120 FPS Races**, off by default, exclusive with 30 FPS Races, switched off after a crash and logged in diagnostics (#581); custom drivers skip the Qualcomm-only fixes (#577); iPhone/iPad controller mapping stays open between changes (#575, #586); Mac start-up black-frame and memory fixes (#580). Tested on the Android emulator (updates over 0.8.11 and over unpublished build 277, fresh install), fresh PadMint builds for all three targets, and a Pixel 9 Pro XL: in-place update kept data, 120 FPS held on the Beta engine but stuttered below 60 on Classic. Not checked: a Snapdragon phone on the 512.762 driver, an iPad with a controller, a multi-cup Mac memory run. Published as a prerelease, then made Latest the same day at Chris's request. See [release notes](releases/v0.8.12.md). Next: [helping slow Android phones](TODO.md#slow-android-phones).
 
 **0.8.11 (build 276), released, 16 November:** Android menus with movie thumbnails keep up (#554, #339); a finished game thread no longer wakes the main thread while it sleeps, and the online per-frame sleep no longer overruns (#554); diagnostic logs gain a `KartPadSched` line and the battery charge counter; Wii Remote extensions and the Player 1 slot on Mac (#476); touch controls and screen geometry on iPhone/iPad (#567, #568). Runtime checks used the Android emulator; fresh PadMint builds passed for all three targets. No phone, iPhone/iPad or real Wii Remote ran these changes. See [release notes](releases/v0.8.11.md).
 
@@ -66,6 +56,23 @@ the [current goal loop](CURRENT-LOOP.md); open problems by device are in
 | iPhone / iPad | Built with PadMint, signed by the player's sideloading tool | Stable on tested devices |
 | Apple Silicon Mac | Built with PadMint, or `scripts/self-build-macos.sh` | Experimental |
 | Apple TV | Experimental source build | Experimental |
+
+## October history
+
+### Preparation for 0.8.7 on 29 October
+
+The four Classic runtime correction PRs are merged. The integrated source at
+`c3829dfc` passed full Android/iOS builds and clean Mac/iOS PadMint player builds.
+The parent [#536](https://github.com/chrissotraidis/kartpad/pull/536) adds mobile
+bloom control, import/build error handling and Mac controller diagnostics.
+The [31-issue disposition](ISSUE-TRIAGE-2026-10-29.md) records the exact scope.
+The Mac exports now use the current red-K icon. Fresh/update Android and
+Original/Retro Classic/Beta race checks passed; the isolated Mac reached both
+game modes. The [longer memory comparison](artifacts/2026-10-29/integrated-android.md)
+reproduced about 233 MiB retained after different courses and reclaimed by
+restart. Missing characters and phone slowdown remain unresolved; local tests
+do not establish a fix on affected devices.
+0.8.7 was published on 1 November from this work.
 
 ### 0.7.9 to 0.8.1
 
@@ -106,7 +113,7 @@ unknown. #472 adds a OnePlus OPD2403 missing-body report with GPU/driver evidenc
 pending. #380's new follow-up uses an unverified third-party IPA without PadMint,
 so it does not establish a failure of the supported 0.8.1 picker.
 
-### What remains
+### Outstanding at the time of 0.8.1
 
 Things decided for later are in the [to-do list](TODO.md). iPhone, iPad and
 Mac show update notices from 0.8.0 but still need a PadMint rebuild for each
@@ -181,7 +188,7 @@ in PadMint.
   [#244](https://github.com/patchzyy/Wiicompiled/pull/244) and
   [#251](https://github.com/patchzyy/Wiicompiled/pull/251).
 
-### Next versions
+### Original plan after 0.8.1
 
 - **After 0.8.1, in this order:** the Thor fullscreen correction (#202), then
   one Adreno bone-index attempt (#104, #301, #472), then one phone check of

@@ -8,8 +8,8 @@
 This document records credible product opportunities that are not part of the
 current release priority. An entry here is not a shipping promise and should
 not be presented as supported until its implementation and acceptance gates
-pass. Work already planned for the next build is in
-[to-do](TODO.md#next-build-help-slow-android-phones-without-new-hardware).
+pass. See [Android speed work](TODO.md#slow-android-phones) for what shipped
+and the [release handoff](CURRENT-LOOP.md) for the next build.
 
 ## Ideas for slow Android phones, after the next build
 

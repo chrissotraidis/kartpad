@@ -167,7 +167,7 @@ the [archive](archive/known-issues-through-2026-09.md).
   **30 FPS Races** and **Simpler Computer Karts**, and see
   [what to expect on your phone](../README.md#what-to-expect-on-your-phone).
   The speed work is tracked in [#339](https://github.com/chrissotraidis/kartpad/issues/339);
-  what's planned next is in [to-do](TODO.md#next-build-help-slow-android-phones-without-new-hardware).
+  what's planned next is in [to-do](TODO.md#slow-android-phones).
 - **Android, 120 FPS Races (Experimental, 0.8.12) on the Classic engine:**
   on a Pixel 9 Pro XL, Classic races dropped to 47–57 FPS with stutter with
   the switch on, against 59 FPS with it off. On the WiiCompiled 0.9 (Beta)
@@ -309,8 +309,10 @@ A second screen on dual-screen Android devices
 not released. The optional touch control that holds the item button shipped in
 0.8.5 ([#473](https://github.com/chrissotraidis/kartpad/issues/473)).
 
-Older iOS and macOS versions ([#300](https://github.com/chrissotraidis/kartpad/issues/300)),
-AirPlay and external displays ([#100](https://github.com/chrissotraidis/kartpad/issues/100)), DSU controller apps ([#91](https://github.com/chrissotraidis/kartpad/issues/91)) and
-Wiimmfi ([#90](https://github.com/chrissotraidis/kartpad/issues/90)). They're open, with no release planned yet.
+Older iOS and macOS support ([#300](https://github.com/chrissotraidis/kartpad/issues/300)),
+AirPlay and external displays ([#100](https://github.com/chrissotraidis/kartpad/issues/100))
+and Original Wiimmfi ([#90](https://github.com/chrissotraidis/kartpad/issues/90))
+remain open. Experimental DSU controls shipped on iPhone, iPad and Apple TV
+in 0.8.14 ([#91](https://github.com/chrissotraidis/kartpad/issues/91)).
 Time Trial ghosts can be moved for both games: on Android, iPhone and iPad from 0.8.14,
 and on Mac from 0.8.16 ([#295](https://github.com/chrissotraidis/kartpad/issues/295)).

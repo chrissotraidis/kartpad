@@ -1,11 +1,10 @@
 # KartPad documentation
 
-**[To-do: planned changes and enhancements](TODO.md):** the single canonical
-document for all planned changes to KartPad, starting with
-[Retro Rewind 6.14 online save, rating and friend-list transfer](TODO.md#retro-rewind-614-online-save-rating-and-friend-list-transfer).
-
-[Coordinator runbook and implementation plan](MAINTENANCE-AUTOMATION.md) ·
-[Canonical active queue](MAINTENANCE-BOARD.md).
+Start with the [release handoff](CURRENT-LOOP.md) for the next build and
+[status](STATUS.md) for shipped versions. The [maintenance board](MAINTENANCE-BOARD.md#open-issues)
+tracks open reports and the evidence each needs. The [to-do list](TODO.md)
+explains proposed changes and records which ones shipped.
+See the [coordinator runbook](MAINTENANCE-AUTOMATION.md) for intake.
 
 For downloads, start with [Get KartPad](../README.md#get-kartpad) in the
 project README.
@@ -38,7 +37,7 @@ and observations named in them.
 
 | Task | Guide |
 | --- | --- |
-| Resume current work | [Current goal loop](CURRENT-LOOP.md) (updated 28 December), [after-0.8.13 follow-up](POST-0.8.13-LOOP.md), [11 October handoff](RESEARCH-HANDOFF-2026-10-11.md), [handoff](HANDOFF.md), [maintenance workflow](MAINTENANCE.md), [work/test board](MAINTENANCE-BOARD.md) |
+| Resume current work | [Current goal loop](CURRENT-LOOP.md) (updated 30 December), [after-0.8.13 follow-up](POST-0.8.13-LOOP.md), [11 October handoff](RESEARCH-HANDOFF-2026-10-11.md), [handoff](HANDOFF.md), [maintenance workflow](MAINTENANCE.md), [work/test board](MAINTENANCE-BOARD.md) |
 | Check requirements | [PRD](PRD.md); original [engineering](GOAL-LOOP.md) and [Android](ANDROID-GOAL-LOOP.md) goal loops (history) |
 | Prepare a release | [Release checklist](RELEASE-CHECKLIST.md), [Android publication](RELEASING_ANDROID.md), [upstream updates](UPSTREAM_UPDATES.md) |
 | Plan deferred work | [Technical debt](TECH-DEBT.md), [future features](FUTURE-FEATURES.md), [research](RESEARCH.md) |

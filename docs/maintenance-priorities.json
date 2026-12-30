@@ -22,25 +22,16 @@
       "id": "android-exits",
       "priority": 1,
       "issues": [
-        143,
-        200,
-        205,
-        208,
-        128,
-        131,
-        207,
-        216,
-        236
+        131
       ],
-      "state": "ready-local",
-      "next_action": "Use the 1 October focused review and current 0.7.3 source to classify retained exact-session import/start, cup-end and race exits. #216 A9+ now loads both Original and Retro; missing bodies, lag and the older Tab A remain separate. #235 is closed from the same reporter reaching races; performance remains #313. #215 is already closed after the reporter disabled Renderer Validation and resumed racing; do not repeat startup requests or keep it in the active crash queue. Similar exits require separate evidence.",
-      "acceptance": "Each classified failure passes its affected import/start, cup-awards or race boundary on the exact target. Similar exits are not assumed to share a cause.",
+      "state": "awaiting-reporter",
+      "next_action": "Confirm a non-English Retro cup reaches the awards and returns to the menu.",
+      "acceptance": "Get the affected player’s outcome after a complete cup or a current failure log.",
+      "checkpoint": "docs/MAINTENANCE-BOARD.md",
       "dependency": {
-        "owner": "KartPad engineering",
-        "needs": "Internal analysis of retained exact-build crash and ongoing owner-session evidence; no reporter input required for the Pixel subcase."
-      },
-      "checkpoint": "docs/FOCUSED-REVIEW-2026-10-01.md",
-      "priority_reason": "Unclassified crashes remain actionable; published fixes require per-failure evidence, not another broad release loop."
+        "owner": "Cup crash reporter",
+        "needs": "Get the affected player’s outcome after a complete cup or a current failure log."
+      }
     },
     {
       "id": "ios27-startup",
@@ -100,24 +91,20 @@
       "id": "warmed-performance",
       "priority": 2,
       "issues": [
-        198,
-        167,
-        103,
-        169,
-        195,
-        204,
-        207,
-        135,
-        275
+        339,
+        554,
+        566,
+        576,
+        637,
+        638
       ],
-      "state": "ready-local",
-      "next_action": "Use retained warm CPU-heavy #198/#275 captures and scene context to attribute main-thread guest/GX/wait time. #198 September20 reply is waiting, not a passing result. No new benchmark or generic shader-prewarm promise; require matched warmed improvement before calling performance fixed.",
-      "acceptance": "A matched warmed affected-device comparison shows a useful frame-time improvement with guest semantics and stability preserved. No FPS claim from a host microbenchmark.",
-      "checkpoint": "docs/artifacts/2026-09-20/post-release-issues-and-enhancements.md",
-      "priority_reason": "Owner explicitly prioritizes slowdowns. Sustained low FPS after shader queues empty is the strongest measured opportunity; a local diagnostic can progress now.",
+      "state": "awaiting-device",
+      "next_action": "Compare like-for-like runs after 0.8.16. Preserve the positive S25 and Retroid reports. Check the Razr and touch-idle slowdown separately.",
+      "acceptance": "Capture the same race, driver, engine, power state and sustained frame times on the affected device.",
+      "checkpoint": "docs/DRIFTDROID-PARITY-LOOP.md",
       "dependency": {
-        "owner": "KartPad engineering",
-        "needs": "Internal diagnosis from retained evidence; reporter outreach is on hold."
+        "owner": "Device tester",
+        "needs": "Capture the same race, driver, engine, power state and sustained frame times on the affected device."
       }
     },
     {
@@ -178,31 +165,32 @@
       "id": "android-vulkan-loader",
       "priority": 1,
       "issues": [
-        216,
-        301,
-        303
+        301
       ],
       "state": "awaiting-reporter",
-      "next_action": "The optional debug-utils correction is published in v0.5.0/code135. #216 A9+ now installs after a fresh download and loads Original; geometry/performance remain open and Retro is untested. #301 startup also works but retains rendering/idle-freeze symptoms. Await #303 exact-device startup acceptance without a duplicate request. Preserve original TabA as a separate unresolved case.",
-      "acceptance": "The exact affected driver initializes the hardware backend and reaches gameplay on an identified compatible artifact, with mandatory loader failures still rejected and existing data preserved.",
-      "checkpoint": "docs/artifacts/2026-09-20/post-release-issues-and-enhancements.md",
-      "priority_reason": "Three separately recorded device cases identify the same actionable loader mechanism; this subset is no longer waiting for generic logs.",
+      "next_action": "Check whether riders are visible with stock Vulkan and with a compatible Turnip driver. Startup alone does not establish correct rendering.",
+      "acceptance": "Get a current affected-phone log and the visual result for each tested driver.",
+      "checkpoint": "docs/MAINTENANCE-BOARD.md",
       "dependency": {
-        "owner": "#303 reporter; KartPad engineering for remaining distinct symptoms",
-        "needs": "Existing exact-device #303 launch result; #216 A9+ Original startup is reporter-confirmed and does not need another generic launch request."
+        "owner": "Moto G85 reporter",
+        "needs": "Get a current affected-phone log and the visual result for each tested driver."
       }
     },
     {
       "id": "android-powervr-capability",
       "priority": 1,
       "issues": [
-        304
+        304,
+        609
       ],
-      "state": "ready-local",
-      "next_action": "The 1 October review caught and corrected Dawn reifying the admitted 14-variable ImgTec Vulkan device to 16. Native device/pipeline and production-shader checks pass; the corrected archive and actual empty APK pass content/state audits. The release-style empty app imports RVZ-exported data and plays a race segment on an owned emulator. The hosted dependency candidate passes anonymous size/hash/manifest checks and the normal consumer with an empty Dawn cache. Existing runtime already returns graphics startup failure with the first adapter error. Actual Moto G54 driver acceptance remains open; no repeated reporter requests.",
-      "acceptance": "A supported bounded path initializes and renders correctly on the reported PowerVR driver; unsupported limits return a clear recoverable launcher result without aborting. Adapter admission alone is not gameplay acceptance.",
-      "checkpoint": "docs/artifacts/2026-10-01/powervr-device-limits.md",
-      "priority_reason": "New classified repeatable startup blocker; distinct from optional debug-utils loading and the depth experiment."
+      "state": "awaiting-reporter",
+      "next_action": "Retest the 0.8.14 compatibility path on each GPU. Keep results separate.",
+      "acceptance": "Record a race start or capture the first failing stage and diagnostic log on each affected device.",
+      "checkpoint": "docs/MAINTENANCE-BOARD.md",
+      "dependency": {
+        "owner": "Affected Android reporters",
+        "needs": "Record a race start or capture the first failing stage and diagnostic log on each affected device."
+      }
     },
     {
       "id": "retro-wfc-payload-pin",
@@ -234,22 +222,29 @@
       "issues": [
         295
       ],
-      "state": "ready-local",
-      "next_action": "Reporter confirmed Original ghost export works on September20. Pinned 6.12.8 configs and retained Pulsar source identify the shared CRC/variant/mode NAND collection, including Wii courses in Retro. Implement explicit destination selection and one unique staged RKG without touching either RKSYS profile or leaderboard. Respect the 12-byte filename, 64-byte full IPC path and native list-capacity limits, bind pending imports to config identity, and verify actual native discovery/replay. Preserve Original transfer; no repeat reporter request. See the focused-loop design contract.",
-      "acceptance": "Retro ghosts are discovered for the correct profile/license/course and round-trip without replacing personal bests or losing save data; Original export remains working.",
-      "checkpoint": "docs/artifacts/2026-09-21/open-issue-inventory.md"
+      "state": "awaiting-device",
+      "next_action": "Check a matching track, variant and mode after restart. Preserve existing ghost records.",
+      "acceptance": "Confirm a comparison ghost can be exported and reimported without overwriting records.",
+      "checkpoint": "docs/SETTINGS.md",
+      "dependency": {
+        "owner": "Device tester",
+        "needs": "Confirm a comparison ghost can be exported and reimported without overwriting records."
+      }
     },
     {
       "id": "mac-classic-controller",
       "priority": 2,
       "issues": [
-        306,
-        5
+        476
       ],
-      "state": "ready-local",
-      "next_action": "Trace SDL Wii Classic extension input into Mac button capture/mapping and lifecycle. Separate raw missing D-pad input from mapping and delay; Android assignment corrections do not prove this path.",
-      "acceptance": "Production event tests discriminate the fault; matching physical Wiimote/Classic Pro supports D-pad, remapping, normal latency and reconnect without stuck controls.",
-      "checkpoint": "docs/artifacts/2026-09-20/post-release-issues-and-enhancements.md"
+      "state": "awaiting-device",
+      "next_action": "Check the Nunchuk and Classic Controller after connecting each to the remote.",
+      "acceptance": "Confirm the remote stays connected and the extension controls a race.",
+      "checkpoint": "docs/MAINTENANCE-BOARD.md",
+      "dependency": {
+        "owner": "Device tester",
+        "needs": "Confirm the remote stays connected and the extension controls a race."
+      }
     },
     {
       "id": "android-handheld-insets",
@@ -280,34 +275,170 @@
       "id": "save-identity-migration",
       "priority": 4,
       "issues": [
-        203,
-        234
+        234,
+        634
       ],
-      "state": "deferred",
-      "next_action": "Scope complete private save/Mii/identity/country backup and atomic restore with preview/rollback. Current raw-save/rating import is not a full migration; preserve existing profiles and never rotate serial identity to bypass service rejection.",
-      "acceptance": "Round-trip migration preserves identity, saves, Miis and country state; failed/cancelled imports leave existing data unchanged.",
-      "checkpoint": "docs/artifacts/2026-09-20/post-release-issues-and-enhancements.md"
+      "state": "awaiting-device",
+      "next_action": "Verify an offline cold restore across Android and iOS, including identity, Miis, ratings, friends and backups.",
+      "acceptance": "Compare the restored profile before going online. Keep saves, identities and backups private.",
+      "checkpoint": "docs/TODO.md",
+      "dependency": {
+        "owner": "Device tester",
+        "needs": "Compare the restored profile before going online. Keep saves, identities and backups private."
+      }
     },
     {
       "id": "larger-feature-requests",
       "priority": 5,
       "issues": [
         90,
-        91,
-        100,
-        199,
         203,
-        300
+        300,
+        449,
+        531,
+        534
       ],
       "state": "deferred",
-      "next_action": "Keep separate scopes for Wiimmfi, DSU, reliable external display, USA RMCE01 translation, offline cheats and older Apple OS support. These are not settings-only changes; use the request-by-request audit before selecting a bounded implementation.",
-      "acceptance": "Each selected capability has its own code/data boundary and hardware/runtime acceptance; no broad completion claim.",
-      "checkpoint": "docs/artifacts/2026-09-20/post-release-issues-and-enhancements.md"
+      "next_action": "Keep Original Wiimmfi, broader region and identity requests, older Apple systems, LAN, Android WBFS export and Item Fever separate.",
+      "acceptance": "Each request needs a scoped decision and independent validation. Text mods do not enable executable patches.",
+      "checkpoint": "docs/MAINTENANCE-BOARD.md"
+    },
+    {
+      "id": "retro-config-zip",
+      "priority": 2,
+      "issues": [
+        643
+      ],
+      "state": "ready-local",
+      "next_action": "Repeat the course-name and restore check in the Android game runtime. Both ZIP pickers and iPhone gameplay passed.",
+      "acceptance": "Verify edited and restored first-cup names after separate restarts, then start a race. Run release checks separately.",
+      "checkpoint": "docs/CURRENT-LOOP.md"
+    },
+    {
+      "id": "ipad-controller-focus",
+      "priority": 2,
+      "issues": [
+        644,
+        100
+      ],
+      "state": "awaiting-device",
+      "next_action": "Compare controller input as the pointer moves between screens in Windowed Apps and mirroring. Test video output separately.",
+      "acceptance": "Record uninterrupted input, visible frames and reconnect behavior in both modes.",
+      "checkpoint": "docs/EXTERNAL-DISPLAYS.md",
+      "dependency": {
+        "owner": "Device tester",
+        "needs": "Record uninterrupted input, visible frames and reconnect behavior in both modes."
+      }
+    },
+    {
+      "id": "shader-startup",
+      "priority": 2,
+      "issues": [
+        614
+      ],
+      "state": "awaiting-device",
+      "next_action": "Compare first launch and first race with precompilation on and off on the same phone.",
+      "acceptance": "Measure startup time and race hitches, including a warm relaunch.",
+      "checkpoint": "docs/MAINTENANCE-BOARD.md",
+      "dependency": {
+        "owner": "Device tester",
+        "needs": "Measure startup time and race hitches, including a warm relaunch."
+      }
+    },
+    {
+      "id": "mobile-120hz",
+      "priority": 2,
+      "issues": [
+        632
+      ],
+      "state": "awaiting-device",
+      "next_action": "Verify a clean cold restart on Android Beta and Apple ProMotion. Distinguish crash recovery from lost settings.",
+      "acceptance": "Check the saved selection and active race cadence after relaunch on each platform.",
+      "checkpoint": "docs/MAINTENANCE-BOARD.md",
+      "dependency": {
+        "owner": "Device tester",
+        "needs": "Check the saved selection and active race cadence after relaunch on each platform."
+      }
+    },
+    {
+      "id": "android-resume-audio",
+      "priority": 2,
+      "issues": [
+        633
+      ],
+      "state": "awaiting-device",
+      "next_action": "Background and resume a race with USB-C controller audio. Compare with the phone speaker.",
+      "acceptance": "Confirm audio returns on the selected output after repeated resumes.",
+      "checkpoint": "docs/MAINTENANCE-BOARD.md",
+      "dependency": {
+        "owner": "Device tester",
+        "needs": "Confirm audio returns on the selected output after repeated resumes."
+      }
+    },
+    {
+      "id": "retro-wfc-session",
+      "priority": 2,
+      "issues": [
+        537
+      ],
+      "state": "awaiting-device",
+      "next_action": "Check two players from lobby through a race, results and return to the room. The 0.8.17 login fix is separate.",
+      "acceptance": "Both players make lap progress and return to the room. Capture both logs if disconnected.",
+      "checkpoint": "docs/MAINTENANCE-BOARD.md",
+      "dependency": {
+        "owner": "Device tester",
+        "needs": "Both players make lap progress and return to the room. Capture both logs if disconnected."
+      }
+    },
+    {
+      "id": "mac-multiplayer",
+      "priority": 2,
+      "issues": [
+        127
+      ],
+      "state": "awaiting-device",
+      "next_action": "Recheck two-player rider positions on both halves during a race.",
+      "acceptance": "Record the Mac model, build, course and rider alignment in both views.",
+      "checkpoint": "docs/MAINTENANCE-BOARD.md",
+      "dependency": {
+        "owner": "Device tester",
+        "needs": "Record the Mac model, build, course and rider alignment in both views."
+      }
+    },
+    {
+      "id": "dsu-motion",
+      "priority": 2,
+      "issues": [
+        91
+      ],
+      "state": "awaiting-device",
+      "next_action": "Check tilt, shake, buttons and reconnect on the requested hardware.",
+      "acceptance": "Record each tested platform and controller app separately.",
+      "checkpoint": "docs/MAINTENANCE-BOARD.md",
+      "dependency": {
+        "owner": "Device tester",
+        "needs": "Record each tested platform and controller app separately."
+      }
+    },
+    {
+      "id": "retro-character-slots",
+      "priority": 2,
+      "issues": [
+        617
+      ],
+      "state": "awaiting-device",
+      "next_action": "Check a new numbered character slot in a race and disable the pack to restore defaults.",
+      "acceptance": "Confirm added slots work independently of vanilla replacements.",
+      "checkpoint": "docs/MAINTENANCE-BOARD.md",
+      "dependency": {
+        "owner": "Device tester",
+        "needs": "Confirm added slots work independently of vanilla replacements."
+      }
     }
   ],
   "priority_review": {
-    "date": "2026-09-20",
-    "reason": "Reconcile actual v0.5.0 publication and new S24 failure; preserve unresolved CPU work, record missed payload follow-up, and track concrete motion/ghost/controller gaps separately from larger compatibility requests.",
-    "evidence": "docs/artifacts/2026-09-20/post-release-issues-and-enhancements.md"
+    "date": "2026-12-30",
+    "reason": "Reconcile the 30 open reports with 0.8.17 and the local ZIP and text changes. Keep shipped fixes awaiting field evidence distinct from implementation work. Retain older families for reopened reports.",
+    "evidence": "docs/MAINTENANCE-BOARD.md"
   }
 }

@@ -7,7 +7,7 @@ Android and iPhone/iPad use the same hierarchy for shared controls. The table de
 | Main | Show Touch Controls (iPhone/iPad, only while a controller has hidden them); Return to KartPad Menu; Multiplayer; Controls; Speed & Graphics; Display; Sound; Game Data & Saves; Report a Problem; Test Native Crash (diagnostic builds only) |
 | Multiplayer | Local Split-Screen; Controller Setup; Retro WFC Friend Rooms (Retro Rewind only); Country; Experimental Server Settings |
 | Controls | Controller Button Mapping; Touch Control Settings; Auto-hide Touch Controls with Controller (iPhone/iPad); Controller Player Setup; Shake to Trick; Motion Steering; DSU Motion Controller (Experimental, iPhone/iPad/Apple TV); Experimental Wii Remote + Nunchuk |
-| Speed & Graphics | Speed; Recommended for This Phone (Android); Check This Phone's Speed (Android); 30 FPS Races; Simpler Computer Karts; Graphics Engine (Android); 120 FPS Races (Experimental, Android, Beta engine only); GPU Driver (Android, Snapdragon); HD Textures; Precompile Shaders at Launch (Android); Graphics Diagnostics (Android) |
+| Speed & Graphics | Speed; Recommended for This Phone (Android); Check This Phone's Speed (Android); 30 FPS Races; Simpler Computer Karts; Graphics Engine (Android); 120 FPS Races (Experimental, Android Beta or iPhone/iPad ProMotion); GPU Driver (Android, Snapdragon); Vulkan & Driver Options (Android); HD Textures; Precompile Shaders at Launch (Android); Graphics Diagnostics (Android) |
 | Display | Show FPS Counter; FPS Counter Size; Aspect Ratio; Render Resolution; Disable Bloom; App Icon |
 | Game Data & Saves | Player Identity; Time Trial Ghosts; Manage Saves; Transfer Full Profile; Manage Retro Rewind; Retro Rewind Music; Retro Rewind Mods; Import from Extracted Folder; Import or Reimport Wii Disc Image; Remove Stored Game Data |
 
@@ -35,11 +35,18 @@ Stored keys, unchanged since 0.8.9: `thirty_fps_races` and `simpler_computer_kar
 | Graphics Engine choices *Classic* and *WiiCompiled 0.9 (Beta)* | *Classic (Vulkan)* and *WiiCompiled 0.9 Beta (Vulkan)*, on the in-game menu and the start screen |
 | Slow-race offer: **Turn On** (30 FPS Races and Simpler Computer Karts) | **Use Smoothest**, which sets the same two switches |
 
-The Mac keeps its own Settings window in 0.8.13 (see below). It has no 30 FPS Races, Simpler Computer Karts or Speed yet.
+Mac gained [Speed & Graphics](#mac-speed--graphics) in 0.8.14.
 
 On iPhone and iPad the touch controls hide while a controller is Player 1, whom touch shares; a controller on Player 2–4 does not hide them. **Show Touch Controls** brings them back with the controller still connected and turns **Auto-hide Touch Controls with Controller** off until it is turned on again; that setting is the same one as the **Hide on controller** switch in Touch Control Settings. Android keeps only its own switch for now.
 
-On Android, on/off settings show a switch and a one-line description, and tapping one flips it without leaving the menu; settings with choices show the current choice under their name. From 0.8.9 iPhone and iPad have this page too (called Graphics & Performance before 0.8.13), with Speed, 30 FPS Races and Simpler Computer Karts; Recommended for This Phone, the graphics engine choice, 120 FPS Races, GPU Driver and Graphics Diagnostics stay Android-only because they have no iPhone/iPad equivalent. The slow-race offer is Android-only too, because only the Android runtime reports race frame rates to the app so far. The Mac has its own layout: the menu bar and **KartPad → Settings…** (Graphics, Audio, Controllers, Game & Data, Advanced). It has no touch, motion or Android-only options, and it has no in-app save backup, ghost transfer or soundtrack import. On Mac, **Data → Show KartPad Data** opens `~/Library/Application Support/KartPad`, where settings and Original saves live, and soundtrack files go in Retro Rewind's `MyStuff` folder (see below and the [Mac install guide](INSTALL_MACOS.md)). Native file pickers and Retro Rewind installation workflows differ between platforms.
+The phone recommendation, slow-race offer, graphics engine selection,
+GPU driver and Vulkan controls are Android-specific. On supported iPhones
+and iPads, **120 FPS Races** appears on ProMotion displays.
+
+On Mac, **KartPad → Settings… → Game & Data** includes **Ghosts (.rkg)…**
+and **Save Backup & Restore…**. **Open Application Support** opens the data
+folder. Put custom music in Retro Rewind’s `MyStuff` folder as described
+in the [Mac install guide](INSTALL_MACOS.md).
 
 ## Time Trial Ghosts
 
@@ -62,7 +69,7 @@ Retro Rewind soundtrack packs work from 0.8.4. Each track is a `.brstm` file nam
 
 **Game Data & Saves → Retro Rewind Mods…** (Android, iPhone, and iPad) imports Retro Rewind asset-override mods (characters, karts, HUD/menus, tracks, textures, sounds, voice packs including `.silent` and suffixed `.brwsd.*`/`.brbnk.*` files, and music from folders or `.zip` packs such as `My Stuff`, `Character/`, `Patches/`, or `CT-MKWii/Mods` overrides, including Retro Rewind custom character slots in `byname/`) into KartPad's app-private `KartPad/RetroRewindMods/` folder. You can enable or disable all mods or individual packs, and remove individual mods or all mods without affecting existing Retro Rewind music (`RetroRewind6/MyStuff`), game data, or saves. Changes apply on the next Retro Rewind launch; Original Mario Kart Wii never loads these overlays. On Mac, open `RetroRewindMods/` from **KartPad → Settings… → Game & Data → Open Retro Rewind Mods Folder**.
 
-**Track names on Android, iPhone and iPad.** Install the matching Retro Rewind
+**Track names on Android, iPhone and iPad (next release).** Install the matching Retro Rewind
 pack first. Edit the message text in a copy of its `ConfigRT.pul`, `ConfigCT.pul`
 or `ConfigBT.pul`. Choose **Add Mod ZIP or Asset Files…** for a single file or
 ZIP, or **Add Mod Folder…** for a folder. Keep the original filenames. Restart

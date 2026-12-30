@@ -1,13 +1,24 @@
 # KartPad to-do
 
-**Single canonical document for all planned changes and enhancements to KartPad.**
-Add new feature work, UX improvements, and behavioral changes here rather than
-creating separate enhancement docs. Each item says why, what "done" looks like,
-and where the work lives.
+## Feature backlog
+
+Updated 30 December 2026. The [release handoff](CURRENT-LOOP.md) has the test
+results. The [maintenance board](MAINTENANCE-BOARD.md#open-issues) records
+which reports still need evidence.
+
+| Scope | Current state | What would finish it |
+| --- | --- | --- |
+| iOS launcher | Queued. The title stays together when an update is available. | Recheck launch and pause on the final build at default and accessibility text sizes. |
+| Retro Rewind [#643](https://github.com/chrissotraidis/kartpad/issues/643) | Queued. Both mobile platforms accept the matching full ZIP and validated text-only config edits. | Repeat the iPhone course-name and restore test on Android with the game running. Keep executable and course-table changes blocked. |
+| iPad external display [#644](https://github.com/chrissotraidis/kartpad/issues/644) and [#100](https://github.com/chrissotraidis/kartpad/issues/100) | Separate hardware investigation. Orientation changes shipped in 0.8.14. | [Compare controller focus in Windowed Apps and mirroring](EXTERNAL-DISPLAYS.md#controller-focus). |
+| Android speed [#339](https://github.com/chrissotraidis/kartpad/issues/339) | Ongoing. 0.8.16 restored the optimized Android build. | Measure comparable scenes and sustained play on affected hardware using the [performance plan](DRIFTDROID-PARITY-LOOP.md). |
+| Apple updates | Notices shipped. Building the replacement still uses PadMint. | Coordinate any rebuild shortcut with PadMint and keep signing under player control. |
+
+## Shipped work and remaining checks
 
 ## Retro Rewind 6.14 online save, rating and friend-list transfer
 
-*Added 16 December 2026, from a Discord iOS player report after 0.8.14. Implemented in the 0.8.15 candidate (build 281); field confirmation on physical iOS/Android devices pending.*
+*Added 16 December 2026, from a Discord iOS player report after 0.8.14. Shipped in [0.8.15 (281)](releases/v0.8.15.md). Physical iOS and Android confirmation is pending.*
 
 **Why.** An iOS player imported their PC/Wheel Wizard `rksys.dat` into KartPad
 0.8.14 (Retro Rewind 6.14.0). Their PC friend code transferred (it lives inside
@@ -42,7 +53,7 @@ transfer code turned up four gaps across iOS and Android:
   importing ratings. We also have not verified whether KartPad's NHTTP layer
   reaches `http://play.rwfc.net/api/mkw_rating?pid=<pid>` during login.
 
-**What to do, in order:**
+**Original implementation plan**
 
 1. **Update `RRRating.pul` handling to 6.14.0 v2 on Android and iOS.**
    Support `NAND/shared2/Pulsar/RRRating/RRRating.pul` (v2 validation, bounds
@@ -91,32 +102,28 @@ transfer code turned up four gaps across iOS and Android:
 `KartPadRatingStorage.kt`, `KartPadRatingCompanion.kt`, `KartPadActivity.kt`,
 and `docs/SUPPORT.md`.
 
-## To do: week of 7 December 2026
+## Mac menus and December changes
 
-Already in main for the next build: [#610](https://github.com/chrissotraidis/kartpad/pull/610) (external runtime profiles), [#612](https://github.com/chrissotraidis/kartpad/pull/612) (dated diagnostic log names) and [#613](https://github.com/chrissotraidis/kartpad/pull/613) (the performance hint line in `console.log`).
+[0.8.14](releases/v0.8.14.md) added the Mac **Speed & Graphics** tab, speed
+presets, 30 FPS Races and Simpler Computer Karts. [Settings](SETTINGS.md#mac-speed--graphics)
+describes the Mac controls. Use a local race on each preset when changing them.
 
-1. **Mac menus (below).** Chris gives the go-ahead, then the work is built and Chris plays a race on each Speed preset before the build goes out.
-2. **TV orientations.** The branch `codex/tv-extended-display-rebased` goes into the next release once Chris's TV retest passes.
-3. **Chris decides:** close [#510](https://github.com/chrissotraidis/kartpad/issues/510) (confirmed smooth on 0.8.13), fold the Snapdragon duplicates into [#104](https://github.com/chrissotraidis/kartpad/issues/104), and post the Retro Rewind upstream report from [reply drafts](artifacts/2026-11-28/reply-drafts.md).
-4. **Old draft.** Keep or close [#375](https://github.com/chrissotraidis/kartpad/pull/375) (ghost transfer).
+The same release included external runtime profiles, dated logs, iPad
+orientation handling and Retro Rewind comparison ghosts. The ghost work
+shipped through [#622](https://github.com/chrissotraidis/kartpad/pull/622).
+The earlier draft #375 is closed.
 
-## Next week: Mac menus match Android, iPhone and iPad
+## Slow Android phones
 
-0.8.13 gave Android, iPhone and iPad one menu structure (Speed & Graphics with Speed, same page and row names, see [SETTINGS.md](SETTINGS.md)). The Mac wasn't changed and still has its own menu bar (KartPad, Game, Data, Controls, Help) and Settings tabs (Graphics, Audio, Controllers, Game & Data, Advanced). To match:
+*Added 20 November 2026, after 0.8.12. See the [current performance plan](DRIFTDROID-PARITY-LOOP.md) for follow-up work.*
 
-1. Port 30 FPS Races and Simpler Computer Karts to the Mac runtime. `frame_rate_lock.cpp` and `low_detail_karts.cpp` exist only in the Android and iOS runtimes.
-2. Add Speed & Graphics with the Speed choice to the Mac Settings window.
-3. Rename and regroup the menu bar and Settings tabs to the shared names ("Controller Settings…", "Frame interpolation" and so on), and update SETTINGS.md.
+**Status on 30 December.** Items 1, 3 and 4 shipped in 0.8.13. The speed
+check and heat warning followed in 0.8.14. The bug template asks for
+**Copy Result**. Keep the performance table current as new measurements
+arrive. #301 still needs a device result. #104, #472, #492 and #552 are
+closed, so the consolidation proposal in item 6 is obsolete.
 
-Check with a local Mac build, a race on each preset, and the Mac player check (release loop goal R7).
-
-## Next build: help slow Android phones without new hardware
-
-*Added 20 November 2026, after 0.8.12.*
-
-**Status after 0.8.13 (28 November):** items 1, 3 and 4 shipped in 0.8.13, plus a **Speed** choice
-(Smoothest, Balanced, Best Quality) that the slow-race offer switches to. Items 2, 5 and 6 are still open;
-the [after-0.8.13 loop](POST-0.8.13-LOOP.md) tracks them.
+**Original November proposal**
 
 **Why.** Almost every open issue is Android, and most are slow phones (#510,
 #554, #566, #576, #584, #339) or the Snapdragon 512.762 character fault (#104
@@ -127,8 +134,6 @@ gap needs structural engine work, and we decided (11 October, confirmed 20
 November) not to buy slow test phones, so that work would be measured blind.
 These items don't make slow phones faster. They help players get the most out
 of the phone they have, and turn "so laggy" reports into numbers we can use.
-
-**What to do, in order:**
 
 1. **Merge the #554 diagnostics** ([#579](https://github.com/chrissotraidis/kartpad/pull/579)):
    touch idle time and CPU clocks in the log, so we can see whether a phone
@@ -183,8 +188,7 @@ iPad and Mac can't do that:
 - **Mac:** each copy is built by PadMint from the player's own disc, and no
   Mac app is published, so an update means a rebuild.
 
-**Status, 15 October:** step 1 shipped in 0.8.0 and is in the current 0.8.1
-release. **Update available** appears on the iPhone/iPad game chooser, and Mac
+**Status.** Step 1 shipped in 0.8.0. **Update available** appears on the iPhone/iPad game chooser, and Mac
 has **Help → Check for Updates…**. Installing still means a PadMint rebuild.
 Step 2, the one-click rebuild in PadMint, is still open.
 
@@ -222,6 +226,6 @@ on menu entry, app backgrounding, controller handoff and layout editing. A short
 tap must keep its ordinary item behavior; accessibility needs an equivalent
 lock/release action. No saved held button across launches.
 
-Not implemented. Before shipping, check defensive-item trailing and release,
+For regression testing, check defensive-item trailing and release,
 ordinary item use, multiple touches and lifecycle cancellation on Android and
 iPhone/iPad. [Request and reply](https://github.com/chrissotraidis/kartpad/issues/473#issuecomment-6159856629).

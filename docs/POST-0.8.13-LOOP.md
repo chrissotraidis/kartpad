@@ -56,7 +56,7 @@ Replies posted 28 November. None closed.
 ## Remaining work
 
 1. **Mac menus match Android, iPhone and iPad** (next week): port 30 FPS Races and Simpler Computer Karts to
-   the Mac runtime, add Speed & Graphics, use the shared names. See [to-do](TODO.md#next-week-mac-menus-match-android-iphone-and-ipad).
+   the Mac runtime, add Speed & Graphics, use the shared names. See [to-do](TODO.md#mac-menus-and-december-changes).
 2. **iPhone/iPad menus in the Simulator.** The Simulator build stops on the Dawn archive: the pinned hash is
    `feb5c4e0…`, the cached copies are `1bf95e9f…`. Rebuild it with `scripts/build-dawn-ios-simulator.sh`,
    then run release checks 7–11 in the Simulator.
@@ -71,7 +71,7 @@ Replies posted 28 November. None closed.
 6. **iOS runtime pin.** 0.8.13 pins `25e015d`; `kartpad-ios` also has `515f901` (iPad portrait
    orientations for the TV-display work). Decide together with that work before the next iOS repin.
 7. **Runtime comment fix** (wiicompiled #44–#47, comment only): pin with the next runtime change.
-8. **Slow-phone plan items left** ([to-do](TODO.md#next-build-help-slow-android-phones-without-new-hardware)):
+8. **Slow-phone plan items left** ([to-do](TODO.md#slow-android-phones)):
    the one-tap performance check, the bug-report template field, and folding the Snapdragon duplicates into
    #104 (needs Chris).
 9. **Interrupt-flag fix** (release loop R8, DriftDroid parity loop P2).

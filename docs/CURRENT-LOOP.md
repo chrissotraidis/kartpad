@@ -1,19 +1,36 @@
-# Current goal loop: after 0.8.1
+# KartPad release handoff
 
-**Android speed:** the [DriftDroid parity loop](DRIFTDROID-PARITY-LOOP.md) (from 23 November) decides what
-performance work comes next.
+**30 December 2026.** [0.8.17, build 283](releases/v0.8.17.md) is public.
+The iOS header fix, Retro Rewind text mods and offline ZIP setup are committed locally.
+**Publication is on hold until Chris asks.** No version or release date has been assigned.
 
-**Now** — [0.8.17 (build 283)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.17) from `96af8ce0` ([#645](https://github.com/chrissotraidis/kartpad/pull/645)) is **Latest** (published 28 December at Chris's request, with all 6 public files downloaded anonymously and matching `SHA256SUMS`, plus post-publish PadMint checks for `ios`, `macos`, and `android`): pins and translates the updated 27 December signed Retro-WFC payload (`30,720` bytes, `d4fdce2d…`, adding `wwfc_lt` login tickets to QR2 heartbeats so Room Browser VR/BR reporting, leaderboard updates and fresh PadMint builds work again; `#642` closed) and extends the daily watcher to catch payload-only drift. Retro Rewind stays on `6.14.3` and all four runtimes are unchanged from `0.8.16`. See [v0.8.17 notes](releases/v0.8.17.md) and [maintenance board](MAINTENANCE-BOARD.md). Next queued feature/triage items: `#643` (repeat the track-name check on Android with the game runtime) and `#644`/`#100` (iPadOS 27 Windowed Apps external-display controller focus via `UISceneAccessory.externalNonInteractive`), while continuing to watch field reports on Razr Ultra 2025 (`#637`), Retroid Pocket 5 (`#638`), USB-C controller audio, 120 Hz screens, Turnip on Snapdragon, and online disconnects.
+## Before the next release
 
-**Queued for the next release (30 December).** The iOS chooser keeps KartPad
+1. **Android gameplay.** In a build with the game runtime, import a text-only mod
+   for the installed Retro Rewind pack. Restart, check course names in the first
+   cup, disable the mod and restart. Confirm the original names return and a race
+   loads. The Android installer test below stopped at the game chooser.
+2. **Final mobile UI.** Check the startup and paused choosers with an update
+   cached, at default and accessibility sizes. Check the full ZIP picker on both
+   platforms, including cancel, wrong ZIP, retry and relaunch.
+3. **Release verification.** Run the [release checklist](RELEASE-CHECKLIST.md)
+   on the final merge build. Include Android upgrade and fresh-import races,
+   matching menus, performance and diagnostics, artifact audits and all three
+   PadMint player checks. Record the results and repeat the player checks after
+   publication. The development runs below do not replace these checks.
+
+The [maintenance board](MAINTENANCE-BOARD.md#open-issues) lists the other
+reports, including the separate iPad controller test. See the [to-do list](TODO.md)
+for feature scope and the [performance plan](DRIFTDROID-PARITY-LOOP.md) for #339.
+
+## Development checks
+
+**iOS launcher.** The iOS chooser keeps KartPad
 on one line and groups its header controls when space is tight. Checked the
 updated launcher with the 0.8.16 runtime on the iPhone 18 Pro Max, iPhone 17e
 and 11-inch iPad Air simulators. The title fit with Update available. Help
 opened on the 17e and iPad Air, and the iPad update alert dismissed back to
-the chooser after a cached-update relaunch. All 465 tests passed across the
-full run and a rerun of the three Android tests that needed the JSON jar.
-For the final build, check the paused chooser and repeat the launch checks
-at default and accessibility text sizes with an update already cached.
+the chooser after a cached-update relaunch.
 
 **Retro Rewind text mods (30 December, [#643](https://github.com/chrissotraidis/kartpad/issues/643)).**
 The Android and iPhone/iPad importers now accept text-only edits of the installed
@@ -21,13 +38,13 @@ pack's RT, CT and BT configs. Track tables, CRCs, message IDs, formatting comman
 and file lists must match. Config mods are disabled after a pack version change.
 See [Retro Rewind mods](SETTINGS.md#retro-rewind-mods).
 
-All 465 tests passed. Android Kotlin and ARM64 JNI compiled. The iOS simulator
+All 465 tests and 354 subtests passed. Android Kotlin and ARM64 JNI compiled. The iOS simulator
 runtime linked with the updated installer and menu. A native Apple import of a
 compressed ZIP with edits to all three 6.14.3 configs produced the expected
 `/Binaries` mappings in the runtime parser. A changed track CRC rejected the
 next ZIP and preserved the previous mappings.
 
-**Manual Retro Rewind install (30 December, #643, queued).** Android now
+**Manual Retro Rewind install (#643).** Android now
 offers **Choose full ZIP…** from setup and Manage Retro Rewind. iPhone/iPad
 already had a picker, but a failed version check could block it. A self-contained
 pack can now be selected offline. Both paths require the official full ZIP for
@@ -44,15 +61,14 @@ All four original names returned and the first 100cc race loaded on SNES Mario
 Circuit 1. The Android archive tests cover cancellation, size and hash failures,
 retaining the cached ZIP and partial download, and successful replacement.
 
-Before release, repeat the mod enable and disable check on Android with the
-game runtime and run the full release checklist on the final builds. Changes
-to course tables remain unsupported.
+## Historical notes
 
-**Next week:** make the Mac menus match Android, iPhone and iPad ([to-do](TODO.md#next-week-mac-menus-match-android-iphone-and-ipad)). 0.8.13 left the Mac unchanged.
+The sections below preserve earlier decisions and tests. Use the release
+handoff above for current work.
 
 ## PRs from 22–23 November 2026 (all merged for 0.8.13 on 28 November)
 
-From the 22 November issue review and the slow-phone plan in [to-do](TODO.md#next-build-help-slow-android-phones-without-new-hardware).
+From the 22 November issue review and the slow-phone plan in [to-do](TODO.md#slow-android-phones).
 All CI is green unless noted. Emulator results are in each PR. **No phone has run any of them.**
 
 | PR | What | State |
@@ -82,14 +98,14 @@ needs a Mali phone to measure memory. #127 (Mac two-player) needs a PadMint Mac 
 (restored 28 November after the 0.8.13 tests). Its 19 November save was lost when the emulator was killed without `sync`
 (see #598). Its old empty NAND is in `/data/local/tmp/kp-broken-nand-1123`.
 
-## Outstanding work (18–20 November 2026)
+## November work as of 18–20 November 2026
 
 > **Superseded by the [after-0.8.13 loop](POST-0.8.13-LOOP.md) (28 November).** 0.8.12 and 0.8.13 shipped
 > items 1, 2, 4 (mobile menus; the Mac part is next week) and 8 below. Items 3, 5, 6 and 7 are history kept
 > for reference; anything still open from them is in the new loop or in [to-do](TODO.md).
 
 Ask "what are we left working on?" and this was the list. **Next build:** the slow-phone plan in
-[to-do](TODO.md#next-build-help-slow-android-phones-without-new-hardware).
+[to-do](TODO.md#slow-android-phones).
 
 1. **0.8.12 (build 278) is released and Latest (20 November).** Still unconfirmed on a Snapdragon
    512.762 phone and an iPad with a controller; watch for reports. History of the cut:
@@ -139,7 +155,7 @@ Ask "what are we left working on?" and this was the list. **Next build:** the sl
 ## Older loop notes (October)
 
 > **Superseded for current work.** The [11 November focus pass](MAINTENANCE-BOARD.md#11-november-focus-pass-after-0810)
-> has the current state of every open issue; rows below are an October snapshot
+> records the November issue review; rows below are an October snapshot
 > (for example, #390's flicker was fixed in 0.8.9).
 
 Written 10 October 2026 and updated 15 October. It replaces the
@@ -147,7 +163,7 @@ Written 10 October 2026 and updated 15 October. It replaces the
 file-check and WiiCompiled-sync work shipped in 0.7.11 to 0.7.15 or is merged
 for 0.8.0.
 
-## What we're doing next
+## October plan
 
 **Update 29 October.** The owner requested a complete open-issue pass for the
 next release, expanding the older three-item order below. See the
@@ -280,7 +296,7 @@ did not bring riders back on the S24 Ultra.
 
 ## Phase 1: Android speed (#339)
 
-This is third. The [order above](#what-were-doing-next) finishes the Thor
+This is third. The [order above](#october-plan) finishes the Thor
 correction and the Adreno bone-index attempt first. #470, the Honor Magic 8
 Lite slowdown, is part of this phone check rather than a separate project.
 
@@ -324,7 +340,7 @@ compiles) are goals, not promises.
 
 ## Phase 2: Android graphics and stability
 
-The Thor bars are first in the [order above](#what-were-doing-next). The
+The Thor bars are first in the [order above](#october-plan). The
 character reports are one path: bone index next, and no further matrix-rows
 log from the S24.
 

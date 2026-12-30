@@ -32,7 +32,9 @@ test requests and the evidence decision. The canonical records are:
 
 GitHub issues are reports, not automatically separate engineering projects.
 Reports are grouped only when they share a testable source boundary and a
-useful acceptance gate. The current family map is:
+useful acceptance gate. See the [open reports](MAINTENANCE-BOARD.md#open-issues)
+for current work. The original cases below illustrate how to separate
+failure modes, including cases that have since closed.
 
 | Family | Representative reports | Closure question |
 | --- | --- | --- |
@@ -102,16 +104,10 @@ readiness requires each platform/profile's recorded acceptance sequence.
 
 The objective is fewer affected-user failures and completed candidate handoffs.
 Replies, tests, builds and audit pages are supporting work, not the success metric.
-Use this priority order from `maintenance-priorities.json`:
-
-1. Confirmed/actionable data loss overrides everything.
-2. Finish the corrected iOS 27 startup handoff (#196); classify and resolve
-   actionable Android launch/cup exits. These share urgency, not a root cause.
-   Park already requested missing exit evidence without speculative builds.
-3. Complete supported online play through race/results/repeat/reconnect, starting
-   with the known Android session failure. Keep Apple physical acceptance visible.
-4. Finish the affected-Adreno character experiment and correction.
-5. Deliver the Helio profiler safely and pursue one measured slow-scene cost.
+Use [maintenance-priorities.json](maintenance-priorities.json) with the
+current open issues. The [board](MAINTENANCE-BOARD.md#open-issues) groups
+reports by the evidence still needed. Historical entries can remain for
+reopened issues. Confirmed actionable data loss takes precedence.
 
 Preserve one active objective across cycles until its next gate has a result or
 a specific external owner/action. Only a newly actionable data-loss, startup
