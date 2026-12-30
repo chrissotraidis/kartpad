@@ -1,5 +1,6 @@
 #include <jni.h>
 #include "kartpad/ghost/retro_transfer.h"
+#include "kartpad/retro_rewind/config_text.h"
 
 namespace {
 using kartpad::ghost::Require;
@@ -130,4 +131,14 @@ Java_dev_kartpad_android_KartPadActivity_nativeRetroGhostPending(JNIEnv* env, jo
     TransferStorage storage(Text(env, root));
     if (apply) storage.Apply(); else storage.Cancel();
   } catch (const std::exception& error) { Error(env, error); }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_dev_kartpad_android_KartPadRetroRewindMods_nativeConfigTextMatches(
+    JNIEnv* env, jobject, jstring installed, jstring staged) {
+  try {
+    return kartpad::retro_rewind::IsConfigTextOverride(Text(env, installed), Text(env, staged));
+  } catch (const std::exception&) {
+    return JNI_FALSE;
+  }
 }

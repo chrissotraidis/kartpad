@@ -2758,8 +2758,8 @@ class KartPadActivity : SDLActivity() {
             else "${state.enabledCount} of ${state.mods.size} installed ${if (state.mods.size == 1) "mod" else "mods"} active.",
         ))
         content.addView(settingsLabel(
-            "Supports Retro Rewind asset overrides (characters, karts, HUD/menus, tracks, textures, sounds, and music). " +
-                "Code mods (.pul, .dol, .rel, .gct, or Riivolution <memory> patches) cannot run on Android and are refused. " +
+            "Add characters, karts, menus, tracks, sounds, or music. For track names, use a text-only edit of " +
+                "ConfigRT.pul, ConfigCT.pul, or ConfigBT.pul from the installed pack. Code patches are blocked. " +
                 "Changes apply after restarting Retro Rewind. Existing music and saves are unchanged.",
         ))
         var changed = false

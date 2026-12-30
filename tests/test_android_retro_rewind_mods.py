@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -70,22 +71,37 @@ class AtomicFile(val baseFile: java.io.File) {
                 "-jvm-target", "17", "-classpath", runtime_cp,
                 "-d", str(work / "tests.jar"),
                 str(SOURCE / "KartPadRetroRewindMods.kt"),
+                str(SOURCE / "RetroRewindRelease.java"),
                 str(ROOT / "tests/android_retro_mods/RetroRewindModsTests.kt"),
                 *map(str, work.glob("*.kt")),
             ], capture_output=True, text=True)
             self.assertEqual(compile_result.returncode, 0, compile_result.stdout + compile_result.stderr)
 
+            # Run the actual native validator through Kotlin, using only synthetic catalogs.
+            cxx = os.environ.get("CXX", shutil.which("clang++") or shutil.which("g++"))
+            native_args = []
+            if cxx and (jdk / "include/jni.h").is_file() and sys.platform in ("darwin", "linux"):
+                flags = [cxx, "-std=c++20", "-I", str(ROOT / "runtime/include")]
+                helper = work / "config-test"
+                subprocess.run(flags + [str(ROOT / "runtime/tests/retro_config_text_tests.cpp"),
+                                        "-o", str(helper)], check=True)
+                subprocess.run([str(helper), str(work)], check=True)
+                library = work / "libconfig.so"
+                subprocess.run(flags + ["-shared", "-fPIC", "-I", str(jdk / "include"),
+                                        "-I", str(jdk / "include" / sys.platform),
+                                        str(ROOT / "android/app/src/main/cpp/kartpad_retro_ghost_jni.cpp"),
+                                        "-o", str(library)], check=True)
+                native_args = [str(library)]
             xml_out = work / "generated-kartpad-mods.xml"
             run_result = subprocess.run([
                 java, "-cp", os.pathsep.join([str(work / "tests.jar"), runtime_cp]),
                 "dev.kartpad.android.RetroRewindModsTestsKt",
-                str(work / "fixtures"), str(xml_out),
+                str(work / "fixtures"), str(xml_out), *native_args,
             ], capture_output=True, text=True)
             self.assertEqual(run_result.returncode, 0, run_result.stdout + run_result.stderr)
             self.assertTrue(xml_out.is_file())
 
             # Verify the generated XML against the real C++ RiivolutionContract parser.
-            cxx = os.environ.get("CXX", shutil.which("clang++") or shutil.which("g++"))
             if cxx and RIIVOLUTION_HEADER.is_file():
                 probe_cpp = work / "riivo_probe.cpp"
                 probe_cpp.write_text(r'''

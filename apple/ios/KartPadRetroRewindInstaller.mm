@@ -7,6 +7,7 @@
 #include <atomic>
 #include "kartpad/retro_rewind/archive_path.h"
 #include "kartpad/retro_rewind/archive_scan.h"
+#include "kartpad/retro_rewind/config_text.h"
 #include "kartpad_retro_rewind_release.h"
 #include "mz.h"
 #include "mz_strm.h"
@@ -2483,6 +2484,17 @@ static constexpr uint64_t kKartPadMaxModFileBytes = 256ULL * 1024ULL * 1024ULL;
 static constexpr uint64_t kKartPadMaxModTotalBytes = 2ULL * 1024ULL * 1024ULL * 1024ULL;
 static constexpr NSUInteger kKartPadMaxXmlScanBytes = 512 * 1024;
 
+static NSString *KartPadModConfigName(NSString *name) {
+  for (NSString *config in @[@"ConfigRT.pul", @"ConfigCT.pul", @"ConfigBT.pul"]) {
+    if ([config caseInsensitiveCompare:name] == NSOrderedSame) return config;
+  }
+  return nil;
+}
+
+static uint64_t KartPadModFileLimit(NSString *name) {
+  return KartPadModConfigName(name) ? kartpad::retro_rewind::MaxConfigTextBytes : kKartPadMaxModFileBytes;
+}
+
 static NSSet<NSString *> *KartPadModCodeExtensions() {
   return [NSSet setWithArray:@[@"pul", @"dol", @"rel", @"gct"]];
 }
@@ -2537,7 +2549,7 @@ static NSSet<NSString *> *KartPadModWrapperDirs() {
 }
 
 static NSString *const kKartPadCodeModUnsupportedMessage =
-    @"This mod contains executable code patches (.pul, .dol, .rel, .gct, or Riivolution <memory> patches). "
+    @"This mod contains executable code patches (Code.pul, Loader.pul, .dol, .rel, .gct, or Riivolution <memory> patches). "
     @"KartPad runs ahead-of-time translated code and supports asset override mods only "
     @"(characters, vehicles, HUD/menus, tracks, sounds, and music).";
 
@@ -2653,6 +2665,12 @@ static BOOL KartPadClassifyModEntry(NSArray<NSString *> *rawParts,
   NSSet<NSString *> *wrappers = KartPadModWrapperDirs();
   while (parts.count > 1 && [wrappers containsObject:parts.firstObject.lowercaseString]) {
     [parts removeObjectAtIndex:0];
+  }
+  NSString *config = KartPadModConfigName(parts.lastObject);
+  if (config) {
+    *outBucket = @"disc";
+    *outRelParts = @[@"Binaries", config];
+    return YES;
   }
   if (!KartPadIsSupportedModAssetFilename(parts.lastObject)) return NO;
 
@@ -2932,6 +2950,8 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
     BOOL isDir = NO;
     if (![fm fileExistsAtPath:packDir isDirectory:&isDir] || !isDir) continue;
     BOOL modEnabled = [item[@"enabled"] isKindOfClass:NSNumber.class] ? [item[@"enabled"] boolValue] : YES;
+    NSString *version = [item[@"configVersion"] isKindOfClass:NSString.class] ? item[@"configVersion"] : @"";
+    if (version.length && ![version isEqualToString:self.requiredPackVersion]) modEnabled = NO;
     BOOL hasDisc = [item[@"hasDisc"] boolValue];
     BOOL hasByName = [item[@"hasByName"] boolValue];
     if (modEnabled && (hasDisc || hasByName)) enabledCount += 1;
@@ -2939,6 +2959,7 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
       @"id" : modId,
       @"name" : ([item[@"name"] isKindOfClass:NSString.class] && [item[@"name"] length] > 0) ? item[@"name"] : modId,
       @"enabled" : @(modEnabled),
+      @"configVersion" : version,
       @"files" : @([item[@"files"] unsignedIntegerValue]),
       @"bytes" : @([item[@"bytes"] unsignedLongLongValue]),
       @"hasDisc" : @(hasDisc),
@@ -2988,6 +3009,10 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
     BOOL found = NO;
     for (NSDictionary *mod in state[@"mods"]) {
       if ([mod[@"id"] isEqualToString:modId]) {
+        if (enabled && [mod[@"configVersion"] length] &&
+            ![mod[@"configVersion"] isEqualToString:self.requiredPackVersion]) {
+          return KartPadRetroRewindFail(error, 64, @"Import a text mod made for this version of Retro Rewind.");
+        }
         NSMutableDictionary *copy = [mod mutableCopy];
         copy[@"enabled"] = @(enabled);
         [mods addObject:copy];
@@ -3078,10 +3103,19 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
     __block BOOL hasDisc = NO;
     __block BOOL hasByName = NO;
     NSSet<NSString *> *codeExts = KartPadModCodeExtensions();
+    NSMutableSet<NSString *> *configs = [NSMutableSet set];
     NSString *stagingPrefix = KartPadLexicalPrefix(stagingDir);
 
     NSString *(^resolveDestPath)(NSString *, NSArray<NSString *> *, NSError **) =
         ^NSString *(NSString *bucket, NSArray<NSString *> *relParts, NSError **pathErr) {
+      NSString *config = KartPadModConfigName(relParts.lastObject);
+      if (config) {
+        if ([configs containsObject:config]) {
+          KartPadRetroRewindFail(pathErr, 64, @"The mod contains a duplicate Retro Rewind config.");
+          return nil;
+        }
+        [configs addObject:config];
+      }
       NSString *dest = [stagingDir stringByAppendingPathComponent:bucket];
       for (NSString *part in relParts) {
         if (KartPadStringHasNul(part) || [part containsString:@"/"] || [part containsString:@"\\"] ||
@@ -3127,7 +3161,7 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
                   skippedFiles += 1;
                 } else {
                   NSString *ext = relative.pathExtension.lowercaseString;
-                  if ([codeExts containsObject:ext]) {
+                  if ([codeExts containsObject:ext] && !KartPadModConfigName(rawParts.lastObject)) {
                     loopError = KartPadRetroRewindError(64, kKartPadCodeModUnsupportedMessage);
                     abortLoop = YES;
                   } else if ([ext isEqualToString:@"xml"]) {
@@ -3154,7 +3188,10 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
                       [sourceURL getResourceValue:&sizeNum forKey:NSURLFileSizeKey error:nil];
                       uint64_t fsize = sizeNum != nil ? sizeNum.unsignedLongLongValue : [attrs fileSize];
                       BOOL isSilent = [rawParts.lastObject.lowercaseString hasSuffix:@".silent"];
-                      if ((!isSilent && fsize == 0) || fsize > kKartPadMaxModFileBytes) {
+                      if (KartPadModConfigName(relParts.lastObject) && (fsize == 0 || fsize > kartpad::retro_rewind::MaxConfigTextBytes)) {
+                        loopError = KartPadRetroRewindError(64, @"A Retro Rewind config must be nonempty and at most 1 MB.");
+                        abortLoop = YES;
+                      } else if ((!isSilent && fsize == 0) || fsize > kKartPadMaxModFileBytes) {
                         skippedFiles += 1;
                       } else if (importedFiles >= kKartPadMaxModFiles ||
                                  importedBytes > kKartPadMaxModTotalBytes - fsize) {
@@ -3171,7 +3208,7 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
                           BOOL limitExceeded = NO;
                           NSError *streamErr = nil;
                           if (!KartPadStreamFileToPath(
-                                  sourcePath, dest, kKartPadMaxModFileBytes,
+                                  sourcePath, dest, KartPadModFileLimit(relParts.lastObject),
                                   kKartPadMaxModTotalBytes - importedBytes,
                                   &writtenBytes, &limitExceeded, &streamErr)) {
                             loopError = limitExceeded
@@ -3244,7 +3281,7 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
               componentsSeparatedByString:@"/"];
           if (parts.count > kKartPadMaxArchiveDepth) { skippedFiles += 1; continue; }
           NSString *ext = parts.lastObject.pathExtension.lowercaseString;
-          if ([codeExts containsObject:ext]) {
+          if ([codeExts containsObject:ext] && !KartPadModConfigName(parts.lastObject)) {
             abortCode = YES;
             break;
           }
@@ -3273,6 +3310,10 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
           NSString *leafLower = parts.lastObject.lowercaseString ?: @"";
           BOOL isSilentMarker = [leafLower hasSuffix:@".silent"];
           const uint64_t declaredSize = (uint64_t)info->uncompressed_size;
+          if (KartPadModConfigName(relParts.lastObject) && (declaredSize == 0 || declaredSize > kartpad::retro_rewind::MaxConfigTextBytes)) {
+            KartPadRetroRewindFail(&innerErr, 64, @"A Retro Rewind config must be nonempty and at most 1 MB.");
+            break;
+          }
           if ((!isSilentMarker && declaredSize == 0) || declaredSize > kKartPadMaxModFileBytes) {
             skippedFiles += 1;
             continue;
@@ -3293,7 +3334,7 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
           NSError *streamErr = nil;
           if (!KartPadStreamZipEntryToFile(
                   reader, info->uncompressed_size, dest,
-                  kKartPadMaxModFileBytes, kKartPadMaxModTotalBytes - importedBytes,
+                  KartPadModFileLimit(relParts.lastObject), kKartPadMaxModTotalBytes - importedBytes,
                   &writtenBytes, &limitExceeded, &streamErr)) {
             if (limitExceeded) {
               KartPadRetroRewindFail(&innerErr, 63, @"This mod exceeds KartPad's size or file-count limit.");
@@ -3336,7 +3377,7 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
         return nil;
       }
       NSString *ext = url.pathExtension.lowercaseString;
-      if ([codeExts containsObject:ext]) {
+      if ([codeExts containsObject:ext] && !KartPadModConfigName(url.lastPathComponent)) {
         [fm removeItemAtPath:stagingDir error:nil];
         KartPadRetroRewindFail(error, 64, kKartPadCodeModUnsupportedMessage);
         return nil;
@@ -3354,7 +3395,7 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
                 : @"Choose a mod folder, .zip archive, or Wii asset override file (.szs, .brres, .brstm, etc.).");
         return nil;
       }
-      if (sizeNum == nil || fileSize > kKartPadMaxModFileBytes) {
+      if (sizeNum == nil || fileSize > KartPadModFileLimit(url.lastPathComponent)) {
         [fm removeItemAtPath:stagingDir error:nil];
         KartPadRetroRewindFail(error, 63, @"This mod exceeds KartPad's size or file-count limit.");
         return nil;
@@ -3378,7 +3419,7 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
       BOOL limitExceeded = NO;
       NSError *streamErr = nil;
       if (!KartPadStreamFileToPath(
-              url.path, dest, kKartPadMaxModFileBytes,
+              url.path, dest, KartPadModFileLimit(url.lastPathComponent),
               kKartPadMaxModTotalBytes - importedBytes,
               &writtenBytes, &limitExceeded, &streamErr)) {
         [fm removeItemAtPath:stagingDir error:nil];
@@ -3400,6 +3441,19 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
       importedBytes += writtenBytes;
       if ([bucket isEqualToString:@"disc"]) hasDisc = YES;
       else hasByName = YES;
+    }
+
+    for (NSString *name in configs) {
+      NSString *relative = [@"Binaries" stringByAppendingPathComponent:name];
+      NSString *base = [self.installedRootPath stringByAppendingPathComponent:relative];
+      NSString *edit = [[stagingDir stringByAppendingPathComponent:@"disc"] stringByAppendingPathComponent:relative];
+      if (![self.installedVersion isEqualToString:self.requiredVersion] ||
+          !kartpad::retro_rewind::IsConfigTextOverride(base.fileSystemRepresentation, edit.fileSystemRepresentation)) {
+        [fm removeItemAtPath:stagingDir error:nil];
+        KartPadRetroRewindFail(error, 64, [NSString stringWithFormat:
+            @"Install the matching Retro Rewind pack and choose a text-only edit of its %@.", name]);
+        return nil;
+      }
     }
 
     if (importedFiles == 0) {
@@ -3427,6 +3481,7 @@ static void KartPadPruneStaleModDirsLocked(NSSet<NSString *> *activeIds) {
         @"id" : modId,
         @"name" : modName,
         @"enabled" : @YES,
+        @"configVersion" : configs.count ? self.requiredPackVersion : @"",
         @"files" : @(importedFiles),
         @"bytes" : @(importedBytes),
         @"hasDisc" : @(hasDisc),

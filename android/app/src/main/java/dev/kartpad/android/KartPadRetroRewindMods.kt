@@ -25,7 +25,7 @@ import org.json.JSONObject
  * Retro Rewind asset-override mods / patches (#617).
  *
  * KartPad runs ahead-of-time translated code, so executable code patches
- * (.pul, .dol, .rel, .gct, or Riivolution <memory> patches) cannot be applied
+ * (Code.pul, Loader.pul, .dol, .rel, .gct, or Riivolution <memory> patches) cannot be applied
  * at runtime and are rejected with an honest message. Asset overrides
  * (characters, karts, HUD/menus, courses, textures, sounds, and music) are
  * stored in app-private `KartPad/RetroRewindMods/` and mounted at highest
@@ -48,6 +48,10 @@ internal object KartPadRetroRewindMods {
     private const val MAX_FILE_BYTES = 256L shl 20
     private const val MAX_MOD_BYTES = 2L shl 30
     private const val MAX_XML_SCAN_BYTES = 512 * 1024
+
+    private val CONFIG_NAMES = listOf("ConfigRT.pul", "ConfigCT.pul", "ConfigBT.pul")
+    private fun configName(name: String) = CONFIG_NAMES.firstOrNull { it.equals(name, ignoreCase = true) }
+    private external fun nativeConfigTextMatches(installed: String, staged: String): Boolean
 
     private val CODE_PATCH_EXTENSIONS = setOf(".pul", ".dol", ".rel", ".gct")
     private val ASSET_EXTENSIONS = setOf(
@@ -80,7 +84,7 @@ internal object KartPadRetroRewindMods {
     private val MEMORY_PATCH_TAG = Regex("<\\s*memory(?:[\\s/>]|$)", RegexOption.IGNORE_CASE)
 
     private const val CODE_MOD_UNSUPPORTED =
-        "This mod contains executable code patches (.pul, .dol, .rel, .gct, or Riivolution <memory> patches). " +
+        "This mod contains executable code patches (Code.pul, Loader.pul, .dol, .rel, .gct, or Riivolution <memory> patches). " +
             "KartPad runs ahead-of-time translated code and supports asset override mods only " +
             "(characters, vehicles, HUD/menus, tracks, sounds, and music)."
 
@@ -92,6 +96,7 @@ internal object KartPadRetroRewindMods {
         val bytes: Long,
         val hasDisc: Boolean,
         val hasByName: Boolean,
+        val configVersion: String = "",
     )
 
     data class State(
@@ -129,10 +134,13 @@ internal object KartPadRetroRewindMods {
                 val id = item.optString("id", "").takeIf { isValidModId(it) } ?: continue
                 val packDir = File(packsDir(filesDir), id)
                 if (!Files.isDirectory(packDir.toPath(), LinkOption.NOFOLLOW_LINKS)) continue
+                val version = item.optString("configVersion", "")
                 mods += ModEntry(
                     id = id,
                     name = item.optString("name", id).ifBlank { id },
-                    enabled = item.optBoolean("enabled", true),
+                    enabled = item.optBoolean("enabled", true) &&
+                        (version.isEmpty() || version == RetroRewindRelease.PACK_VERSION),
+                    configVersion = version,
                     files = item.optInt("files", 0).coerceAtLeast(0),
                     bytes = item.optLong("bytes", 0L).coerceAtLeast(0L),
                     hasDisc = item.optBoolean("hasDisc", File(packDir, "disc").isDirectory),
@@ -229,6 +237,12 @@ internal object KartPadRetroRewindMods {
     fun setModEnabled(filesDir: File, modId: String, enabled: Boolean): State =
         requireNotNull(withModLock(filesDir, blocking = true) {
             val current = loadState(filesDir)
+            if (enabled) {
+                val version = current.mods.find { it.id == modId }?.configVersion.orEmpty()
+                require(version.isEmpty() || version == RetroRewindRelease.PACK_VERSION) {
+                    "Import a text mod made for this version of Retro Rewind."
+                }
+            }
             val updated = current.copy(
                 mods = current.mods.map { if (it.id == modId) it.copy(enabled = enabled) else it },
             )
@@ -316,11 +330,11 @@ internal object KartPadRetroRewindMods {
         progress: (String) -> Unit = {},
     ): ImportResult {
         val lower = displayName.lowercase(Locale.ROOT)
-        if (CODE_PATCH_EXTENSIONS.any { lower.endsWith(it) }) {
+        if (isCodePatchFile(baseName(displayName))) {
             throw IllegalArgumentException(CODE_MOD_UNSUPPORTED)
         }
         val isZip = lower.endsWith(".zip")
-        val isAsset = isSupportedAssetFile(lower)
+        val isAsset = isSupportedAssetFile(baseName(displayName))
         if (!isZip && !isAsset) {
             throw IllegalArgumentException(
                 "Choose a mod .zip archive or a supported Mario Kart Wii asset file (.szs, .brstm, .bmg, .breff, etc.).",
@@ -360,13 +374,13 @@ internal object KartPadRetroRewindMods {
 
     internal fun isSupportedAssetFile(filename: String): Boolean {
         val lower = filename.lowercase(Locale.ROOT)
-        if (ASSET_EXTENSIONS.any { lower.endsWith(it) }) return true
+        if (configName(filename) != null || ASSET_EXTENSIONS.any { lower.endsWith(it) }) return true
         return VOICE_OVERRIDE_PATTERN.matches(lower)
     }
 
     internal fun isCodePatchFile(filename: String): Boolean {
         val lower = filename.lowercase(Locale.ROOT)
-        return CODE_PATCH_EXTENSIONS.any { lower.endsWith(it) }
+        return configName(filename) == null && CODE_PATCH_EXTENSIONS.any { lower.endsWith(it) }
     }
 
     internal fun xmlContainsMemoryPatch(xmlContent: String): Boolean =
@@ -379,6 +393,9 @@ internal object KartPadRetroRewindMods {
         }
         if (rawParts.any { it.equals("__MACOSX", ignoreCase = true) || it.startsWith("._") }) {
             return null
+        }
+        configName(rawParts.last())?.let {
+            return ClassifiedPath(TargetBucket.DISC, listOf("Binaries", it))
         }
         val discStart = rawParts.indexOfFirst { it.lowercase(Locale.ROOT) in DISC_TOP_LEVEL_DIRS }
         if (discStart >= 0 && discStart < rawParts.size - 1) {
@@ -617,7 +634,8 @@ internal object KartPadRetroRewindMods {
                                 .put("files", mod.files)
                                 .put("bytes", mod.bytes)
                                 .put("hasDisc", mod.hasDisc)
-                                .put("hasByName", mod.hasByName),
+                                .put("hasByName", mod.hasByName)
+                                .put("configVersion", mod.configVersion),
                         )
                     }
                 },
@@ -822,6 +840,8 @@ internal object KartPadRetroRewindMods {
         target.parentFile?.let { parent ->
             check(parent.isDirectory || parent.mkdirs()) { "A mod staging folder could not be created." }
         }
+        val config = configName(target.name)
+        if (config != null) require(!target.exists()) { "Duplicate $config in this mod." }
         var fileBytes = 0L
         FileOutputStream(target).use { out ->
             val buffer = ByteArray(64 * 1024)
@@ -830,6 +850,7 @@ internal object KartPadRetroRewindMods {
                 if (read < 0) break
                 fileBytes += read
                 state.decompressedBytes += read
+                require(config == null || fileBytes <= 1024 * 1024) { "$config exceeds the 1 MB config limit." }
                 require(fileBytes <= MAX_FILE_BYTES) {
                     "A file in this mod exceeds KartPad's 256 MB per-file limit."
                 }
@@ -838,6 +859,17 @@ internal object KartPadRetroRewindMods {
                 }
                 out.write(buffer, 0, read)
             }
+        }
+        if (config != null) {
+            val pack = File(staging.parentFile, "RetroRewind/${RetroRewindRelease.ROOT}")
+            val version = File(pack, "version.txt")
+            require(version.isFile && version.readText().trim() == RetroRewindRelease.PACK_VERSION) {
+                "Install the matching Retro Rewind pack before importing $config."
+            }
+            require(nativeConfigTextMatches(File(pack, "Binaries/$config").path, target.path)) {
+                "$config must be a text-only edit of the installed Retro Rewind config."
+            }
+            state.configVersion = RetroRewindRelease.PACK_VERSION
         }
         state.files += 1
         state.bytes += fileBytes
@@ -876,6 +908,7 @@ internal object KartPadRetroRewindMods {
             bytes = state.bytes,
             hasDisc = state.hasDisc,
             hasByName = state.hasByName,
+            configVersion = state.configVersion,
         )
         val current = loadState(filesDir)
         val updated = current.copy(
@@ -899,6 +932,7 @@ internal object KartPadRetroRewindMods {
         var decompressedBytes: Long = 0L,
         var hasDisc: Boolean = false,
         var hasByName: Boolean = false,
+        var configVersion: String = "",
     )
 
     private data class TreeNode(val id: String, val name: String, val mime: String) {

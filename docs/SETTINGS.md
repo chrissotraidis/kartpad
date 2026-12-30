@@ -62,7 +62,19 @@ Retro Rewind soundtrack packs work from 0.8.4. Each track is a `.brstm` file nam
 
 **Game Data & Saves → Retro Rewind Mods…** (Android, iPhone, and iPad) imports Retro Rewind asset-override mods (characters, karts, HUD/menus, tracks, textures, sounds, voice packs including `.silent` and suffixed `.brwsd.*`/`.brbnk.*` files, and music from folders or `.zip` packs such as `My Stuff`, `Character/`, `Patches/`, or `CT-MKWii/Mods` overrides, including Retro Rewind custom character slots in `byname/`) into KartPad's app-private `KartPad/RetroRewindMods/` folder. You can enable or disable all mods or individual packs, and remove individual mods or all mods without affecting existing Retro Rewind music (`RetroRewind6/MyStuff`), game data, or saves. Changes apply on the next Retro Rewind launch; Original Mario Kart Wii never loads these overlays. On Mac, open `RetroRewindMods/` from **KartPad → Settings… → Game & Data → Open Retro Rewind Mods Folder**.
 
-Because KartPad runs ahead-of-time translated code, executable code patches (`.pul`, `.dol`, `.rel`, `.gct`, or Riivolution XML `<memory>` patches) cannot be loaded at runtime and are refused during import with an explanation. [#617](https://github.com/chrissotraidis/kartpad/issues/617)
+**Track names on Android, iPhone and iPad.** Install the matching Retro Rewind
+pack first. Edit the message text in a copy of its `ConfigRT.pul`, `ConfigCT.pul`
+or `ConfigBT.pul`. Choose **Add Mod ZIP or Asset Files…** for a single file or
+ZIP, or **Add Mod Folder…** for a folder. Keep the original filenames. Restart
+Retro Rewind to see the changes. Remove or disable the mod to restore the
+original names. After a pack update, import a new edit based on that pack.
+
+KartPad checks the message layout, formatting commands, track slots, CRCs and
+file list. A pack with changed course tables or executable patches is refused.
+Do not include the full Retro Rewind distribution in a text mod.
+[#643](https://github.com/chrissotraidis/kartpad/issues/643)
+
+Because KartPad runs ahead-of-time translated code, executable code patches (`Code.pul`, `Loader.pul`, `.dol`, `.rel`, `.gct`, or Riivolution XML `<memory>` patches) cannot be loaded at runtime and are refused during import with an explanation. [#617](https://github.com/chrissotraidis/kartpad/issues/617)
 
 ## Controls and display
 

@@ -3,7 +3,7 @@
 **Android speed:** the [DriftDroid parity loop](DRIFTDROID-PARITY-LOOP.md) (from 23 November) decides what
 performance work comes next.
 
-**Now** — [0.8.17 (build 283)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.17) from `96af8ce0` ([#645](https://github.com/chrissotraidis/kartpad/pull/645)) is **Latest** (published 28 December at Chris's request, with all 6 public files downloaded anonymously and matching `SHA256SUMS`, plus post-publish PadMint checks for `ios`, `macos`, and `android`): pins and translates the updated 27 December signed Retro-WFC payload (`30,720` bytes, `d4fdce2d…`, adding `wwfc_lt` login tickets to QR2 heartbeats so Room Browser VR/BR reporting, leaderboard updates and fresh PadMint builds work again; `#642` closed) and extends the daily watcher to catch payload-only drift. Retro Rewind stays on `6.14.3` and all four runtimes are unchanged from `0.8.16`. See [v0.8.17 notes](releases/v0.8.17.md) and [maintenance board](MAINTENANCE-BOARD.md). Next queued feature/triage items: `#643` (allow validated data-only `ConfigRT.pul`/`ConfigCT.pul`/`ConfigBT.pul` overrides in Retro Rewind Mods + optional manual official `RetroRewind.zip` import) and `#644`/`#100` (iPadOS 27 Windowed Apps external-display controller focus via `UISceneAccessory.externalNonInteractive`), while continuing to watch field reports on Razr Ultra 2025 (`#637`), Retroid Pocket 5 (`#638`), USB-C controller audio, 120 Hz screens, Turnip on Snapdragon, and online disconnects.
+**Now** — [0.8.17 (build 283)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.17) from `96af8ce0` ([#645](https://github.com/chrissotraidis/kartpad/pull/645)) is **Latest** (published 28 December at Chris's request, with all 6 public files downloaded anonymously and matching `SHA256SUMS`, plus post-publish PadMint checks for `ios`, `macos`, and `android`): pins and translates the updated 27 December signed Retro-WFC payload (`30,720` bytes, `d4fdce2d…`, adding `wwfc_lt` login tickets to QR2 heartbeats so Room Browser VR/BR reporting, leaderboard updates and fresh PadMint builds work again; `#642` closed) and extends the daily watcher to catch payload-only drift. Retro Rewind stays on `6.14.3` and all four runtimes are unchanged from `0.8.16`. See [v0.8.17 notes](releases/v0.8.17.md) and [maintenance board](MAINTENANCE-BOARD.md). Next queued feature/triage items: `#643` (test the text overrides below in game and assess manual import of the official `RetroRewind.zip`) and `#644`/`#100` (iPadOS 27 Windowed Apps external-display controller focus via `UISceneAccessory.externalNonInteractive`), while continuing to watch field reports on Razr Ultra 2025 (`#637`), Retroid Pocket 5 (`#638`), USB-C controller audio, 120 Hz screens, Turnip on Snapdragon, and online disconnects.
 
 **Queued for the next release (30 December).** The iOS chooser keeps KartPad
 on one line and groups its header controls when space is tight. Checked the
@@ -14,6 +14,23 @@ the chooser after a cached-update relaunch. All 465 tests passed across the
 full run and a rerun of the three Android tests that needed the JSON jar.
 For the final build, check the paused chooser and repeat the launch checks
 at default and accessibility text sizes with an update already cached.
+
+**Retro Rewind text mods (30 December, [#643](https://github.com/chrissotraidis/kartpad/issues/643)).**
+The Android and iPhone/iPad importers now accept text-only edits of the installed
+pack's RT, CT and BT configs. Track tables, CRCs, message IDs, formatting commands
+and file lists must match. Config mods are disabled after a pack version change.
+See [Retro Rewind mods](SETTINGS.md#retro-rewind-mods).
+
+All 465 tests passed. Android Kotlin and ARM64 JNI compiled. The iOS simulator
+runtime linked with the updated installer and menu. A native Apple import of a
+compressed ZIP with edits to all three 6.14.3 configs produced the expected
+`/Binaries` mappings in the runtime parser. A changed track CRC rejected the
+next ZIP and preserved the previous mappings.
+
+Before release, import an edited track name through the picker on each mobile
+platform, restart Retro Rewind, check the name in course selection, disable the
+mod and restart to confirm the original name returns. Manual installation of
+the official full pack and changes to course tables remain outside this change.
 
 **Next week:** make the Mac menus match Android, iPhone and iPad ([to-do](TODO.md#next-week-mac-menus-match-android-iphone-and-ipad)). 0.8.13 left the Mac unchanged.
 

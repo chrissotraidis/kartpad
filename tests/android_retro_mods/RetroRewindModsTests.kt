@@ -148,6 +148,45 @@ fun main(args: Array<String>) {
     check(KartPadRetroRewindMods.loadState(root).mods.isEmpty())
     check(!KartPadRetroRewindMods.overlayRoot(root).exists())
 
+    if (args.size == 3) {
+        System.load(args[2])
+        val original = File(root.parentFile, "original.pul").readBytes()
+        val edited = File(root.parentFile, "edited.pul").readBytes()
+        val pack = File(root, "KartPad/RetroRewind/${RetroRewindRelease.ROOT}")
+        val binaries = File(pack, "Binaries").apply { mkdirs() }
+        File(pack, "version.txt").writeText(RetroRewindRelease.PACK_VERSION)
+        fun add(name: String, data: ByteArray) =
+            KartPadRetroRewindMods.importFileStream(root, name, data.inputStream()).mod
+        for (name in listOf("ConfigRT.pul", "ConfigCT.pul", "ConfigBT.pul")) {
+            val installed = File(binaries, name).apply { writeBytes(original) }
+            val mod = if (name == "ConfigRT.pul") add(name, edited)
+                      else add("names.zip", zipBytes(listOf("wrapper/Binaries/${name.lowercase()}" to edited)))
+            check(mod.hasDisc && !mod.hasByName)
+            val staged = File(KartPadRetroRewindMods.packsDir(root), "${mod.id}/disc/Binaries/$name")
+            check(staged.readBytes().contentEquals(edited))
+            check(installed.readBytes().contentEquals(original))
+        }
+        val manifest = KartPadRetroRewindMods.manifestFile(root)
+        val before = manifest.readText()
+        val entry = "Binaries/ConfigRT.pul"
+        val failures = listOf(
+            "Code.pul" to edited, "Loader.pul" to edited, "Other.pul" to edited,
+            "ConfigRT.pul" to byteArrayOf(1), "ConfigRT.pul" to ByteArray(1024 * 1024 + 1),
+            "mixed.zip" to zipBytes(listOf("Race/a.szs" to edited, entry to byteArrayOf(1))),
+            "duplicate.zip" to zipBytes(listOf(entry to edited, "ConfigRT.pul" to original)),
+        )
+        for ((name, bytes) in failures) {
+            check(runCatching { add(name, bytes) }.exceptionOrNull() is IllegalArgumentException)
+            check(manifest.readText() == before)
+        }
+        manifest.writeText(before.replace(RetroRewindRelease.PACK_VERSION, "old-pack"))
+        val stale = KartPadRetroRewindMods.loadState(root)
+        check(stale.mods.size == 3 && stale.enabledCount == 0)
+        check(runCatching { KartPadRetroRewindMods.setModEnabled(root, stale.mods.first().id, true) }.isFailure)
+        KartPadRetroRewindMods.syncForLaunch(root, "retro_rewind")
+        check("RetroRewindMods" !in configFile.readText())
+    }
+
     // Existing Retro Rewind music & saves untouched.
     check(musicSentinel.readBytes().size == 8)
     check(saveSentinel.readText() == "retro-save-sentinel")

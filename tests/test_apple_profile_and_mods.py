@@ -150,6 +150,8 @@ static inline int32_t mz_zip_reader_entry_save_file(void *h, const char *p) { (v
 
         harness = r'''
 #import "KartPadRetroRewindInstaller.h"
+#include "retro_catalog_fixture.h"
+#include <algorithm>
 #include <cassert>
 #include <cstdint>
 #include <cstdlib>
@@ -358,6 +360,45 @@ int main(int argc, char **argv) {
     assert([[KartPadRetroRewindInstaller retroRewindModsMenuDetail] isEqualToString:@"On · 0 of 1 mod"]);
     assert([KartPadRetroRewindInstaller removeAllRetroRewindMods:&error] == 1);
     assert([[KartPadRetroRewindInstaller retroRewindModsMenuDetail] isEqualToString:@"Off"]);
+
+    // A track name edit is mounted at the exact disc path and never replaces the installed file.
+    auto bytes = retro_fixture::Fixtures().first;
+    NSData *original = [NSData dataWithBytes:bytes.data() length:bytes.size()];
+    NSString *configPath = @"RetroRewind/RetroRewind6/Binaries/ConfigRT.pul";
+    WriteFile(devB, configPath, original);
+    WriteFile(devB, @"RetroRewind/RetroRewind6/version.txt", [@"6.13.5" dataUsingEncoding:NSUTF8StringEncoding]);
+    const retro_fixture::Bytes label{0,'R',0,'e',0,'t',0,'r',0,'o'};
+    auto name = std::search(bytes.begin(), bytes.end(), label.begin(), label.end());
+    assert(name != bytes.end());
+    name[1] = 'M';
+    NSData *edit = [NSData dataWithBytes:bytes.data() length:bytes.size()];
+    NSString *names = [base stringByAppendingPathComponent:@"Names"];
+    WriteFile(names, @"Binaries/configRT.pul", edit);
+    error = nil;
+    NSDictionary *namesMod = [KartPadRetroRewindInstaller importRetroRewindModFromURL:[NSURL fileURLWithPath:names] error:&error];
+    assert(namesMod && !error);
+    NSString *stagedConfig = [[KartPadRetroRewindInstaller retroRewindModsRootPath] stringByAppendingPathComponent:
+        [NSString stringWithFormat:@"packs/%@/disc/Binaries/ConfigRT.pul", namesMod[@"mod"][@"id"]]];
+    assert([[NSData dataWithContentsOfFile:stagedConfig] isEqualToData:edit]);
+    assert([[NSData dataWithContentsOfFile:[devB stringByAppendingPathComponent:configPath]] isEqualToData:original]);
+    NSData *previousXml = [NSData dataWithContentsOfFile:xmlPath];
+    WriteFile(names, @"Race/valid.szs", edit);
+    for (NSString *bad in @[@"ConfigRT.pul", @"ConfigCT.pul", @"Loader.pul", @"Other.pul"]) {
+      NSString *path = [names stringByAppendingPathComponent:bad];
+      WriteFile(names, bad, [@"bad" dataUsingEncoding:NSUTF8StringEncoding]);
+      error = nil;
+      assert(![KartPadRetroRewindInstaller importRetroRewindModFromURL:[NSURL fileURLWithPath:path] error:&error]);
+      assert(error);
+      assert(![KartPadRetroRewindInstaller importRetroRewindModFromURL:[NSURL fileURLWithPath:names] error:&error]);
+      assert([[NSData dataWithContentsOfFile:xmlPath] isEqualToData:previousXml]);
+      assert([NSFileManager.defaultManager removeItemAtPath:path error:nil]);
+    }
+    NSString *manifest = [[KartPadRetroRewindInstaller retroRewindModsRootPath] stringByAppendingPathComponent:@"mods.json"];
+    NSString *json = [NSString stringWithContentsOfFile:manifest encoding:NSUTF8StringEncoding error:nil];
+    assert([[json stringByReplacingOccurrencesOfString:@"6.13.5" withString:@"old-pack"]
+        writeToFile:manifest atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    assert([[KartPadRetroRewindInstaller retroRewindModsState][@"enabledCount"] integerValue] == 0);
+    assert(![KartPadRetroRewindInstaller setRetroRewindModId:namesMod[@"mod"][@"id"] enabled:YES error:&error]);
   }
   return 0;
 }
@@ -408,12 +449,13 @@ int main(int argc, char **argv) {
             test_mm.write_text(harness)
             exe = temp_path / "test_profile_mods"
             subprocess.run([
-                "xcrun", "clang++", "-std=c++17", "-fobjc-arc", "-Wall", "-Wextra",
+                "xcrun", "clang++", "-std=c++20", "-fobjc-arc", "-Wall", "-Wextra",
                 "-DKARTPAD_TEST_SUPPORT_ROOT_ENV=1",
                 "-framework", "Foundation",
                 "-I", str(stub_inc),
                 "-I", str(ROOT / "apple/ios"),
                 "-I", str(ROOT / "runtime/include"),
+                "-I", str(ROOT / "runtime/tests"),
                 str(ROOT / "apple/ios/KartPadRetroRewindInstaller.mm"),
                 str(ROOT / "runtime/src/retro_rewind/archive_path.cpp"),
                 str(ROOT / "runtime/src/retro_rewind/archive_scan.cpp"),

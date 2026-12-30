@@ -6008,7 +6008,7 @@ static void KartPadRunAfterAlertDismissal(UIAlertController *alert, void (^actio
   BOOL enabled = [state[@"enabled"] boolValue];
   NSArray<NSDictionary *> *mods = state[@"mods"];
   NSString *message = [NSString stringWithFormat:
-      @"Status: %@\nAsset override mods only (characters, karts, HUD/menus, tracks, sounds, music). Executable code patches (.pul/.dol/.rel/.gct/<memory>) are not supported. Changes apply on next Retro Rewind launch.",
+      @"Status: %@\nAdd assets or text-only edits of ConfigRT.pul, ConfigCT.pul, or ConfigBT.pul from the installed pack. Code patches are blocked. Restart Retro Rewind to apply changes.",
       KartPadRetroRewindInstaller.retroRewindModsMenuDetail];
   UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Retro Rewind Mods"
                                                                  message:message
@@ -6082,6 +6082,8 @@ static void KartPadRunAfterAlertDismissal(UIAlertController *alert, void (^actio
           if (!strongSelf) return;
           [strongSelf->_overlay refreshMenuButton];
           [strongSelf showRetroRewindModsManager];
+        } else {
+          [weakSelf showIntegrationAlert:@"Could Not Update Mod" message:error.localizedDescription ?: @"Try again."];
         }
       }]];
       [modSheet addAction:[UIAlertAction actionWithTitle:@"Remove Mod"

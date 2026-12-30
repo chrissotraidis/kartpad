@@ -65,7 +65,7 @@ typedef void (^KartPadRetroRewindInstallProgress)(NSString *status,
                                              error:(NSError **)error;
 
 // Retro Rewind asset-override mods ("patches") (#617):
-// Rejects executable code patches (.pul/.dol/.rel/.gct or Riivolution <memory>),
+// Rejects executable code patches (Code.pul, Loader.pul, .dol, .rel, .gct or Riivolution <memory>),
 // stores validated asset packs in KartPad/RetroRewindMods/, generates
 // riivolution/kartpad-mods.xml, and mounts via [paths] overlay_roots when
 // launching Retro Rewind.

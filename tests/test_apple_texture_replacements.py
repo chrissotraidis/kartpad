@@ -183,7 +183,7 @@ int main(int argc, char **argv) {
             test_mm.write_text(harness)
             exe = temp_path / "test_textures"
             subprocess.run([
-                "xcrun", "clang++", "-std=c++17", "-fobjc-arc", "-Wall", "-Wextra",
+                "xcrun", "clang++", "-std=c++20", "-fobjc-arc", "-Wall", "-Wextra",
                 "-DKARTPAD_TEST_SUPPORT_ROOT_ENV=1",
                 "-framework", "Foundation",
                 "-I", str(stub_inc),
