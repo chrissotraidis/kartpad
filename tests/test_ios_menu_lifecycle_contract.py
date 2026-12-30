@@ -8,6 +8,18 @@ REPO = Path(__file__).resolve().parents[1]
 
 
 class IOSMenuLifecycleContractTests(unittest.TestCase):
+    def test_chooser_keeps_the_brand_together_when_an_update_appears(self) -> None:
+        runtime = (REPO / "apple/ios/KartPadRuntimeOverlayHost.mm").read_text()
+        chooser = runtime.split("@implementation KartPadFirstLaunchViewController", 1)[1].split("@end", 1)[0]
+        self.assertIn("brand.numberOfLines = 1;", chooser)
+        self.assertIn("brand setContentCompressionResistancePriority:UILayoutPriorityRequired "
+                      "forAxis:UILayoutConstraintAxisHorizontal", chooser)
+        # The update can arrive after first layout. Recheck the header on resize too.
+        layout = chooser.split("- (void)viewDidLayoutSubviews", 1)[1]
+        self.assertIn("self.updateButton.hidden", layout)
+        self.assertIn("self.header.axis =", layout)
+        self.assertIn("UILayoutConstraintAxisVertical", layout)
+
     def test_menu_uses_one_capsule_configuration_for_all_states(self) -> None:
         source = (REPO / "apple/ios/KartPadMenuButton.h").read_text()
         self.assertIn("UIButtonConfigurationCornerStyleCapsule", source)

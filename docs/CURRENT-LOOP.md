@@ -6,11 +6,14 @@ performance work comes next.
 **Now** — [0.8.17 (build 283)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.17) from `96af8ce0` ([#645](https://github.com/chrissotraidis/kartpad/pull/645)) is **Latest** (published 28 December at Chris's request, with all 6 public files downloaded anonymously and matching `SHA256SUMS`, plus post-publish PadMint checks for `ios`, `macos`, and `android`): pins and translates the updated 27 December signed Retro-WFC payload (`30,720` bytes, `d4fdce2d…`, adding `wwfc_lt` login tickets to QR2 heartbeats so Room Browser VR/BR reporting, leaderboard updates and fresh PadMint builds work again; `#642` closed) and extends the daily watcher to catch payload-only drift. Retro Rewind stays on `6.14.3` and all four runtimes are unchanged from `0.8.16`. See [v0.8.17 notes](releases/v0.8.17.md) and [maintenance board](MAINTENANCE-BOARD.md). Next queued feature/triage items: `#643` (allow validated data-only `ConfigRT.pul`/`ConfigCT.pul`/`ConfigBT.pul` overrides in Retro Rewind Mods + optional manual official `RetroRewind.zip` import) and `#644`/`#100` (iPadOS 27 Windowed Apps external-display controller focus via `UISceneAccessory.externalNonInteractive`), while continuing to watch field reports on Razr Ultra 2025 (`#637`), Retroid Pocket 5 (`#638`), USB-C controller audio, 120 Hz screens, Turnip on Snapdragon, and online disconnects.
 
 **Queued for the next release (30 December).** The iOS chooser keeps KartPad
-on one line and groups its header controls when space is tight. Rechecked on
-the iPhone 18 Pro Max simulator with the updated launcher and the 0.8.16 runtime.
-For release acceptance, relaunch with an update already cached, check default
-and accessibility text sizes, and open Help. Recheck the paused chooser on the
-final build too.
+on one line and groups its header controls when space is tight. Checked the
+updated launcher with the 0.8.16 runtime on the iPhone 18 Pro Max, iPhone 17e
+and 11-inch iPad Air simulators. The title fit with Update available. Help
+opened on the 17e and iPad Air, and the iPad update alert dismissed back to
+the chooser after a cached-update relaunch. All 465 tests passed across the
+full run and a rerun of the three Android tests that needed the JSON jar.
+For the final build, check the paused chooser and repeat the launch checks
+at default and accessibility text sizes with an update already cached.
 
 **Next week:** make the Mac menus match Android, iPhone and iPad ([to-do](TODO.md#next-week-mac-menus-match-android-iphone-and-ipad)). 0.8.13 left the Mac unchanged.
 
