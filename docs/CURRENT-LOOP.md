@@ -5,6 +5,13 @@ performance work comes next.
 
 **Now** — [0.8.17 (build 283)](https://github.com/chrissotraidis/kartpad/releases/tag/v0.8.17) from `96af8ce0` ([#645](https://github.com/chrissotraidis/kartpad/pull/645)) is **Latest** (published 28 December at Chris's request, with all 6 public files downloaded anonymously and matching `SHA256SUMS`, plus post-publish PadMint checks for `ios`, `macos`, and `android`): pins and translates the updated 27 December signed Retro-WFC payload (`30,720` bytes, `d4fdce2d…`, adding `wwfc_lt` login tickets to QR2 heartbeats so Room Browser VR/BR reporting, leaderboard updates and fresh PadMint builds work again; `#642` closed) and extends the daily watcher to catch payload-only drift. Retro Rewind stays on `6.14.3` and all four runtimes are unchanged from `0.8.16`. See [v0.8.17 notes](releases/v0.8.17.md) and [maintenance board](MAINTENANCE-BOARD.md). Next queued feature/triage items: `#643` (allow validated data-only `ConfigRT.pul`/`ConfigCT.pul`/`ConfigBT.pul` overrides in Retro Rewind Mods + optional manual official `RetroRewind.zip` import) and `#644`/`#100` (iPadOS 27 Windowed Apps external-display controller focus via `UISceneAccessory.externalNonInteractive`), while continuing to watch field reports on Razr Ultra 2025 (`#637`), Retroid Pocket 5 (`#638`), USB-C controller audio, 120 Hz screens, Turnip on Snapdragon, and online disconnects.
 
+**Queued for the next release (30 December).** The iOS chooser keeps KartPad
+on one line and groups its header controls when space is tight. Rechecked on
+the iPhone 18 Pro Max simulator with the updated launcher and the 0.8.16 runtime.
+For release acceptance, relaunch with an update already cached, check default
+and accessibility text sizes, and open Help. Recheck the paused chooser on the
+final build too.
+
 **Next week:** make the Mac menus match Android, iPhone and iPad ([to-do](TODO.md#next-week-mac-menus-match-android-iphone-and-ipad)). 0.8.13 left the Mac unchanged.
 
 ## PRs from 22–23 November 2026 (all merged for 0.8.13 on 28 November)

@@ -1474,6 +1474,8 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
       [mark.heightAnchor constraintEqualToConstant:48]]];
   UILabel *brand = [self label:@"KartPad" style:UIFontTextStyleTitle1 secondary:NO];
   brand.font = [UIFontMetrics.defaultMetrics scaledFontForFont:[UIFont systemFontOfSize:30 weight:UIFontWeightBold]];
+  brand.numberOfLines = 1;
+  [brand setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
   UIStackView *identity = [[UIStackView alloc] initWithArrangedSubviews:@[mark, brand]];
   identity.axis = UILayoutConstraintAxisHorizontal;
   identity.alignment = UIStackViewAlignmentCenter;
@@ -1495,6 +1497,7 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
     [weakSelf openLink:[NSURL URLWithString:@"https://discord.gg/xwHfUD2bxW"]];
   }];
   UIButtonConfiguration *discordStyle = discord.configuration;
+  discordStyle.titleLineBreakMode = NSLineBreakByTruncatingTail;
   discordStyle.baseForegroundColor = UIColor.labelColor;
   discordStyle.image = [UIImage imageNamed:@"DiscordMark"];
   discordStyle.imageColorTransformer = ^UIColor *(UIColor *color) {
@@ -1505,6 +1508,8 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
     }];
   };
   discord.configuration = discordStyle;
+  [discord setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+  [discord setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
   discord.accessibilityLabel = @"Open KartPad Discord";
   discord.accessibilityIdentifier = @"kartpad.discord";
   UIView *separator = [UIView new];
@@ -1514,8 +1519,14 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
   UIStackView *discordLink = [[UIStackView alloc] initWithArrangedSubviews:@[discord, separator]];
   discordLink.alignment = UIStackViewAlignmentCenter;
   discordLink.spacing = 12;
-  self.header = [[UIStackView alloc] initWithArrangedSubviews:@[identity, [UIView new], self.updateButton, discordLink, self.themeButton, help]];
-  self.header.axis = UILayoutConstraintAxisHorizontal;
+  // Keep related actions together when the header needs a second row.
+  UIStackView *heading = [[UIStackView alloc] initWithArrangedSubviews:@[identity, [UIView new], self.updateButton]];
+  heading.alignment = UIStackViewAlignmentCenter;
+  heading.spacing = 16;
+  UIStackView *links = [[UIStackView alloc] initWithArrangedSubviews:@[discordLink, self.themeButton, help]];
+  links.alignment = UIStackViewAlignmentCenter;
+  links.spacing = 20;
+  self.header = [[UIStackView alloc] initWithArrangedSubviews:@[heading, links]];
   self.header.alignment = UIStackViewAlignmentCenter;
   self.header.spacing = 20;
   UILabel *launch = [self label:@"On launch:" style:UIFontTextStyleFootnote secondary:YES];
@@ -1571,7 +1582,7 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
   canvas.translatesAutoresizingMaskIntoConstraints = NO;
   [scroll addSubview:canvas];
   [canvas addSubview:self.content];
-  self.contentWidthConstraint = [self.content.widthAnchor constraintEqualToConstant:700];
+  self.contentWidthConstraint = [self.content.widthAnchor constraintEqualToConstant:MIN(1040, CGRectGetWidth(self.view.bounds) - 32)];
   NSLayoutConstraint *height = [canvas.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor];
   height.priority = UILayoutPriorityDefaultLow;
   [NSLayoutConstraint activateConstraints:@[
@@ -1605,7 +1616,9 @@ static NSString *const kKartPadPreferredGameKey = @"KartPadPreferredGame";
     row.axis = stacked ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
     row.alignment = stacked ? UIStackViewAlignmentFill : UIStackViewAlignmentCenter;
   }
-  self.header.axis = (largeText || available < 600) ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+  BOOL wrapHeader = stacked || (!self.updateButton.hidden && available < 700);
+  self.header.axis = wrapHeader ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
+  self.header.spacing = wrapHeader ? 8 : 20;
   self.footer.axis = stacked ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
   for (UILabel *title in self.cardTitles) {
     title.font = [UIFontMetrics.defaultMetrics scaledFontForFont:
